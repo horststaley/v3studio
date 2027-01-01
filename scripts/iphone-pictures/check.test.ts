@@ -410,6 +410,33 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
         assert.include(never.missed[0]?.why, page);
         assert.deepEqual(never.touched, []);
       }
+      // A row at the screen's edge is moved before it is touched again, and up again if it is gone then.
+      for (const gone of [false, true]) {
+        let at = 0;
+        const edge = yield* walk(
+          (call) => {
+            if (call.includes("scroll-to")) at = 0;
+            if (call.includes("scroll down")) at = gone ? 2 : 1;
+            if (call.includes("scroll up")) at = 1;
+            const opens = call.includes(touch) && at === 1;
+            if (opens) at = 9;
+            if (call.includes("expect Merge DEMO-12")) return at === 2;
+            return call.includes(page) && at !== 9;
+          },
+          { steps, screen: () => ` at ${at}` },
+        );
+        assert.deepEqual([edge.missed, edge.touched], [[], steps]);
+        assert.deepEqual(taps(edge.calls), [touch, touch]);
+      }
+      // A miss says where the row stood before each touch.
+      const row = '@e7 button "Merge DEMO-12?" (0,780 400x44) [covered]';
+      const told = yield* walk((call) => call.includes(page), {
+        steps,
+        screen: (call: string) => (call.includes("snapshot") ? `\n  ${row}\n@e8 text "More"` : ""),
+      });
+      assert.lengthOf(told.missed, 1);
+      assert.include(told.missed[0]?.why, `Merge DEMO-12 was: ${row}; then: ${row}`);
+      assert.notInclude(told.missed[0]?.why, "More");
       // A tab has its own way to be pressed again.
       const tab = yield* walk((call) => call.includes("expect DEMO-15"));
       assert.deepEqual([tab.missed.length, taps(tab.calls), tab.touched], [1, [], []]);

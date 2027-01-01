@@ -262,6 +262,16 @@ export const photograph = Effect.fn("photograph")(function* (
     yield* activate("control:Show sidebar");
     yield* Ref.update(noted, (all) => ({ ...all, goneSidebars: [...all.goneSidebars, step] }));
   }).pipe(Effect.ignore);
+  /** The line of x86Sim's snapshot that `target` is on, which says where it stands. */
+  const lineOf = (target: string) =>
+    sim("snapshot").pipe(
+      Effect.map(({ stdout }) => {
+        const name = target.replace(/^(control|id):/, "");
+        const line = stdout.split("\n").find((each) => each.includes(name));
+        return line === undefined ? "not in the snapshot" : hidden(line.trim());
+      }),
+      Effect.orElseSucceed(() => "unknown, as there was no snapshot"),
+    );
   // `scroll-to` takes a whole page at a time, so it can jump over a row and end at the bottom.
   const lookBackUp = Effect.fnUntraced(function* (target: string) {
     let before = (yield* sim("snapshot")).stdout;
@@ -555,18 +565,39 @@ export const photograph = Effect.fn("photograph")(function* (
         if (page.shows !== undefined) yield* shown(page.shows);
       });
       // Now and then VoiceOver's press does nothing to a row on a simulated Duo, where a finger opens it.
-      const touch = Effect.fnUntraced(function* (target: string) {
+      // Should the page still not come, the row can stand where no finger reaches it, at an edge or under
+      // the title, as `scroll-to` stops once its middle is on the screen: it is moved and touched again.
+      const touch = Effect.fnUntraced(function* (target: string, missing: { message: string }) {
+        const stood: string[] = [];
+        const tap = Effect.gen(function* () {
+          stood.push(yield* lineOf(target));
+          yield* sim("tap", target);
+          yield* shows;
+        });
+        const move = Effect.gen(function* () {
+          // Looking for the page left the list somewhere else.
+          yield* shown(target);
+          yield* sim("scroll", "down", "0.3").pipe(Effect.ignore);
+          if (!(yield* succeeds(expected(target, 2)))) yield* lookBackUp(target);
+        });
         yield* sim("scroll-to", target).pipe(Effect.ignore);
-        yield* sim("tap", target);
-        yield* shows;
+        yield* tap.pipe(
+          Effect.catch(() => move.pipe(Effect.andThen(tap))),
+          // Why the second touch didn't help is the same again, or that the row is gone.
+          Effect.tapError((error) => Console.error(`== ${step}, touched again: ${says(error)}`)),
+          Effect.mapError(
+            () =>
+              new ScenarioError({
+                message: `${missing.message} Before each touch, ${target} was: ${stood.join("; then: ")}`,
+              }),
+          ),
+        );
         yield* Ref.update(noted, (all) =>
           all.touched.includes(step) ? all : { ...all, touched: [...all.touched, step] },
         );
       });
       const opened =
-        last === undefined
-          ? shows
-          : shows.pipe(Effect.catch((error) => touch(last).pipe(Effect.mapError(() => error))));
+        last === undefined ? shows : shows.pipe(Effect.catch((error) => touch(last, error)));
       const ready = Effect.fnUntraced(function* (showing: typeof opened) {
         yield* showing;
         if (page.gone !== undefined) yield* sim("expect", page.gone, "--gone", "--timeout", "15");
