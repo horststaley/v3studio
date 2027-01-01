@@ -392,6 +392,7 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
                       states: nameless(fault.states),
                       why: nameless(fault.why),
                       before: fault.before.slice(0, 5).map(nameless),
+                      near: fault.within === null ? "file" : "function",
                     })),
                   },
                 });
@@ -472,7 +473,8 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
             const reading = yield* T3.runs({
               workflow: oneNight,
               keyPrefix: keys.nights(name),
-              status: ["running"],
+              // One that waits before it tries again is still at it. A paused one may never end.
+              status: ["running", "waiting"],
               limit: 1,
             });
             const { next, ended, missing } = lookedAt(

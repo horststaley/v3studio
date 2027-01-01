@@ -44,6 +44,10 @@ const BEGINS = [
   /\bfn\s+([A-Za-z_]\w*)/,
   /^\s*(?:module|task|function)\b.*?\b([A-Za-z_]\w*)\s*(?:#?\(|;)/,
   /^[A-Za-z_][\w\s*&:<>,~]*?[\s*&:~]([A-Za-z_]\w*)\s*\([^;]*$/,
+  // With what it returns on the line before.
+  /^([A-Za-z_]\w*)\s*\([^;]*$/,
+  // In a class or a namespace, where a statement or a call can look much the same.
+  /^\s+(?!(?:if|else|while|for|match|switch|do|let|loop|unsafe|return|new|delete|throw|case|co_\w+)\b)[A-Za-z_][\w\s*&:<>,~]*?[\s*&](?:\w+::)*~?([A-Za-z_]\w*)\s*\([^;|]*\{\s*$/,
 ];
 /** The function that line `line` of `text` is in, or null; a best effort, by the lines above it. */
 export const functionAt = (text: string, line: number) => {
@@ -150,7 +154,7 @@ export const Known = Schema.Struct({
   faults: Schema.Record(Schema.String, KnownFault),
 });
 
-/** A fault to tell the dispatcher of, with those known before at its place. */
+/** A fault to tell the dispatcher of, with those known before in its function, or its file without one. */
 export interface Untold extends Fault {
   readonly key: string;
   readonly before: ReadonlyArray<string>;
@@ -172,21 +176,25 @@ export const compared = (known: Faults, faults: ReadonlyArray<Fault>, run: strin
     return { ...fault, key, place };
   });
   const earlier = Object.values(next).filter(({ first }) => first !== run);
-  // Nothing tells two faults apart where Aristotle gives no place.
-  const at = (place: string) => (place === "#" ? [] : earlier.filter((one) => one.place === place));
+  const near = ({ file, within, place }: (typeof keyed)[number]) =>
+    earlier.filter((one) =>
+      within === null ? file !== null && one.place.startsWith(`${file}#`) : one.place === place,
+    );
   return {
     next,
-    fresh: keyed.filter(({ key, place }) => next[key]?.first === run && at(place).length === 0)
-      .length,
+    // In a function no one could name, it can be another than those of its file.
+    fresh: keyed.filter(
+      (fault) =>
+        next[fault.key]?.first === run && (fault.within === null || near(fault).length === 0),
+    ).length,
     untold: keyed
       .filter(({ key }) => next[key]?.told === null)
-      .map(({ place, ...fault }): Untold => ({
-        ...fault,
+      .map((fault): Untold => {
+        const { place: _, ...rest } = fault;
         // Only those it was told of: it can't have a ticket for another.
-        before: at(place)
-          .filter(({ told }) => told !== null)
-          .map(({ name }) => name),
-      })),
+        const told = near(fault).filter((one) => one.told !== null);
+        return { ...rest, before: told.map(({ name }) => name) };
+      }),
   };
 };
 
@@ -371,9 +379,19 @@ export const lookedAt = (
       next: told ? was : { ...was, missed: why },
     };
   }
+  // GitHub lists a run by its latest try alone. One before it has ended, no one knows when.
+  const tries = runs.flatMap((run) => [
+    ...Array.from({ length: run.attempt - 1 }, (_, before) => ({
+      ...run,
+      attempt: before + 1,
+      done: true,
+      updatedAt: run.createdAt,
+    })),
+    run,
+  ]);
   const ended = reading
     ? undefined
-    : runs
+    : tries
         .filter(
           (run) =>
             run.done &&
@@ -400,7 +418,7 @@ export const lookedAt = (
       on,
       ...(missed === undefined ? {} : { missed }),
       read: [
-        ...was.read.filter((one) => runs.some((run) => tryOf(run) === one)),
+        ...was.read.filter((one) => tries.some((run) => tryOf(run) === one)),
         ...(ended === undefined ? [] : [tryOf(ended)]),
       ],
     },

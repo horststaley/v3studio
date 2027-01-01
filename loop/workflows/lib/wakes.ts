@@ -118,8 +118,9 @@ export const WakeEvent = Schema.Struct({
           at: Schema.NullOr(Schema.String),
           states: Schema.String,
           why: Schema.String,
-          /** Faults found before in the same function, which may be this one in other words. */
+          /** Faults found before, which may be this one in other words: in its function, or its file. */
           before: Schema.Array(Schema.String),
+          near: Schema.Literals(["function", "file"]),
         }),
       ),
     }),
@@ -591,8 +592,8 @@ const nightly = ({ faults }: NonNullable<WakeEvent["night"]>) =>
   [
     ` refuted ${faults.length === 1 ? "a property" : `${faults.length} properties`} of the code on the base branch that you weren't told of.`,
     ...faults.map(
-      ({ name, at, states, why, before }, index) =>
-        ` (${index + 1}) ${quote(name)}${at === null ? "" : `, at ${quote(at)}`}${states === "" ? "" : `, says: ${quote(states)}`}.${why === "" ? "" : ` It doesn't hold: ${quote(why)}.`}${before.length === 0 ? "" : ` Found in that function before: ${before.map(quote).join(", ")}.`}`,
+      ({ name, at, states, why, before, near }, index) =>
+        ` (${index + 1}) ${quote(name)}${at === null ? "" : `, at ${quote(at)}`}${states === "" ? "" : `, says: ${quote(states)}`}.${why === "" ? "" : ` It doesn't hold: ${quote(why)}.`}${before.length === 0 ? "" : ` Found in that ${near === "file" ? "file before, maybe in another function" : "function before"}: ${before.map(quote).join(", ")}.`}`,
     ),
     " Until a night passes, each one reviews the same code again and words what it finds anew, so first look at the project's open tickets and your own open proposals: where one covers a fault, or it is one found before in other words, propose nothing for it. Then read the code; the run's steps have more of each. For each other fault that is real, propose a ticket, one for each cause. The card only the owner sees, but a ticket and its pull request may be public: in the ticket say what is wrong and where, and that it is a fault Aristotle's nightly review found, but not how to set it off, and put there no link to Aristotle, no id of its projects and no account's name. Once its run is going, send its builder how to set the fault off as a message, which stays here.",
   ].join("");

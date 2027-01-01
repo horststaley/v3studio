@@ -952,6 +952,15 @@ describe("reading Aristotle's nights", () => {
               yield* workflows
                 .waitFor(reading.runId, (run) => run.detail === "sleep changed/1/wait")
                 .pipe(Effect.timeout("30 seconds"));
+              // A later one waits for it, so that they are compared in order.
+              yield* s.night(2, { how: 0, found: PROVED });
+              const next = yield* workflows.start(
+                "loop-night-watch",
+                { scheduledAt: "another" },
+                { idempotencyKey: "another" },
+              );
+              const looked = yield* workflows.waitFor(next.runId, (run) => run.endedAt !== null);
+              expect(looked.status).toBe("skipped");
               yield* s.w.minuteKept;
             }),
           );
@@ -986,7 +995,14 @@ describe("reading Aristotle's nights", () => {
 describe("the parts of reading a night", () => {
   it("finds the function a line is in, in each language Aristotle takes", () => {
     expect(functionAt(RING, 12)).toBe("push");
-    expect(functionAt("static int\nring_push(struct ring *r)\n{\n  r->head++;\n}\n", 4)).toBe(null);
+    expect(functionAt("static int\nring_push(struct ring *r)\n{\n  r->head++;\n}\n", 4)).toBe(
+      "ring_push",
+    );
+    const nested =
+      "class Ring {\n  bool push(int v) const {\n    if (full(v)) {\n      return v;\n";
+    expect(functionAt(nested, 4)).toBe("push");
+    const body = "fn a() {\n    if let Some(v) = b() {\n        c::d(v, |e| {\n            f();\n";
+    expect(functionAt(body, 4)).toBe("a");
     expect(functionAt("static int ring_push(struct ring *r)\n{\n  f(r);\n}\n", 3)).toBe(
       "ring_push",
     );
@@ -1008,6 +1024,29 @@ describe("the parts of reading a night", () => {
     const told = { ...first.next["r.rs#push a"]!, told: "run-1" };
     const third = compared({ "r.rs#push a": told }, [fault, other], "run-2");
     expect(third.untold.map(({ name, before }) => [name, before])).toEqual([["b", ["a"]]]);
+  });
+
+  it("doesn't take a fault for one of before where no function is known, and names its file's", () => {
+    const fault = { name: "a", file: "r.rs", line: 1, within: null, states: "", why: "" };
+    const { next } = compared({}, [fault, { ...fault, name: "c", file: "s.rs" }], "run-1");
+    const known = Object.entries(next).map(([key, one]) => [key, { ...one, told: "run-1" }]);
+    const later = compared(Object.fromEntries(known), [{ ...fault, name: "b" }], "run-2");
+    expect([later.fresh, later.untold[0]?.before]).toEqual([1, ["a"]]);
+  });
+
+  it("reads each try of a night, also one that GitHub ran again before a look", () => {
+    const hour = 3_600_000;
+    const now = 1000 * hour;
+    const was = { from: 0, looked: now, last: 0, waits: now, on: true, read: [] };
+    const again = { id: 1, attempt: 2, done: false, createdAt: now - hour, updatedAt: now };
+    const first = lookedAt(was, [again], now, "none");
+    expect(first.ended).toMatchObject({ id: 1, attempt: 1 });
+    expect(lookedAt(first.next, [again], now, "none").ended).toBeUndefined();
+    const second = lookedAt(first.next, [{ ...again, done: true }], now, "none");
+    expect(second.ended).toMatchObject({ id: 1, attempt: 2 });
+    expect(second.next.read).toEqual(["1.1", "1.2"]);
+    // Not one from before anyone looked.
+    expect(lookedAt({ ...was, from: now }, [again], now, "none").ended).toBeUndefined();
   });
 
   it("takes only the review's own exit code for what it came to", () => {
