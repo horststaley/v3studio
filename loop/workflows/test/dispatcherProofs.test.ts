@@ -132,6 +132,7 @@ const given = (run: { readonly result: unknown } | undefined) =>
     readonly text: string;
     readonly credits: string;
     readonly proofs: ReadonlyArray<Record<string, unknown>>;
+    readonly note?: string;
   };
 
 describe("a dispatcher's look at its project's proofs", () => {
@@ -169,7 +170,7 @@ describe("a dispatcher's look at its project's proofs", () => {
       { credits: "none" },
     );
     expect(run!.status).toBe("completed");
-    const { text, credits, proofs } = given(run);
+    const { text, credits, proofs, note } = given(run);
     expect(text).toBe("6 proofs. On Aristotle, no credits are left.");
     expect(credits).toBe("no");
     expect(proofs.map(({ runId, of, state, why }) => [runId, of, state, why])).toEqual([
@@ -191,6 +192,13 @@ describe("a dispatcher's look at its project's proofs", () => {
       ],
     ]);
     expect(proofs[3]).toMatchObject({ ended: "COMPLETE", found: "1 refuted, 1 proved" });
+    // How long the one going has run, and Aristotle's last sign of life.
+    expect(note).toMatch(/don't by themselves mean that it is stuck/);
+    expect(proofs[0]).toMatchObject({
+      sent: "2026-12-20T10:00:00.000Z",
+      updated: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+    });
+    expect(proofs[4]).not.toHaveProperty("sent");
     // In brief: the properties are for a look at one run.
     expect(proofs[3]).not.toHaveProperty("properties");
   });
@@ -219,6 +227,8 @@ describe("a dispatcher's look at its project's proofs", () => {
           head: HEAD,
           files: ["src/ring.c"],
           state: "ended",
+          sent: "2026-12-20T10:00:00.000Z",
+          updated: expect.any(String),
           ended: "COMPLETE",
           page: mine.on!.url,
           found: "1 refuted, 1 proved",
@@ -531,7 +541,7 @@ describe("a dispatcher's look at its project's proofs", () => {
     const script: ReadonlyArray<FakeTask> = [
       { questions: [{ id: "q-1", content: "May head start at 8?" }] },
     ];
-    const why = "Aristotle didn't say just now whether it has open questions";
+    const why = "its open questions can't be told";
     const [unlisted] = await look(
       ([on]) => ({ "project-1": { "run-1": { "proof/1": record({ on: on! }) } } }),
       [{ runId: "run-1" }],
@@ -582,12 +592,12 @@ describe("a dispatcher's look at its project's proofs", () => {
       }),
       [{ runId: "run-1" }, { runId: "run-2" }],
     );
-    expect(given(silent).proofs).toMatchObject([
-      { state: "ended", why: "its run couldn't tell whether it left open questions" },
-    ]);
+    expect(given(silent).proofs).toMatchObject([{ state: "ended", why }]);
     expect(given(silent).proofs[0]).not.toHaveProperty("questions");
     expect(given(none).proofs).toMatchObject([{ state: "ended", questions: [] }]);
     expect(given(none).proofs[0]).not.toHaveProperty("why");
+    // No proof is going.
+    expect(given(none)).not.toHaveProperty("note");
     for (const run of [unlisted, mixed]) {
       expect(given(run).proofs).toMatchObject([{ state: "going", why }]);
       expect(given(run).proofs[0]).not.toHaveProperty("questions");

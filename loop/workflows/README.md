@@ -585,17 +585,18 @@ in it, to move there unless the file is there already.
 Its `proofs` in `t3_workflow` reads how the project's proofs on Aristotle stand: going, paused and why,
 ended, never started, or not known and why; and whether credits are left. Without a `runId` it gives
 the latest in brief, with how many properties came out how; with one, that run's alone, each property
-with its words, result and reason, and the open questions. Each ticket's run keeps where its proofs
-went (`lib/proofRecords.ts`), under its V3 Studio project, and keeps that once it ended. The server
-starts a `loop-dispatcher-proofs` run for the calling thread's project, which reads those records and
-asks Aristotle with the loop's login, on the server. So the key reaches no box, the dispatcher names no
-project, and nothing there is started, answered or stopped. A proof its run last looked at before runs
-kept this isn't listed, even one that still goes, and which of two sent before that came later isn't
-told. What a run took as a proof's result stands, and isn't asked about again, but for a paused one and
-a conversation project's that may have left a question: either may have gone on since. A later proof in
-the same Aristotle project, whatever V3 Studio project sent it, changes what that project holds:
-`shown` in `lib/dispatcherProofs.ts` keeps the two apart. What can't be told is left out, and `why`
-says so.
+with its words, result and reason, and the open questions. Where known, it gives when each was sent and
+when Aristotle last changed it. While one is going, it says that counts standing still don't by
+themselves mean it is stuck. Each ticket's run keeps where its proofs went (`lib/proofRecords.ts`),
+under its V3 Studio project, and keeps that once it ended. The server starts a `loop-dispatcher-proofs`
+run for the calling thread's project, which reads those records and asks Aristotle with the loop's
+login, on the server. So the key reaches no box, the dispatcher names no project, and nothing there is
+started, answered or stopped. A proof its run last looked at before runs kept this isn't listed, even
+one that still goes, and which of two sent before that came later isn't told. What a run took as a
+proof's result stands, and isn't asked about again, but for a paused one and a conversation project's
+that may have left a question: either may have gone on since. A later proof in the same Aristotle
+project, whatever V3 Studio project sent it, changes what that project holds: `shown` in
+`lib/dispatcherProofs.ts` keeps the two apart. What can't be told is left out, and `why` says so.
 
 In `t3_workflow` it also lists, reads, resumes and cancels its own project's runs, and lists their open
 questions: the runs about the project's tickets, and those it started for itself, such as a card, a

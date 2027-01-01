@@ -28,6 +28,9 @@ const Shown = Schema.Struct({
   state: Schema.Literals(["never started", "going", "paused", "ended", "not known"]),
   /** Why it is paused, never started, isn't known or doesn't count. */
   why: Schema.optional(Schema.String),
+  /** When it was sent, if its run kept that, and when Aristotle last changed it, if it says. */
+  sent: Schema.optional(Schema.String),
+  updated: Schema.optional(Schema.String),
   /** Aristotle's own word for how it ended, such as COMPLETE. */
   ended: Schema.optional(Schema.String),
   page: Schema.optional(Schema.String),
@@ -57,7 +60,13 @@ const Read = Schema.Struct({
   /** Whether the loop's login has credits left on Aristotle. */
   credits: Schema.Literals(["yes", "no", "unknown"]),
   proofs: Schema.Array(Shown),
+  /** What to know of a proof that is going, when one is. */
+  note: Schema.optional(Schema.String),
 });
+
+/** Said with the look, as a dispatcher reads its brief once and may have had it long ago. */
+const GOING =
+  "The counts of a proof that is going can stand still for hours, and results often come many at once near the end. So counts that don't change don't by themselves mean that it is stuck: say so to the owner, with how long it has run. `sent` is when it was sent, and `updated` when Aristotle last changed it.";
 
 const PAUSED = {
   organization: "Aristotle ran out of credits",
@@ -68,8 +77,7 @@ const UNSAID = "Aristotle didn't say how it stands just now";
 const REOPENED = `an answer may have set it going again since, and ${UNSAID}`;
 const UNWORDED = "Aristotle didn't say just now what its properties state";
 const UNREAD = "Aristotle didn't give its properties just now";
-const UNLISTED = "Aristotle didn't say just now whether it has open questions";
-const UNASKED = "its run couldn't tell whether it left open questions";
+const UNLISTED = "its open questions can't be told";
 const OVERTAKEN = "a later proof went into its Aristotle project since";
 const MIXED = `${OVERTAKEN}, so its own properties can't be told`;
 const RESTATED = `${OVERTAKEN}, so what its properties state is as they read now`;
@@ -170,11 +178,7 @@ const shown = Effect.fn("shown")(function* (
     unread ? (followed ? MIXED : UNREAD) : undefined,
     followed && seen === null && worded.includes(true) ? RESTATED : undefined,
     whole && worded.includes(false) ? (stated === null ? UNWORDED : REWORDED) : undefined,
-    result !== undefined && result.left === undefined
-      ? seen === null
-        ? UNASKED
-        : UNLISTED
-      : undefined,
+    result !== undefined && result.left === undefined ? UNLISTED : undefined,
   ]
     .filter((each) => each !== undefined)
     .join("; ");
@@ -197,6 +201,8 @@ const shown = Effect.fn("shown")(function* (
     files: record.files,
     state: stands.state,
     ...(why === "" ? {} : { why }),
+    ...(record.state === "never" || record.sent === undefined ? {} : { sent: record.sent.at }),
+    ...(result === undefined || result.updated === null ? {} : { updated: result.updated }),
     ...(stands.state === "ended" && result !== undefined ? { ended: result.status } : {}),
     ...(page === null ? {} : { page }),
     ...(found === "" ? {} : { found }),
@@ -281,6 +287,7 @@ export const dispatcherProofs = (
             }. On Aristotle, ${SAID[credits]}.`,
             credits,
             proofs,
+            ...(proofs.some(({ state }) => state === "going") ? { note: GOING } : {}),
           };
         }),
       );
