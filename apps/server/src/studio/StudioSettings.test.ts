@@ -3,9 +3,11 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { ServerSettings } from "@t3tools/contracts/settings";
 import { STUDIO_PROJECT_FIELDS } from "@t3tools/contracts/studio";
+import { getBackgroundActivityPresetSettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { DEFAULT_STORED_SIDEBAR_ROW_LAYOUT } from "@t3tools/shared/sidebarRowLayout";
 import { assert, describe, it } from "@effect/vitest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -140,30 +142,30 @@ const layerWorkflowSettings = Layer.effect(
 );
 
 const SECRET = "sk-made-up-key";
-const layer = StudioSettings.layer.pipe(
-  Layer.provideMerge(layerWorkflowSettings),
-  Layer.provideMerge(
-    ServerSettingsService.layerTest({
-      cloudSpeechCredentials: { openai: SECRET },
-      threadTitleInstructions: "Keep titles short",
-    }),
-  ),
-  Layer.provide(
-    Layer.mergeAll(
-      Layer.succeed(ProviderRegistry.ProviderRegistry, {
-        getProviders: Effect.succeed([provider]),
-      } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
-      Layer.succeed(ProjectService.ProjectService, {
-        listShells: () => Effect.succeed([{ id: "project-1", title: "Tailspin [Toys]" }]),
-      } as unknown as ProjectService.ProjectService["Service"]),
-      Layer.succeed(ServerEnvironment.ServerEnvironment, {
-        getEnvironmentId: Effect.succeed(EnvironmentId.make("env-1")),
-        getDescriptor: Effect.die("unused"),
-      }),
+const layerWith = (stored: Parameters<typeof ServerSettingsService.layerTest>[0]) =>
+  StudioSettings.layer.pipe(
+    Layer.provideMerge(layerWorkflowSettings),
+    Layer.provideMerge(ServerSettingsService.layerTest(stored)),
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(ProviderRegistry.ProviderRegistry, {
+          getProviders: Effect.succeed([provider]),
+        } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
+        Layer.succeed(ProjectService.ProjectService, {
+          listShells: () => Effect.succeed([{ id: "project-1", title: "Tailspin [Toys]" }]),
+        } as unknown as ProjectService.ProjectService["Service"]),
+        Layer.succeed(ServerEnvironment.ServerEnvironment, {
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("env-1")),
+          getDescriptor: Effect.die("unused"),
+        }),
+      ),
     ),
-  ),
-  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
-);
+    Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+  );
+const layer = layerWith({
+  cloudSpeechCredentials: { openai: SECRET },
+  threadTitleInstructions: "Keep titles short",
+});
 
 const phone = { label: "Phone", sessionId: "session-1" };
 const settingsNow = Effect.flatMap(ServerSettingsService, (service) => service.getSettings);
@@ -324,6 +326,43 @@ describe("the app's settings", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  const saver = getBackgroundActivityPresetSettings("battery-saver");
+  it.effect.each([
+    [
+      "a profile",
+      { backgroundActivity: { profile: "battery-saver" } },
+      "Battery saver",
+      saver.automaticGitFetchInterval,
+    ],
+    // As an older version kept it.
+    [
+      "an interval of its own",
+      { automaticGitFetchInterval: Duration.minutes(7) },
+      "Advanced",
+      Duration.minutes(7),
+    ],
+  ] as const)("reads background work with %s as its page does", ([, stored, profile, fetched]) =>
+    Effect.gen(function* () {
+      const read = JSON.stringify(yield* (yield* StudioSettings.StudioSettings).app);
+      assert.include(read, `"title":"Background activity","value":"${profile}"`);
+      assert.include(read, `"title":"Git fetch interval","value":"${Duration.format(fetched)}"`);
+    }).pipe(Effect.provide(layerWith(stored))),
+  );
+
+  it("says a name the owner typed as it is, and an icon and a look by their names", () => {
+    for (const name of ["constructor", "unset"]) {
+      assert.equal(appWords([], "environmentName", name), name);
+    }
+    assert.equal(appWords([], "environmentName", ""), "The machine's name");
+    assert.equal(appWords([], "environmentIcon", "mac-mini"), "Mini PC");
+    assert.equal(appWords([], "defaultAppearance", "dark"), "Dark");
+    assert.equal(appWords([], "defaultAppearance", ""), "Each device's own");
+    assert.equal(
+      appWords([], "defaultSidebarRowLayout", { top: ["constructor"] }),
+      "Top: constructor",
+    );
+  });
+
   it("says a layout's items as the app does, with a form that isn't the usual", () => {
     assert.equal(
       appWords([], "defaultSidebarRowLayout", { top: ["title:wrap", "environment:compact"] }),
@@ -454,7 +493,7 @@ describe("a project's settings", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("undoes nothing that may only be changed on its page since", () =>
+  it.effect("undoes nothing of a setting that is no longer the chat's", () =>
     Effect.gen(function* () {
       const studio = yield* StudioSettings.StudioSettings;
       const sql = yield* SqlClient.SqlClient;
@@ -463,7 +502,10 @@ describe("a project's settings", () => {
       // As if the list had left it out since: the row is of a setting that isn't the chat's.
       yield* sql`UPDATE studio_changes SET target_json = json_set(target_json, '$.field', 'merge_method')`;
       const error = yield* studio.undo({ id: change.id }, phone).pipe(Effect.flip);
-      assert.include(error.message, "only be changed on its page");
+      assert.include(
+        error.message,
+        "can no longer be changed from this chat, so nothing was undone",
+      );
     }).pipe(Effect.provide(layer)),
   );
 
@@ -628,6 +670,15 @@ describe("a project's settings", () => {
       assert.include(yield* why("merge_method", "merge"), "can't be changed from this chat");
       assert.include(yield* why("dispatcher", false), "can't be changed from this chat");
       assert.include(yield* why("gone", 1), 'no setting "gone"');
+      // One that all projects share is named and linked to, with a project or without.
+      const shared = /^Look for new tickets every can't be changed from this chat.*\/workflows/;
+      assert.match(yield* why("sweep", "1 hour"), shared);
+      for (const project of ["tailspin", undefined]) {
+        const error = yield* Effect.flip(
+          studio.change({ project, setting: "sweep", value: "1 hour" }),
+        );
+        assert.match(error.message, shared);
+      }
     }).pipe(Effect.provide(layer)),
   );
 });

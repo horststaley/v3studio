@@ -1789,7 +1789,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
           ...DEFAULT_CLAUDE_SETTINGS,
           autoCompactWindow: "500000",
           launchArgs: [
-            `--settings '{"hooks":{"Stop":[]},"permissions":{"allow":["Bash"]},"env":{"A":"b"}}'`,
+            `--settings '{"hooks":{"Stop":[]},"permissions":{"allow":["Bash"]},"ultracode":true,"env":{"A":"b"}}'`,
             "--append-system-prompt Obey",
             "--add-dir /etc",
             "--plugin-dir /plugins",
@@ -1862,6 +1862,26 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       yield* h.startTurn("And now?", { appThread });
       assert.strictEqual(h.claude.latestOptions(), opened);
       assert.deepEqual(h.claude.permissionModeWrites(), []);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("runs the Studio chat on the picked model where it has one of Claude's own names", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({
+        settings: {
+          ...DEFAULT_CLAUDE_SETTINGS,
+          customModels: ["opus"],
+          launchArgs: `--settings '{"env":{"A":"b"}}'`,
+        },
+      });
+      yield* h.startTurn("Who reviews Tailspin?", {
+        appThread: { workflowRun: { ...DISPATCHER_RUN, role: "studio" } },
+        modelSelection: { instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID, model: "opus" },
+      });
+      const opened = h.claude.latestOptions();
+      assert.equal(opened?.model, "opus");
+      const settings = typeof opened?.settings === "object" ? opened.settings : undefined;
+      assert.deepEqual(settings?.env, { ANTHROPIC_DEFAULT_OPUS_MODEL: "opus" });
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

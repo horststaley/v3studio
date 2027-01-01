@@ -36,8 +36,14 @@ const KEPT = [
   "cwd",
 ] as const satisfies ReadonlyArray<keyof ClaudeQueryOptions>;
 
-/** The settings that say how the picked model thinks. */
+/**
+ * The settings that say how the picked model thinks. Ultracode isn't one: it has the agent run
+ * workflows of helpers, which this chat has no tool for.
+ */
 const KEPT_SETTINGS = ["alwaysThinkingEnabled", "fastMode", "showThinkingSummaries"] as const;
+
+/** What keeps a model named like one of Claude Code's own from being taken for that one. */
+const isModelPin = (name: string) => /^ANTHROPIC_DEFAULT_[A-Z]+_MODEL$/.test(name);
 
 /**
  * The options for the Studio chat, made from the ones any chat of this account would get: no
@@ -53,6 +59,7 @@ export const studioQueryOptions = <Options extends ClaudeQueryOptions>(
     KEPT.flatMap((key) => (options[key] === undefined ? [] : [[key, options[key]]])),
   );
   const settings = typeof options.settings === "object" ? options.settings : {};
+  const pins = Object.entries(settings.env ?? {}).filter(([name]) => isModelPin(name));
   const server = options.mcpServers?.[T3_SERVER];
   return {
     ...kept,
@@ -68,6 +75,7 @@ export const studioQueryOptions = <Options extends ClaudeQueryOptions>(
       ...Object.fromEntries(
         KEPT_SETTINGS.flatMap((key) => (settings[key] === undefined ? [] : [[key, settings[key]]])),
       ),
+      ...(pins.length === 0 ? {} : { env: Object.fromEntries(pins) }),
       autoCompactWindow: Number(STUDIO_COMPACT_WINDOW),
       autoMemoryEnabled: false,
       disableAllHooks: true,

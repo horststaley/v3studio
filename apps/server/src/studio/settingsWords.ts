@@ -1,6 +1,10 @@
 // A setting's value in words, for the Studio chat's rows, its cards and its agent.
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
+import type {
+  EnvironmentMachineKind,
+  ThreadEnvMode,
+  WorktreeSubmodules,
+} from "@t3tools/contracts/environment";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -8,6 +12,7 @@ import type {
   BackgroundActivityProfileSelection,
   BackgroundActivitySettings,
   BranchNamingMode,
+  DefaultAppearancePreference,
   IdleCompactionMode,
   ResponseStreamingMode,
   ServerSettings,
@@ -19,7 +24,6 @@ import {
   SIDEBAR_ROW_ITEM_FORMS,
   SIDEBAR_ROW_ITEM_NAMES,
   SIDEBAR_ROW_LINES,
-  type SidebarRowItemId,
 } from "@t3tools/shared/sidebarRowLayout";
 import * as Duration from "effect/Duration";
 import * as Predicate from "effect/Predicate";
@@ -44,6 +48,9 @@ const plainModel = ({ instanceId, model, options = [] }: ModelSelection) => ({
 });
 
 const list = (parts: ReadonlyArray<string>) => (parts.length === 0 ? "None" : parts.join(", "));
+/** What `names` has for `name` itself: a name the owner typed can be any word, "constructor" too. */
+const own = <Value>(names: Readonly<Record<string, Value>>, name: string): Value | undefined =>
+  Object.hasOwn(names, name) ? names[name] : undefined;
 const text = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
 
 /**
@@ -74,12 +81,12 @@ const modelWords = (providers: Providers, value: unknown): string => {
 
 /** An item of the row layout without a form that is its usual one anyway. */
 const plainItem = (item: unknown) => {
-  const [id, form] = String(item).split(":");
-  return form === SIDEBAR_ROW_ITEM_FORMS[id as SidebarRowItemId]?.[0] ? id! : String(item);
+  const [id = "", form] = String(item).split(":");
+  return form !== undefined && form === own(SIDEBAR_ROW_ITEM_FORMS, id)?.[0] ? id : String(item);
 };
 const itemWords = (item: string) => {
-  const [id, form] = plainItem(item).split(":");
-  const name = SIDEBAR_ROW_ITEM_NAMES[id as SidebarRowItemId] ?? id;
+  const [id = "", form] = plainItem(item).split(":");
+  const name = own(SIDEBAR_ROW_ITEM_NAMES, id) ?? id;
   return form === undefined ? name : `${name} (${form === "compact" ? "icon only" : "two lines"})`;
 };
 
@@ -154,7 +161,23 @@ const VALUE_NAMES: Partial<Record<keyof ServerSettings, Readonly<Record<string, 
     hour_1: "After 1 hour",
   } satisfies Record<SpeechModelUnloadTimeout, string>,
   environmentName: { unset: "The machine's name" },
-  environmentIcon: { unset: "The one that fits the machine" },
+  environmentIcon: {
+    unset: "The one that fits the machine",
+    server: "Server",
+    cloud: "Cloud VM",
+    linux: "Linux/WSL",
+    desktop: "Desktop",
+    laptop: "Laptop",
+    "mac-mini": "Mini PC",
+    "mac-studio": "Workstation",
+  } satisfies Record<EnvironmentMachineKind | "unset", string>,
+  defaultTheme: { unset: "Each device's own" },
+  defaultAppearance: {
+    unset: "Each device's own",
+    system: "System",
+    light: "Light",
+    dark: "Dark",
+  } satisfies Record<Exclude<DefaultAppearancePreference, ""> | "unset", string>,
 };
 const BACKGROUND_PROFILES: Record<BackgroundActivityProfileSelection, string> = {
   balanced: "Balanced",
@@ -187,9 +210,9 @@ export const sameMeaning = (key: string, one: unknown, other: unknown): boolean 
 
 /** An app setting's value. */
 export const appWords = (providers: Providers, key: string, value: unknown): string => {
-  const names = VALUE_NAMES[key as keyof ServerSettings];
-  if (value === undefined || value === null || value === "") return names?.["unset"] ?? "None";
-  if (typeof value === "string" && names?.[value] !== undefined) return names[value];
+  const names = VALUE_NAMES[key as keyof ServerSettings] ?? {};
+  if (value === undefined || value === null || value === "") return names["unset"] ?? "None";
+  if (typeof value === "string" && value !== "unset") return own(names, value) ?? value;
   if (key === "defaultSidebarRowLayout") return layoutWords(value);
   if (key === "backgroundActivity") {
     return BACKGROUND_PROFILES[(value as BackgroundActivitySettings).profile];

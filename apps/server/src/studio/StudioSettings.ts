@@ -22,6 +22,10 @@ import {
   settingsPageHref,
   type SettingsPageLink,
 } from "@t3tools/shared/settingsPageLinks";
+import {
+  normalizeServerBackgroundActivitySettings,
+  resolveServerBackgroundActivitySettings,
+} from "@t3tools/shared/backgroundActivitySettings";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { type SettingsNames, settingsNames } from "@t3tools/shared/workflowSettingsNames";
 import {
@@ -127,7 +131,7 @@ export class StudioSettings extends Context.Service<
     readonly app: Effect.Effect<Schema.Json, StudioError>;
     /** A project's workflow settings as they are now. */
     readonly project: (project: string) => Effect.Effect<Schema.Json, StudioError>;
-    /** What changed: the projects' histories, or one's, and what this chat changed. */
+    /** What changed: the projects' histories, or one's, and what the Studio chat changed. */
     readonly history: (project?: string) => Effect.Effect<Schema.Json, StudioError>;
     /** The accounts that are on, with their models and each one's options. */
     readonly models: Effect.Effect<Schema.Json>;
@@ -238,11 +242,12 @@ const make = Effect.gen(function* () {
     return toChange(made[0]!);
   }, Effect.orDie);
 
+  const anyLoop = Effect.map(workflowSettings.list, ({ groups }) =>
+    groups.find(({ declaration }) => declaration.name === LOOP_SETTINGS),
+  );
   const loop = Effect.gen(function* () {
-    const { groups } = yield* workflowSettings.list;
-    const group = groups.find(({ declaration }) => declaration.name === LOOP_SETTINGS);
     return (
-      group ??
+      (yield* anyLoop) ??
       (yield* fail(
         "This server has no workflow settings for projects: its workflows are off, or the loop's aren't there.",
       ))
@@ -263,11 +268,27 @@ const make = Effect.gen(function* () {
   /** What the app calls a project, which the settings name by their own key, and an id in a value. */
   const namesIn = (group: WorkflowSettingsGroup) =>
     Effect.map(projectTitles, (titleOf) => settingsNames(group, group.values.entries, titleOf));
-  const fieldIn = (group: WorkflowSettingsGroup, key: string) => {
+  const fieldIn = Effect.fn("StudioSettings.fieldIn")(function* (
+    group: WorkflowSettingsGroup,
+    key: string,
+  ) {
     const field = group.declaration.fields.find((one) => one.key === key);
-    return field === undefined
-      ? Effect.fail(fail(`A project has no setting "${key}". Read the project first.`))
-      : Effect.succeed(field);
+    if (field !== undefined) return field;
+    yield* notShared(group, key);
+    return yield* fail(`A project has no setting "${key}". Read the project first.`);
+  });
+  /** Refuses a setting that all projects share, with its place. */
+  const notShared = (group: WorkflowSettingsGroup | undefined, key: string) => {
+    const shared = group?.declaration.shared.find((one) => one.key === key);
+    return shared === undefined
+      ? Effect.void
+      : Effect.fail(
+          refused(
+            workflowWay(LOOP_SETTINGS, null),
+            workflowTitle(shared),
+            link("workflows", SETTINGS_PAGE_NAMES.workflows),
+          ),
+        );
   };
 
   /** What a field holds once it is set to `value`: left empty, it takes its default. */
@@ -357,6 +378,7 @@ const make = Effect.gen(function* () {
   ) {
     const setting = appSetting(key);
     if (setting === undefined) {
+      yield* notShared(yield* anyLoop, key);
       return yield* fail(`There is no setting "${key}" on this server. Read the settings first.`);
     }
     if (setting.way !== "now") {
@@ -460,8 +482,10 @@ const make = Effect.gen(function* () {
       const again = fail(
         `${row.title} was changed again since, so nothing was undone. It stays as it is now.`,
       );
-      // A setting taken off the list since is the owner's to change on its page.
-      const onPage = fail(`${row.title} can only be changed on its page now.`);
+      // The setting was taken off the list since.
+      const notHere = fail(
+        `${row.title} can no longer be changed from this chat, so nothing was undone.`,
+      );
       const { target } = row;
       if (target.kind === "project") {
         const group = yield* loop;
@@ -470,7 +494,7 @@ const make = Effect.gen(function* () {
           const gone = field === undefined ? row.title : target.called;
           return yield* fail(`${gone} is no longer in the workflow settings: nothing was undone.`);
         }
-        if (workflowWay(LOOP_SETTINGS, field) !== "now") return yield* onPage;
+        if (workflowWay(LOOP_SETTINGS, field) !== "now") return yield* notHere;
         const known = yield* providers;
         const { changed: wrote } = yield* workflowSettings
           .setField(
@@ -487,7 +511,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError((error) => fail(error.message)));
         if (!wrote) return yield* again;
       } else {
-        if (appSetting(target.key)?.way !== "now") return yield* onPage;
+        if (appSetting(target.key)?.way !== "now") return yield* notHere;
         let wrote = false;
         const at = DateTime.formatIso(yield* DateTime.now);
         yield* writeApp(
@@ -518,8 +542,15 @@ const make = Effect.gen(function* () {
   return StudioSettings.of({
     app: Effect.gen(function* () {
       const stored = redactServerSettingsForClient(yield* appNow, { secretReferences: true });
-      // Unset, its rules are still kept with the other clean-up's.
-      const current = { ...stored, worktreeCleanup: resolveWorktreeCleanup(stored, null) };
+      // As their pages read them: each can be kept in an older form, or follow from another.
+      const activity = resolveServerBackgroundActivitySettings(stored);
+      const current = {
+        ...stored,
+        worktreeCleanup: resolveWorktreeCleanup(stored, null),
+        backgroundActivity: normalizeServerBackgroundActivitySettings(stored),
+        automaticGitFetchInterval: activity.automaticGitFetchInterval,
+        providerHealthRefreshInterval: activity.providerHealthRefreshInterval,
+      };
       const known = yield* providers;
       const titleOf = yield* projectTitles;
       const { groups } = yield* workflowSettings.list;
@@ -634,8 +665,7 @@ const make = Effect.gen(function* () {
       };
     }),
     history: Effect.fn("StudioSettings.history")(function* (project) {
-      const { groups } = yield* workflowSettings.list;
-      const group = groups.find(({ declaration }) => declaration.name === LOOP_SETTINGS);
+      const group = yield* anyLoop;
       if (project !== undefined) yield* entryIn(yield* loop, project);
       const known = yield* providers;
       const { declaration } = group ?? {};
@@ -683,7 +713,7 @@ const make = Effect.gen(function* () {
             },
           ];
         }),
-        byThisChat: made
+        byStudio: made
           .map(toChange)
           .map(({ title, project: of, before, after, changedAt, undone }) => ({
             at: changedAt,
@@ -693,7 +723,7 @@ const make = Effect.gen(function* () {
             after,
             undone: undone !== null,
           })),
-        note: "The server keeps a history of the projects' settings. Of the app's own settings it knows only what this chat changed.",
+        note: "The server keeps a history of the projects' settings. Of the app's own settings it knows only what the Studio chat changed.",
       };
     }),
     models: Effect.map(providers, (known) =>
