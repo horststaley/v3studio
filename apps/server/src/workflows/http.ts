@@ -9,6 +9,7 @@ import type {
   WorkflowRunStepRead,
   WorkflowStepRepository,
 } from "@t3tools/contracts/workflow";
+import { DISPATCHER_WORKFLOW } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -115,9 +116,6 @@ export interface WorkflowStepSources<E> {
 }
 
 const isRunNotFound = Schema.is(Workflows.WorkflowRunNotFoundError);
-
-/** The workflow whose steps run a project's dispatcher, the one role a turn of the owner's keeps. */
-const DISPATCHER_WORKFLOW = "loop-dispatcher";
 
 /** Reads one step of one run, with its thread's project and that project's push repo. */
 export const makeStepReader =

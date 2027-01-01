@@ -87,7 +87,7 @@ describe("Spec: Provider turn startup", () => {
             workflowRun: {
               environmentId: EnvironmentId.make("story"),
               runId: "run",
-              workflow: "dispatcher",
+              workflow: "loop-dispatcher",
               step: "wake/1",
               role: "dispatcher",
             },
@@ -335,12 +335,16 @@ describe("Spec: Provider turn startup", () => {
       minutes: number,
       { from = 0, ...options }: Pick<StoryOptions, "wrapProjectionStore"> & { from?: number } = {},
     ) => Story.make({ name: "sign-in-changing", ...options, ...changing(from, minutes) });
-    const stepThread = (thread: ThreadId, role: "builder" | "reviewer" | "dispatcher") =>
+    const stepThread = (
+      thread: ThreadId,
+      role: "builder" | "reviewer" | "dispatcher",
+      workflow = role === "dispatcher" ? "loop-dispatcher" : "loop",
+    ) =>
       Thread.create(thread, {
         workflowRun: {
           environmentId: EnvironmentId.make("story"),
           runId: "run",
-          workflow: "loop",
+          workflow,
           step: "step",
           role,
         },
@@ -532,6 +536,22 @@ describe("Spec: Provider turn startup", () => {
         Story.turnStarts(thread, /2 runs ended[\s\S]*How is it going\?$/),
       );
     });
+
+    it.effect(
+      "still carries a message of another workflow's step with the dispatcher's role",
+      () => {
+        const thread = Thread.ref("other-workflow");
+        return signIn(20)(
+          Story.when(stepThread(thread, "dispatcher", "weekly-notes")),
+          Story.when(Thread.send(thread, "Sum up the week", sentByStep("sum-up"))),
+          Story.advance("15 minutes"),
+          Story.runs(thread, ["failed"]),
+          Story.advance("5 minutes"),
+          Story.when(Thread.send(thread, "How is it going?")),
+          Story.turnStarts(thread, /Sum up the week[\s\S]*How is it going\?$/),
+        );
+      },
+    );
 
     it.effect("marks a wake a server restart cut while it waited, and doesn't carry it", () => {
       const thread = Thread.ref("restart-waiting");

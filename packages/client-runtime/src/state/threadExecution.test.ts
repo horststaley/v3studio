@@ -17,7 +17,10 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
-import { AGENT_MESSAGE_ID_PREFIX } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import {
+  AGENT_MESSAGE_ID_PREFIX,
+  DISPATCHER_WORKFLOW,
+} from "@t3tools/shared/orchestrationV2ManualContinuation";
 import {
   usageLimitBlockedRun,
   usageLimitNoticeResetAt,
@@ -282,7 +285,7 @@ describe("thread execution presentation", () => {
         workflowRun: {
           environmentId: EnvironmentId.make("environment"),
           runId: "run",
-          workflow: "dispatcher",
+          workflow: DISPATCHER_WORKFLOW,
           step: "wake/1",
           role: "dispatcher" as const,
         },
