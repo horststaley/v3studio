@@ -408,6 +408,44 @@ describe("a dispatcher's look at its project's proofs", () => {
     });
   });
 
+  it("says what it couldn't read again of an ended proof", async () => {
+    const ended = (on: ProofRecord["on"], marks: ReadonlyArray<{ id: string; mark: string }>) =>
+      record({
+        state: "ended",
+        on: on!,
+        result: {
+          status: "COMPLETE",
+          updated: null,
+          summary: "",
+          url: null,
+          properties: [{ ...marks[0]!, name: "push_in_bounds", outcome: "proved", why: "" }],
+          left: ["May head start at 8?"],
+        },
+      });
+    const unsaid =
+      "an answer may have set it going again since, and Aristotle didn't say how it stands just now";
+    const unworded = "Aristotle didn't say just now what its properties state";
+    for (const [options, why] of [
+      [{ conversation: "new", looks: "limited" }, unsaid],
+      [
+        { conversation: "new", looks: "limited", propertiesLimitedFrom: 2 },
+        `${unsaid}; ${unworded}`,
+      ],
+      // In a project of tasks no answer sets one going again.
+      [{ propertiesLimitedFrom: 2 }, unworded],
+    ] as const) {
+      const [run] = await look(
+        ([on], [marks]) => ({ "project-1": { "run-1": { "proof/1": ended(on, marks!) } } }),
+        [{ runId: "run-1" }],
+        [{ result: RESULT }],
+        options,
+      );
+      expect(given(run).proofs).toMatchObject([
+        { state: "ended", why, questions: ["May head start at 8?"] },
+      ]);
+    }
+  });
+
   it("gives the latest ten in brief, and all of one run's", async () => {
     const many = Object.fromEntries(
       Array.from({ length: 12 }, (_, round) => [`proof/${round + 1}`, record({ state: "never" })]),

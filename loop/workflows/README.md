@@ -588,11 +588,11 @@ starts a `loop-dispatcher-proofs` run for the calling thread's project, which re
 asks Aristotle with the loop's login, on the server. So the key reaches no box, the dispatcher names no
 project, and nothing there is started, answered or stopped. A proof that ended before runs kept this
 isn't listed. What a run took as a proof's result stands, and isn't asked about again, but for a paused
-one and a conversation project's that left a question: either may have gone on since. Once a later
-proof went into the same Aristotle project, whatever V3 Studio project sent it, the view says so of an
-earlier one. Of one it asks about again it then gives no properties, as they can't be told from the
-later one's; of one that ended it gives what its run took as the result, with what each property states
-now.
+one and a conversation project's that left a question: either may have gone on since. A later proof in
+the same Aristotle project, whatever V3 Studio project sent it, can change what the project holds. Of
+an earlier one that is asked about again, the view then gives no properties, as they can't be told from
+the later one's, and says so. Of one that ended, it gives what its run took as the result; a look at
+its run adds what each property states now, and says that this may be the later one's words.
 
 In `t3_workflow` it also lists, reads, resumes and cancels its own project's runs, and lists their open
 questions: the runs about the project's tickets, and those it started for itself, such as a card, a

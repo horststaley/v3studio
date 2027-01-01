@@ -65,6 +65,8 @@ const PAUSED = {
   "check-in": "Aristotle waits at a credit check-in for the owner",
 } as const;
 const UNSAID = "Aristotle didn't say how it stands just now";
+const REOPENED = `an answer may have set it going again since, and ${UNSAID}`;
+const UNWORDED = "Aristotle didn't say just now what its properties state";
 const UNREAD = "Aristotle didn't give its properties just now";
 const UNLISTED = "Aristotle didn't say just now whether it has open questions";
 const OVERTAKEN = "a later proof went into its Aristotle project since";
@@ -156,8 +158,12 @@ const shown = Effect.fn("shown")(function* (
   const states = new Map(stated?.map((each) => [`${each.id} ${each.mark}`, each.states]));
   const why = [
     stands.why,
+    open && seen === null && record.state === "ended" && record.result?.status !== "PAUSED"
+      ? REOPENED
+      : undefined,
     unread ? (followed ? MIXED : UNREAD) : undefined,
     followed && seen === null && states.size > 0 ? RESTATED : undefined,
+    whole && stated === null && (result?.properties.length ?? 0) > 0 ? UNWORDED : undefined,
     seen?.unlisted === true ? UNLISTED : undefined,
   ]
     .filter((each) => each !== undefined)
