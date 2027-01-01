@@ -1361,10 +1361,10 @@ const runs = Effect.fn("runs")(function* (
     ...rows,
     ...(FOLDS ? { section: proof.provingSection(offer.files, purpose) } : {}),
   };
-  const asks = (settled: boolean) => ({
+  const asks = (as: { readonly settled: boolean; readonly again: boolean }) => ({
     ...inProof,
     task: proof.proveTask(offer, purpose),
-    outcome: proof.startedOutcome(offer.files, purpose, settled),
+    outcome: proof.startedOutcome(offer.files, purpose, as),
   });
   /** One try to start it or to find it started, as its step keeps it. */
   const starting = <E, R>(
@@ -1380,7 +1380,7 @@ const runs = Effect.fn("runs")(function* (
       stepName,
       {
         returns: ProofStarted,
-        label: { title: "Sending it to Aristotle", ...asks(looks === 0) },
+        label: { title: "Sending it to Aristotle", ...asks({ settled: looks === 0, again }) },
       },
       starting(to, { settled: looks === 0, again }, send(ctx, stepName, job, offer, changed, to)),
     );
@@ -1394,7 +1394,10 @@ const runs = Effect.fn("runs")(function* (
         `${stepName}/look/${look}`,
         {
           returns: ProofStarted,
-          label: { title: "Looking for it on Aristotle", ...asks(look === looks) },
+          label: {
+            title: "Looking for it on Aristotle",
+            ...asks({ settled: look === looks, again }),
+          },
         },
         starting(
           to,
@@ -1493,7 +1496,10 @@ const runs = Effect.fn("runs")(function* (
         nth("absent/look"),
         {
           returns: ProofStarted,
-          label: { title: "Looking for it on Aristotle once more", ...asks(true) },
+          label: {
+            title: "Looking for it on Aristotle once more",
+            ...asks({ settled: true, again: false }),
+          },
         },
         starting(
           plan,

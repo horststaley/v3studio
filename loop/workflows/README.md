@@ -606,10 +606,11 @@ run for the calling thread's project, which reads those records and asks Aristot
 login, on the server. So the key reaches no box, the dispatcher names no project, and nothing there is
 started, answered or stopped. A proof its run last looked at before runs kept this isn't listed, even
 one that still goes, and which of two sent before that came later isn't told. What a run took as a
-proof's result stands, and isn't asked about again, but for a paused one and a conversation project's
-that may have left a question: either may have gone on since. A later proof in the same Aristotle
-project, whatever V3 Studio project sent it, changes what that project holds: `shown` in
-`lib/dispatcherProofs.ts` keeps the two apart. What can't be told is left out, and `why` says so.
+proof's result stands, and isn't asked about again, but for a paused one and one that may have left a
+question in a conversation project, or in one that may be: either may have gone on since. A later proof
+in the same Aristotle project, whatever V3 Studio project sent it, changes what that project holds:
+`shown` in `lib/dispatcherProofs.ts` keeps the two apart. What can't be told is left out, and `why` says
+so.
 
 In `t3_workflow` it also lists, reads, resumes and cancels its own project's runs, and lists their open
 questions: the runs about the project's tickets, and those it started for itself, such as a card, a

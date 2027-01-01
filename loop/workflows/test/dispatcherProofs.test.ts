@@ -328,6 +328,37 @@ describe("a dispatcher's look at its project's proofs", () => {
     ]);
   });
 
+  it("says that a proof doesn't count for this version, also while it is paused or goes on", async () => {
+    const uncounted = "it holds another version of src/ring.h";
+    const result = { status: "PAUSED", updated: null, summary: "", url: null, properties: [] };
+    const [run] = await look(
+      ([paused, going]) => ({
+        "project-1": {
+          "run-1": {
+            "proof/1": record({
+              state: "ended",
+              on: paused!,
+              result: { ...result, left: [], uncounted },
+            }),
+            "proof/2": record({
+              state: "ended",
+              on: going!,
+              result: { ...result, left: [], uncounted },
+              at: "2026-12-20T09:00:00.000Z",
+            }),
+          },
+        },
+      }),
+      [{}],
+      [{ result: { ...RESULT, status: "PAUSED", scope: "organization" } }, { hold: true }],
+    );
+    const why = `it doesn't count for this version: ${uncounted}`;
+    expect(given(run).proofs).toMatchObject([
+      { state: "paused", why: `Aristotle ran out of credits; ${why}` },
+      { state: "going", why },
+    ]);
+  });
+
   it("asks again of a proof an answer may have set going, until a later one has its task", async () => {
     const left = {
       status: "COMPLETE",
@@ -346,6 +377,14 @@ describe("a dispatcher's look at its project's proofs", () => {
       { conversation: "new" },
     );
     expect(given(answered).proofs).toMatchObject([{ state: "going", questions: [] }]);
+    // Also one whose task its run never learned, as the CLI couldn't list it yet.
+    const [unlisted] = await look(
+      ([on]) => ({ "project-1": { "run-1": { "proof/1": ended({ ...on!, task: null }) } } }),
+      [{ runId: "run-1" }],
+      script,
+      { conversation: "new" },
+    );
+    expect(given(unlisted).proofs).toMatchObject([{ state: "going", questions: [] }]);
     // Also one whose run couldn't tell whether it left a question.
     const { left: _, ...untold } = left;
     const [untoldNow] = await look(

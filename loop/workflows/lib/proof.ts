@@ -768,10 +768,14 @@ export const shortOf = (short: Short) =>
 
 /**
  * Whether and how a proof started. A `refused` one surely sent nothing. One that is `absent` may
- * still show, until the last look for it, `settled`.
+ * still show, until the last look for it, `settled`. Of one sent `again`, the first may have started.
  */
 export const startedOutcome =
-  (files: ReadonlyArray<string>, purpose: Purpose = "proof", settled = true) =>
+  (
+    files: ReadonlyArray<string>,
+    purpose: Purpose,
+    { settled, again }: { readonly settled: boolean; readonly again: boolean },
+  ) =>
   (
     started:
       | {
@@ -788,6 +792,7 @@ export const startedOutcome =
       | { readonly state: "unknown"; readonly said?: string | undefined },
   ) => {
     const never = started.state === "absent" && settled;
+    const first = again ? ["The first send may still have started it, and used credits."] : [];
     return started.state === "changed"
       ? "Nothing sent: the Aristotle project changed since it was looked at, so it's looked at again"
       : started.state === "started"
@@ -800,7 +805,7 @@ export const startedOutcome =
         : started.state === "refused"
           ? {
               text: `Aristotle didn't start it${started.short === undefined ? "" : `: ${shortOf(started.short)}`}`,
-              points: [started.why, "Nothing was sent this time, so it used no credits."],
+              points: [started.why, "Nothing was sent this time, so it used no credits.", ...first],
             }
           : {
               text: never
@@ -810,9 +815,9 @@ export const startedOutcome =
                   : "Aristotle doesn't show whether it started",
               points: [
                 ...(started.said === undefined ? [] : [`The send failed with: ${started.said}`]),
-                never
-                  ? "Nothing ran, so it used no credits."
-                  : "If it did start, it may have used credits.",
+                ...(never
+                  ? [`Nothing ran${again ? " this time" : ""}, so it used no credits.`, ...first]
+                  : ["If it did start, it may have used credits."]),
               ],
             };
   };

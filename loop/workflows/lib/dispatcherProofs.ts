@@ -111,21 +111,14 @@ const standing = (
       };
     case "lost":
       return { state: "not known", ...(record.why === undefined ? {} : { why: record.why }) };
-    case "ended": {
-      const uncounted = record.result?.uncounted;
+    case "ended":
       if (live === null || live.stands === "ended" || live.stands === "unknown") {
         return record.result?.status === "PAUSED" && live?.stands !== "ended"
           ? later
             ? { state: "not known", why: PASSED }
             : { state: "paused", why: UNSAID }
-          : {
-              state: "ended",
-              ...(uncounted === undefined
-                ? {}
-                : { why: `it doesn't count for this version: ${uncounted}` }),
-            };
+          : { state: "ended" };
       }
-    }
     // falls through
     case "started":
       return live === null || live.stands === "unknown"
@@ -157,13 +150,14 @@ const shown = Effect.fn("shown")(function* (
   // this one's task still says how it stands, but the properties are the project's.
   const later = followed && (on?.task === null || on?.task === on?.project);
   // What a run took as its result stands, but for one that may have gone on since: one that only
-  // paused, or a conversation project's that may have left a question: an answer sets it going.
+  // paused, or a conversation project's that may have left a question: an answer sets it going. One
+  // whose task the run never learned may be in such a project.
   const open =
     !later &&
     (record.state === "started" ||
       (record.state === "ended" &&
         (record.result?.status === "PAUSED" ||
-          (on?.task === on?.project && record.result?.left?.length !== 0))));
+          ((on?.task === on?.project || on?.task === null) && record.result?.left?.length !== 0))));
   const live =
     config === undefined || on === undefined || !open
       ? null
@@ -194,8 +188,11 @@ const shown = Effect.fn("shown")(function* (
     : worded.includes(true)
       ? RESTATED
       : undefined;
+  // What the run took it for holds however it goes on.
+  const uncounted = record.result?.uncounted;
   const why = [
     stands.why,
+    uncounted === undefined ? undefined : `it doesn't count for this version: ${uncounted}`,
     open && seen === null && record.state === "ended" && record.result?.status !== "PAUSED"
       ? REOPENED
       : undefined,
