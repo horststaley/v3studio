@@ -313,6 +313,7 @@ import {
 } from "./sidebar/SidebarListMarkers";
 import { shareableLinkOrigin } from "../hostedPairing";
 import { SidebarNeedsYouEntry } from "./sidebar/SidebarNeedsYouEntry";
+import { SidebarWorkflowsEntry } from "./sidebar/SidebarWorkflowsEntry";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -3866,6 +3867,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               onClearSearch={clearThreadSearch}
             />
             <SidebarNeedsYouEntry />
+            <SidebarWorkflowsEntry />
             {scopedProjectGroups.length > 0 && !showEmptyState ? (
               <div className="mt-1 flex px-2">
                 <SharedTooltipTrigger
