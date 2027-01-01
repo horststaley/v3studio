@@ -842,16 +842,19 @@ const timed = Effect.fn("timed")(function* (
   const look = (sure: boolean) =>
     Effect.timed(aristotle.watch(ctx.config, sent.project, sent.task, ms, before, sure));
   let [took, watched] = yield* look(known);
+  const seen = watched.state === "paused" ? { seen: true as const } : {};
   // A pause without its properties is read again before the owner hears of it. Like the rest of the
   // pause, that is no time of the wait.
   for (let again = 0; again < 2; again++) {
     if (watched.state !== "paused" || watched.unread !== true) break;
     yield* Effect.sleep(shorter(RESEND, ctx.watch));
     const [more, read] = yield* look(true);
+    // One that failed, and so has no page, tells nothing new: the run is still paused.
+    if (read.state === "running" && read.url === undefined) continue;
     if (read.state !== "paused") took = Duration.sum(took, more);
     watched = read;
   }
-  const read = { ...watched, waited: Duration.toMillis(took), given: ms };
+  const read = { ...watched, waited: Duration.toMillis(took), given: ms, ...seen };
   if (read.state === "ended") return read;
   if (read.state === "paused") {
     yield* onPage(read.result.url);
@@ -1409,6 +1412,7 @@ const runs = Effect.fn("runs")(function* (
       }),
     );
     if (watched.state === "overtaken") return { kind: "lost", why: OVERTAKEN } satisfies Came;
+    known ||= watched.seen === true;
     const given = watched.given ?? most(beforeMs);
     waited += watched.waited;
     if ("progress" in watched) progress = watched.progress ?? progress;
@@ -1433,7 +1437,6 @@ const runs = Effect.fn("runs")(function* (
       waited += quietMs;
     }
     if (watched.state === "paused" && !stale) {
-      known = true;
       // None of this counts as waiting for the proof: it does nothing until the owner continues it.
       const { updated, url } = watched.result;
       const was = { updated, why: watched.why, credits: watched.credits };
@@ -1641,6 +1644,7 @@ const runs = Effect.fn("runs")(function* (
                 ),
         );
         if (went === "paused") {
+          known = true;
           // Nobody answered it, so it's answered anew if the proof still asks once it goes on.
           handled.delete(open.id);
           // The next watch tells the owner of the pause, also where the wait has just run out.

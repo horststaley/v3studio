@@ -232,14 +232,19 @@ describe("a proof Aristotle pauses", () => {
     expect(card(ended.world, PAUSED).data.body).toContain(why);
   });
 
-  it("reads a pause without its properties again before it asks", async () => {
+  it.each([
+    ["reads a pause without its properties again before it asks", {}],
+    ["does so after a look that is rate limited too", { 2: 6 }],
+  ])("%s", async (_, exits) => {
     const ended = await runTicket(
       scenario({
-        script: [pausing({ ...noCredits(FOR_GOOD), unreadFor: 2 })],
+        script: [pausing({ ...noCredits(FOR_GOOD), unreadFor: 2, exits })],
         answer: (name) => (PAUSED.test(name) ? WITHOUT : undefined),
       }),
     );
     expect(ended.run.status).toBe("completed");
+    // None of it is time of the wait, nor takes another watch.
+    expect(ended.steps.filter((step) => /\/watch\/\d+$/.test(step.name))).toHaveLength(1);
     expect(card(ended.world, PAUSED).data.body).toContain("So far: 1 proved");
     expect(card(ended.world, `merge/${H1}`).title).toContain("2 unresolved, 1 proved.");
   });
@@ -406,6 +411,7 @@ describe("a proof Aristotle pauses", () => {
     ["while it waits", WAIT, [4, 6]],
     ["while the card is open", null, [4, 4, 4, 6]],
     ["while its properties are read again", null, [4]],
+    ["after its properties couldn't be read again", null, [6, 6, 4, 4, 4, 6]],
   ])("says that the project is gone %s, also after a rate limit", async (when, choice, first) => {
     const exits = Object.fromEntries(
       Array.from({ length: 50 }, (_, at) => [at + 2, first[at] ?? 4]),
@@ -421,6 +427,46 @@ describe("a proof Aristotle pauses", () => {
     expect(ended.run.status).toBe("paused");
     expect(ended.run.detail).toContain("Aristotle's CLI show exited 4");
     expect(ended.steps.filter((step) => step.name.includes("/late/"))).toEqual([]);
+  });
+
+  it("says that the project is gone once the run worked again before the card", async () => {
+    const gone = Object.fromEntries(Array.from({ length: 50 }, (_, at) => [at + 1, 4]));
+    const ended = await runTicket(
+      scenario({
+        script: [
+          {
+            ...pausing({ ...noCredits(1), unreadFor: 1 }, { ...noCredits(FOR_GOOD), exits: gone }),
+            hold: true,
+          },
+        ],
+        answer: (name) => (name.includes("/late/") ? "Go on without it" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("paused");
+    expect(ended.run.detail).toContain("Aristotle's CLI show exited 4");
+    expect(pauseCards(ended)).toEqual([]);
+  });
+
+  it("says that the project is gone once an answer found the run paused", async () => {
+    const gone = Object.fromEntries(Array.from({ length: 50 }, (_, at) => [at + 2, 4]));
+    const ended = await runTicket(
+      scenario({
+        script: [
+          {
+            ...pausing({ ...noCredits(FOR_GOOD), exits: gone }),
+            questions: [{ id: "q-1", content: "Overwrite or refuse?" }],
+            asksLate: true,
+            pausesAfter: 1,
+            hold: true,
+          },
+        ],
+        prove: { wait: "6 seconds", watch: "2 seconds" },
+        answer: (name) => (name.includes("/late/") ? "Go on without it" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("paused");
+    expect(ended.run.detail).toContain("Aristotle's CLI show exited 4");
+    expect(ended.steps.find((step) => /\/reply\/1$/.test(step.name))?.result).toBe("paused");
   });
 
   it("keeps the card through a single look that fails", async () => {

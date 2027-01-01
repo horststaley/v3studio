@@ -2074,7 +2074,7 @@ const withoutProgress = () => {
       "const { url: _, ...old } = started; return old;",
     ],
     [
-      "const read = { ...watched, waited: Duration.toMillis(took), given: ms };",
+      "const read = { ...watched, waited: Duration.toMillis(took), given: ms, ...seen };",
       "const { url: _, ...old } = { url: null, ...watched }; const read = { ...old, waited: Duration.toMillis(took) };",
     ],
     ["const listed = yield* aristotle.standing(ctx.config, sent.project);", "const listed = null;"],

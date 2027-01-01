@@ -356,8 +356,15 @@ export const CreditsLeft = Schema.NullOr(Schema.Literals(["some", "none"]));
  */
 export const PauseOver = Schema.Literals(["went on", "came", "answered", "unsaid"]);
 
-/** What every watch keeps: how long it waited, and, since watches kept it, how long it might. */
-const watchedFor = { waited: Schema.Number, given: Schema.optional(Schema.Number) };
+/**
+ * What every watch keeps: how long it waited, and, since watches kept it, how long it might. `seen`
+ * where it saw the run paused, so that a later one which doesn't find the run is an error.
+ */
+const watchedFor = {
+  waited: Schema.Number,
+  given: Schema.optional(Schema.Number),
+  seen: Schema.optional(Schema.Literal(true)),
+};
 /** How far the proof was after a watch that didn't end it, when Aristotle said. */
 const progress = Schema.optional(ProofProgress);
 
