@@ -12,7 +12,9 @@ project's dispatcher look at what it found ("Each night", in the [loop's guide](
   A start by hand can name a commit to review from; its pass doesn't count as a night that passed.
 - **It is red for more than one reason.** Exit code 1: Aristotle refuted a property, or stopped with a question. Any
   other code: the review didn't finish. "No new commits since … failed": nothing ran, and what that night found stands.
-- **After a fault, every later night with new commits reviews the same code again,** until one passes.
+- **After a fault, every later night with new commits reviews the same code again,** until one passes. Before any night
+  has passed, each one starts where the first did. A night run again that fails takes back the passes at its commit and
+  after it.
 - **A green night isn't a proof.** Its "No result" counts what Aristotle neither proved nor refuted.
 - Anyone can read a public repository's logs, so a job prints counts alone. Aristotle's own output, which links the run
   and says how to set a fault off, stays on the runner. The rest is in the Aristotle project that the job names.
@@ -30,7 +32,8 @@ project's dispatcher look at what it found ("Each night", in the [loop's guide](
    ARISTOTLE_PATHS="$(printf 'src\nlib')" aristotle review --directory . --scope changed --base-ref COMMIT --dry-run
    ```
 
-4. Its clock starts once it is on `main`. Start the first night by hand, to see what one costs.
+4. Its clock starts once it is on `main`. Start the first night by hand, to see what one costs. To stop the nights for a
+   while, disable the workflow on GitHub: V3 Studio then says once that it is switched off.
 
 When the CLI has a new release, change the image's digest here and in each repository. Keep the names of the workflow
 and its run, of its job (`review`), and of the steps that find what changed and review it, and the `Properties:` line: V3
@@ -93,12 +96,17 @@ jobs:
           SINCE: ${{ inputs.since }}
         run: |
           workflow="${GITHUB_WORKFLOW_REF%%@refs/*}"
-          # This workflow's finished runs on this branch, newest first: "<conclusion> <commit> <url> <start>".
-          # Not those from a chosen commit: they may have left out code that no night has passed.
+          # This workflow's runs on this branch, the latest attempt's newest first: "<conclusion> <commit> <url> <start>",
+          # <start> the first attempt's, and the conclusion "unfinished" for one gh gives none. Of two that started in
+          # the same second, a failure first. Not those from a chosen commit: they may have left out code that no night
+          # has passed. The newest 1000, almost three years of nights, and first the line "full" when there may be more.
           runs() {
             gh run list --repo "$GITHUB_REPOSITORY" --workflow "${workflow##*/}" --branch "$GITHUB_REF_NAME" \
-              --limit 100 --json conclusion,headSha,url,createdAt,displayTitle "$@" \
-              --jq 'map(select(.displayTitle == "Aristotle nightly")) | sort_by(.createdAt) | reverse | .[] | "\(.conclusion) \(.headSha) \(.url) \(.createdAt)"'
+              --limit 1000 --json conclusion,headSha,url,createdAt,startedAt,displayTitle "$@" \
+              --jq '(if length == 1000 then "full" else empty end),
+                (map(select(.displayTitle == "Aristotle nightly")) |
+                sort_by(.startedAt, (.conclusion == "failure")) | reverse | .[] |
+                "\(if (.conclusion // "") == "" then "unfinished" else .conclusion end) \(.headSha) \(.url) \(.createdAt)")'
           }
           if [ -n "$SINCE" ]; then
             base=$(git rev-parse --verify "$SINCE^{commit}")
@@ -110,7 +118,8 @@ jobs:
           else
             finished=$(runs --status completed)
             read -r conclusion commit url _ <<< "$(grep -m1 -E '^(success|failure) ' <<< "$finished" || true)" || true
-            if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$commit" = "$GITHUB_SHA" ]; then
+            # A rerun is in progress, so not among these: it would go by the next night at its commit.
+            if [ "$GITHUB_RUN_ATTEMPT" = 1 ] && [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$commit" = "$GITHUB_SHA" ]; then
               if [ "$conclusion" = failure ]; then
                 echo "::error::No new commits since $url failed. Run the workflow by hand to review again."
                 exit 1
@@ -119,25 +128,53 @@ jobs:
               echo "skip=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            passed=$(runs --status success)
-            read -r _ base _ start <<< "$passed" || true
+            # The newest pass that main's history still holds, as a rewrite can drop or undo later ones, and at none of
+            # whose commits a later attempt failed: a night with no new commits passes on another's word, and a rerun of
+            # an older night can fail after later nights passed. A rerun reviews its commit again, not from a pass there.
+            base=
+            failed=
+            [ "$GITHUB_RUN_ATTEMPT" = 1 ] || failed=$GITHUB_SHA
+            while read -r conclusion pass _; do
+              if [ "$conclusion" = failure ]; then
+                [[ " $failed " == *" $pass "* ]] || failed="$failed $pass"
+              elif [ "$conclusion" = success ] && git merge-base --is-ancestor "$pass" HEAD 2> /dev/null; then
+                for f in $failed; do
+                  git merge-base --is-ancestor "$f" "$pass" 2> /dev/null && continue 2
+                done
+                base=$pass
+                break
+              fi
+            done <<< "$finished"
             if [ -z "$base" ]; then
+              all=$(runs)
+              if [ "$(head -n 1 <<< "$finished")" = full ] || [ "$(head -n 1 <<< "$all")" = full ]; then
+                # One that counts, as above. Runs from a chosen commit aren't passes.
+                echo "::error::No pass that counts is among the newest 1000 runs. Nights fail until the workflow changes."
+                exit 1
+              fi
               # No night has passed yet: from where the first night began, a day before it started, as nothing it
-              # covered has passed. With no night yet, the past day.
-              read -r _ _ _ start <<< "$(tail -n 1 <<< "$finished")" || true
+              # covered has passed. Of any status, as a rerun of it is in progress. With no night yet, the past day.
+              # Along main's own line, as a merge brings older commits, and from the first night's commit, as a later
+              # commit can bear an older date, unless a rewrite has dropped it.
+              read -r _ first _ start <<< "$(sort -k 4 <<< "$all" | head -n 1)" || true
               start=$(date -u -d "${start:-now} 24 hours ago" +%FT%TZ)
-            elif ! git merge-base --is-ancestor "$base" HEAD; then
-              # Main was rewritten: from main as it stood when the last night that passed started.
-              base=
-            fi
-            if [ -z "$base" ]; then
-              base=$(git rev-list -1 --before="$start" HEAD)
-              # From the first commit, the review would leave out that commit's code, and pass.
+              ref=HEAD
+              [ -n "$first" ] && git merge-base --is-ancestor "$first" HEAD 2> /dev/null && ref=$first
+              base=$(git rev-list -1 --first-parent --before="$start" "$ref")
+              # From the first commit, the review would leave out that commit's code, and pass. The first night stays
+              # the first.
               if [ -z "$base" ]; then
-                echo "::error::No commit is older than $start, where the review would start."
+                echo "::error::No commit is older than $start. Nights fail until the workflow changes."
                 exit 1
               fi
             fi
+          fi
+          # The CLI leaves out a file whose name isn't UTF-8, and would pass without it. By its own test: iconv takes
+          # some that Python doesn't.
+          if ! git diff --name-only --diff-filter=d -z "$base" HEAD |
+            python3 -I -c 'import sys; sys.stdin.buffer.read().decode("utf-8")' 2> /dev/null; then
+            echo "::error::A file changed since $base has a name that isn't UTF-8, so the review would leave it out."
+            exit 1
           fi
           echo "::notice::Reviewing what changed from $base to $GITHUB_SHA."
           echo "base=$base" >> "$GITHUB_OUTPUT"
@@ -178,7 +215,7 @@ jobs:
           review=$!
           code=0
           wait "$review" || code=$?
-          if [ -n "${stopped:-}" ]; then # the signal ended that wait, not the CLI
+          if [ -n "${stopped:-}" ] && [ "$code" -gt 128 ]; then # the signal ended that wait, not the CLI
             code=0
             wait "$review" || code=$?
           fi
@@ -188,7 +225,8 @@ jobs:
           import sys, xml.etree.ElementTree as ET
           cases = list(ET.parse(sys.argv[1]).getroot().iter("testcase"))
           n = lambda tag: sum(c.find(tag) is not None for c in cases)
-          print(f"Properties: {len(cases)}. Refuted: {n('failure')}. Errors: {n('error')}. No result: {n('skipped')}.")
+          # The case with an error is the run's own, saying why it stopped, not a property.
+          print(f"Properties: {len(cases) - n('error')}. Refuted: {n('failure')}. Errors: {n('error')}. No result: {n('skipped')}.")
           PY
           fi
           case "$code" in

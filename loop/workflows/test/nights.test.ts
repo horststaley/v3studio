@@ -88,9 +88,15 @@ describe("how a night finds what changed", () => {
     readonly title?: string;
     /** When it was made; days apart by default, all after the second commit. */
     readonly on?: string;
+    /** When its latest attempt started; when it was made by default. */
+    readonly tried?: string;
   }
   /** A repository of three commits, the first two days old, and the step's run on the last one. */
-  const find = (past: ReadonlyArray<Past>, event = "schedule", since = "", young = false) => {
+  const find = (
+    past: ReadonlyArray<Past>,
+    event = "schedule",
+    { since = "", young = false, attempt = "1", adds = undefined as Buffer | undefined } = {},
+  ) => {
     const folder = scratch();
     const git = (...args: ReadonlyArray<string>) =>
       NodeChildProcess.execFileSync("git", args, { cwd: folder, encoding: "utf8" }).trim();
@@ -121,6 +127,22 @@ describe("how a night finds what changed", () => {
       );
       commits[name] = git("rev-parse", "HEAD");
     }
+    if (adds !== undefined) {
+      NodeFS.writeFileSync(Buffer.concat([Buffer.from(`${folder}/`), adds]), "");
+      git("add", "-A");
+      git(
+        "-c",
+        "user.name=A",
+        "-c",
+        "user.email=a@b.test",
+        "commit",
+        "-q",
+        "--amend",
+        "-m",
+        "third",
+      );
+      commits["third"] = git("rev-parse", "HEAD");
+    }
     // One that no branch has.
     commits["aside"] = git(
       "-c",
@@ -132,13 +154,17 @@ describe("how a night finds what changed", () => {
       "aside",
       "HEAD^{tree}",
     );
-    const listed = past.map(({ at, conclusion, on, title = "Aristotle nightly" }, index) => ({
-      conclusion,
-      headSha: commits[at],
-      url: `https://github.test/runs/${index}`,
-      createdAt: on ?? new Date(Date.UTC(2026, 0, 9 - index)).toISOString(),
-      displayTitle: title,
-    }));
+    const listed = past.map(({ at, conclusion, on, tried, title = "Aristotle nightly" }, index) => {
+      const createdAt = on ?? new Date(Date.UTC(2026, 0, 9) - index * 86_400_000).toISOString();
+      return {
+        conclusion,
+        headSha: commits[at],
+        url: `https://github.test/runs/${index}`,
+        createdAt,
+        startedAt: tried ?? createdAt,
+        displayTitle: title,
+      };
+    });
     NodeFS.writeFileSync(NodePath.join(folder, "runs.json"), JSON.stringify(listed));
     // As `gh run list` does: the runs of that status, through the `--jq` it is given.
     program(
@@ -149,13 +175,14 @@ while [ $# -gt 0 ]; do
   case "$1" in --status) status=$2; shift ;; --jq) jq=$2; shift ;; esac
   shift
 done
-/usr/bin/jq -c --arg s "$status" 'map(select(if $s == "completed" then .conclusion != "" else .conclusion == $s end))' runs.json | /usr/bin/jq -r "$jq"
+/usr/bin/jq -c --arg s "$status" 'map(select(if $s == "" then true elif $s == "completed" then .conclusion != "" else .conclusion == $s end))' runs.json | /usr/bin/jq -r "$jq"
 `,
     );
     const ran = runs(FINDS, folder, {
       GITHUB_WORKFLOW_REF: `${REPO}/.github/workflows/${FILE}@refs/heads/main`,
       GITHUB_REF_NAME: "main",
       GITHUB_EVENT_NAME: event,
+      GITHUB_RUN_ATTEMPT: attempt,
       GITHUB_SHA: commits["third"]!,
       SINCE: since === "" ? "" : commits[since]!,
     });
@@ -185,7 +212,17 @@ done
       [failed("second"), passed("first")],
       "base=first",
     ],
-    ["the day before the first night, when none has passed", [failed("first")], "base=second"],
+    ["the day before the first night, when none has passed", [failed("second")], "base=second"],
+    [
+      "the line of the first night's commit then, not a later one with an older date",
+      [failed("first")],
+      "base=first",
+    ],
+    [
+      "the pass before one that a later attempt at its commit took back",
+      [passed("second"), { ...failed("second"), tried: "2026-01-10T00:00:00Z" }, passed("first")],
+      "base=first",
+    ],
     [
       "that day also once later nights failed, so what the first one found stays in",
       [failed("second"), { ...failed("second"), on: "2026-01-02T12:00:00Z" }],
@@ -203,19 +240,48 @@ done
     expect([ran.code, ran.found]).toEqual([0, found]);
   });
 
+  it("reviews its commit again when GitHub runs it again", () => {
+    const again = find([passed("third"), passed("second")], "schedule", { attempt: "2" });
+    expect([again.code, again.found]).toEqual([0, "base=second"]);
+  });
+
   it("stays red with no commit since one that failed, unless it is started by hand", () => {
     const again = find([failed("third"), passed("first")]);
     expect([again.code, again.found]).toEqual([1, null]);
     expect(again.public).toMatch(/No new commits since \S+ failed\./);
     expect(find([failed("third"), passed("first")], "workflow_dispatch").found).toBe("base=first");
-    expect(find([passed("third")], "workflow_dispatch", "second").found).toBe("base=second");
+    expect(find([passed("third")], "workflow_dispatch", { since: "second" }).found).toBe(
+      "base=second",
+    );
   });
 
   it.each([
-    ["a commit that isn't in main's history", "aside", false, "isn't in the history of main."],
-    ["no night yet and no commit older than a day", "", true, "No commit is older than "],
-  ])("is red, and says so, with %s", (_, since, young, says) => {
-    const ran = find([], "workflow_dispatch", since, young);
+    [
+      "a commit that isn't in main's history",
+      [],
+      { since: "aside" },
+      "isn't in the history of main.",
+    ],
+    [
+      "no night yet and no commit older than a day",
+      [],
+      { young: true },
+      "No commit is older than ",
+    ],
+    [
+      "no pass in as many runs as it lists",
+      Array.from({ length: 1000 }, () => failed("second")),
+      {},
+      "No pass that counts is among the newest 1000 runs.",
+    ],
+    [
+      "a changed file whose name isn't UTF-8",
+      [passed("second")],
+      { adds: Buffer.from([0x61, 0xff]) },
+      "has a name that isn't UTF-8",
+    ],
+  ])("is red, and says so, with %s", (_, past, given, says) => {
+    const ran = find(past, "workflow_dispatch", given);
     expect([ran.code, ran.found]).toEqual([1, null]);
     expect(ran.public).toContain(says);
     // As GitHub shows it, after the step's own script.
@@ -232,6 +298,8 @@ const report = (cases: string) =>
   `<?xml version="1.0" ?><testsuites><testsuite><properties><property name="aristotle.project_url" value="${LINK}"/></properties>${cases}</testsuite></testsuites>`;
 const HELD = '<testcase name="ring_in_bounds"/>';
 const FAILED = `<testcase name="ring_push"><failure message="refuted" type="refuted">Refutation evidence: ${EVIDENCE}</failure></testcase>`;
+const ASKED =
+  '<testcase name="Aristotle run"><error message="stopped with a question"/></testcase>';
 const OPEN = '<testcase name="ring_slow"><skipped message="in progress"/></testcase>';
 
 /** What GitHub gives the review. */
@@ -309,6 +377,13 @@ describe("what a night's job shows", () => {
     expect(ran.end).toEqual(end);
     expect(ran.public).toContain(`didn't finish (exit code ${code})`);
     expect(ran.public).not.toMatch(/aristotle\.test|data\[8\]|credits/);
+  });
+
+  it("counts a run that stopped for a decision as an error, and as no property", () => {
+    const ran = review(1, report(HELD + ASKED));
+    expect(ran.public).toContain("Properties: 1. Refuted: 0. Errors: 1. No result: 0.");
+    const counted = { all: 1, refuted: 0, errors: 1 };
+    expect(ran.end).toEqual({ state: "finished", passed: false, counted });
   });
 
   it("keeps the CLI's exit code when its report can't be read", () => {
@@ -810,6 +885,20 @@ describe("reading Aristotle's nights", () => {
               );
             }),
           );
+          // Then it is there, and the owner switched it off.
+          yield* s.w.store(
+            keys.nightWatch("example"),
+            JSON.stringify({ from: at, looked: at, last: at - 32 * 3_600_000, read: [] }),
+          );
+          s.github.state.workflows.set(FILE, { state: "disabled_manually", runs: [] });
+          yield* s.w.serve(
+            Effect.gen(function* () {
+              yield* s.w.nights;
+              expect(ends(yield* s.w.nights).slice(0, -3)).toEqual([
+                "completed: The nightly workflow is switched off on GitHub, so no night runs",
+              ]);
+            }),
+          );
         }),
       )
       .finally(s.close);
@@ -948,6 +1037,14 @@ describe("the parts of reading a night", () => {
     const third = lookedAt(second.next, [night], at, "off");
     const fourth = lookedAt(third.next, [night], at + 20 * hour, "off");
     expect(lookedAt(fourth.next, [night], at + 31 * hour, "off").missing).not.toBeNull();
+    // Switched off, then on again: the next is due a day later, not at once.
+    const off = lookedAt(was, [], then, "off", false);
+    expect(off.missing).toBe(was.last);
+    const still = lookedAt(off.next, [], then + 20 * hour, "off", false);
+    expect(still.missing).toBeNull();
+    const on = lookedAt(still.next, [], then + 44 * hour, "none");
+    expect(on.missing).toBeNull();
+    expect(lookedAt(on.next, [], then + 51 * hour, "none").missing).not.toBeNull();
     const away = { ...was, looked: then - 400 * hour, last: then - 400 * hour };
     const back = lookedAt(away, [], then, "off");
     expect(back.missing).toBeNull();

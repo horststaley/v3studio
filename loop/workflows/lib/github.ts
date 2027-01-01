@@ -451,8 +451,11 @@ export interface ListedRun {
   readonly updatedAt: number;
 }
 
-/** Whether GitHub still starts a workflow: `absent` without its file, `off` once turned off. */
-export type WorkflowState = "on" | "off" | "absent";
+/**
+ * Whether GitHub still starts a workflow: `absent` without its file, `off` once someone switched it off,
+ * and `lapsed` where GitHub did, as in a repository without activity.
+ */
+export type WorkflowState = "on" | "off" | "lapsed" | "absent";
 
 /**
  * The newest runs of the workflow file `file` on `branch` that one of `events` started.
@@ -481,8 +484,9 @@ export const runsOf = (
         call,
         `${at}/runs?branch=${encodeURIComponent(branch)}&per_page=30`,
       )) as { readonly workflow_runs: ReadonlyArray<ActionsRun> };
+      const { state } = found.json as { readonly state?: string };
       return {
-        state: (found.json as { readonly state?: string }).state === "active" ? "on" : "off",
+        state: state === "active" ? "on" : state === "disabled_manually" ? "off" : "lapsed",
         runs: listed.workflow_runs
           .filter((run) => run.head_branch === branch && events.includes(run.event))
           .map((run) => ({

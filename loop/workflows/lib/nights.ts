@@ -64,8 +64,11 @@ const Night = Schema.Struct({
   night: Schema.Union([
     /** A run of the nightly workflow on GitHub, and which try of it. */
     Schema.Struct({ run: Schema.Number, attempt: Schema.Number }),
-    /** None since then, in epoch milliseconds, and what is known of why, as a sentence. */
-    Schema.Struct({ missing: Schema.Number, why: Schema.String }),
+    /**
+     * None since then, in epoch milliseconds, and what is known of why, as a sentence; `off` where
+     * someone switched the workflow off, so none was due.
+     */
+    Schema.Struct({ missing: Schema.Number, why: Schema.String, off: Schema.Boolean }),
   ]),
 });
 
@@ -97,13 +100,15 @@ const dated = (at: string | number) =>
 const missingWhy = (state: github.WorkflowState | undefined) =>
   state === undefined
     ? "GitHub hasn't let V3 Studio read its nightly runs, so no one can say whether one ran. That takes “Actions: read-only” on the loop's GitHub App"
-    : `No night ran: ${
-        state === "absent"
-          ? `the repository has no ${FILE} on GitHub yet`
-          : state === "off"
-            ? "GitHub has turned its nightly workflow off"
-            : "GitHub started none"
-      }`;
+    : state === "off"
+      ? "The nightly workflow is switched off on GitHub, so no night runs"
+      : `No night ran: ${
+          state === "absent"
+            ? `the repository has no ${FILE} on GitHub yet`
+            : state === "lapsed"
+              ? "GitHub has turned its nightly workflow off"
+              : "GitHub started none"
+        }`;
 
 /** The chat of the project's dispatcher, so a night shows under its project and it may read it. */
 const aboutDispatcher = Effect.fn("nights.aboutDispatcher")(function* (
@@ -195,6 +200,11 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
     },
     Effect.fn(function* ({ project: name, night: at }, run) {
       if ("missing" in at) {
+        if (at.off) {
+          yield* title(`${name}: Aristotle's nights are switched off`);
+          // Not skipped, as the list leaves those out; nor stopped, as nothing went wrong.
+          return at.why;
+        }
         yield* title(`${name}: no night of Aristotle's since ${dated(at.missing)}`);
         return yield* stop(at.why);
       }
@@ -448,12 +458,14 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
             );
             const watched = store.entry(keys.nightWatch(name), Watch);
             const now = yield* Effect.sync(Date.now);
-            const why = missingWhy(got._tag === "Success" ? got.success.state : undefined);
+            const state = got._tag === "Success" ? got.success.state : undefined;
+            const why = missingWhy(state);
             const { next, ended, missing } = lookedAt(
               Option.getOrUndefined(yield* watched.get),
               got._tag === "Success" ? got.success.runs : undefined,
               now,
               why,
+              state === undefined || state === "on",
             );
             const about = yield* aboutDispatcher(loop, name, project);
             const begin = (night: (typeof Night.Type)["night"], key: string) =>
@@ -470,7 +482,7 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
               count++;
             }
             if (missing !== null) {
-              yield* begin({ missing, why }, `missing/${missing}`);
+              yield* begin({ missing, why, off: state === "off" }, `missing/${missing}`);
               count++;
             }
             // Kept last: a look cut off before it starts the same nights, which are the same runs.

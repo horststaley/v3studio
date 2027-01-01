@@ -347,6 +347,8 @@ export const lookedAt = (
   now: number,
   /** Why none would have come, as GitHub says now. */
   why: string,
+  /** Whether GitHub starts nights at all, as far as it says. */
+  on = true,
 ): {
   readonly next: Watch;
   readonly ended: ReadonlyArray<Listed>;
@@ -385,7 +387,8 @@ export const lookedAt = (
     next: {
       from: was.from,
       looked: now,
-      last: missing ? last + DAY : last,
+      // Where GitHub starts none, the next is due only from when it does again.
+      last: !on && missed === why ? now : missing ? last + DAY : last,
       ...(missed === undefined ? {} : { missed }),
       read: [
         ...was.read.filter((one) => runs.some((run) => tryOf(run) === one)),

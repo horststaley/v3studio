@@ -269,7 +269,8 @@ which is the night's page under Workflows. That run finds the night on Aristotle
   didn't finish, or can't be read, shows as stopped.
 - **A missing night** is said once for each reason: 30 hours after the last one started, as GitHub can be hours
   late. The next is said only after a night came, or for another reason. When GitHub itself doesn't answer, that is
-  said once it hasn't for 30 hours, as no one can tell then whether a night ran.
+  said once it hasn't for 30 hours, as no one can tell then whether a night ran. A workflow that someone switched off
+  on GitHub is no missing night: one run says that it is off, which by itself is no reason to send a digest.
 - **A fault** goes to the project's dispatcher, once for the same words at the same function. A later night
   reviews the same code again and may word it anew: the message then names what was found in that function
   before, and the dispatcher judges, with the open tickets and its own proposals. A night that reviewed some
@@ -294,6 +295,8 @@ What a maintainer could get wrong:
 - A pass of a review from a chosen commit clears nothing, as it says nothing of the code before that commit.
 - Nor does a night with no code to review. It goes by the last night that passed on GitHub, and that one may have
   stated no property.
+- "Proved" is Aristotle's word for it. On an account with conversations, a property can be proved and not yet
+  finalized, so without the last check of its proof. The CLI (3.12.0) leaves that mark out, so no count tells them apart.
 - With the project's dispatcher off, faults are on the night's page alone. Turned on later, it is told of those
   found again.
 
