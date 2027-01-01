@@ -12,6 +12,7 @@ import "./globals.ts";
 import { fakeGitHub, installAristotle, REPO } from "./harness.ts";
 import {
   dispatchersOf,
+  loadMachine,
   LOOP,
   loopStarts,
   projectsOn,
@@ -74,6 +75,83 @@ describe("the loop's settings", () => {
   it("refuses two entries on one repo", () => {
     settingsWith({}, { other: { ...example.projects.example, briefs, project: "another" } });
     expect(declared).toThrow("example: Another project here uses owner/example too");
+  });
+  describe("the variables of a program for paid experiments", () => {
+    const loading = (environment: unknown) => {
+      const paid = example.projects.example["paid"] as Record<string, unknown>;
+      settingsWith({ paid: { ...paid, environment } });
+      return loadMachine;
+    };
+    const many = (count: number) =>
+      Object.fromEntries(Array.from({ length: count }, (_, at) => [`EXAMPLE_${at}`, "x"]));
+
+    it("are taken by the names and values that fit, and may be left out", () => {
+      const fine = {
+        ...many(17),
+        _A1: "x".repeat(1000),
+        ENVIRONMENT: 'été 😀 = "$HOME"',
+        PATHS: "1",
+      };
+      expect(loading(fine)()?.projects["example"]?.paid?.environment).toEqual(fine);
+      expect(loading(undefined)()?.projects["example"]?.paid).not.toHaveProperty("environment");
+    });
+
+    it.each([
+      "a",
+      "aB",
+      "1A",
+      "A-B",
+      "A B",
+      "A=B",
+      "É",
+      "A\n",
+      "",
+      "PATH",
+      "LANG",
+      "HOME",
+      "BASH_ENV",
+      "ENV",
+      "IFS",
+      "LD_PRELOAD",
+      "NODE_OPTIONS",
+      "PYTHONPATH",
+      "PYTHON",
+      "GIT_DIR",
+    ])("are refused for the name %j, which the error gives without the value", (name) => {
+      const load = loading({ EXAMPLE_FINE: "never-shown", [name]: "never-shown" });
+      expect(load).toThrow(
+        `["projects"]["example"]["paid"]["environment"][${JSON.stringify(name)}]`,
+      );
+      expect(load).not.toThrow("never-shown");
+    });
+
+    it.each([
+      ["empty", ""],
+      ["too long", "never-shown".padEnd(1001, "x")],
+      ["of two lines", "never-shown\nmore"],
+      ["with a carriage return", "never-shown\r"],
+      ["with a line separator", "never-shown\u2028more"],
+      ["with a NUL", "never-shown\0"],
+      ["with half a character", "never-shown\ud83d"],
+      ["a number", 90125],
+      ["a list", ["never-shown"]],
+      ["nothing", null],
+    ])("are refused for a value that is %s, which the error leaves out", (_, value) => {
+      const load = loading({ EXAMPLE_FINE: "x", EXAMPLE_WRONG: value });
+      expect(load).toThrow(`["projects"]["example"]["paid"]["environment"]["EXAMPLE_WRONG"]`);
+      expect(load).not.toThrow(/never-shown|90125/);
+    });
+
+    it("are 20 at most, and names with values", () => {
+      expect(loading(many(20))).not.toThrow();
+      expect(loading(many(21))).toThrow(
+        /At most 20 variables[^]*\["projects"\]\["example"\]\["paid"\]\["environment"\]/,
+      );
+      for (const wrong of ["never-shown", ["never-shown"]]) {
+        expect(loading(wrong)).toThrow(`["example"]["paid"]["environment"]`);
+        expect(loading(wrong)).not.toThrow("never-shown");
+      }
+    });
   });
   it("imports the example as it is, its briefs among it", () => {
     settingsWith({});

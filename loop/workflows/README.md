@@ -482,8 +482,8 @@ object, and nothing else. Amounts are whole millionths of a US dollar.
 | `stop DIR`                      | `state`: `working` until all is unloaded; then `stopped`, with `charged_micro_usd`. Works in every state, and never charges                                                                                                                                                                                                                |
 
 Exit 0 means that the JSON counts. 3 is a refusal by a limit or a rule, and 1 a program that can't run; each
-gives its reason as `why`. Anything else is no answer, and it is asked again. It runs in `DIR` with only `PATH`, `LANG` and
-`HOME`, the server user's own.
+gives its reason as `why`. Anything else is no answer, and it is asked again. It runs in `DIR` with only `PATH`, `LANG`,
+`HOME`, the server user's own, and the variables in the project's `paid.environment`.
 
 What a maintainer could get wrong:
 
@@ -523,6 +523,10 @@ In the project's entry in `projects.json`, list `paid-experiment` in `experiment
       "passes": { "kind": "whole", "min": 1, "max": 4 },
       "answers": { "kind": "choice", "of": ["short", "long"] },
       "question": { "kind": "text", "most": 300 }
+    },
+    "environment": {
+      "EXAMPLE_PYTHON": "/home/OWNER/.venvs/example/bin/python",
+      "EXAMPLE_KEY_FILE": "/home/OWNER/.config/example/key"
     }
   }
 }
@@ -531,6 +535,18 @@ In the project's entry in `projects.json`, list `paid-experiment` in `experiment
 A `text` is one line of up to `most` characters, 1000 at the most, with nothing invisible in it and single
 spaces, so that the card shows it just as the program gets it. An option of a `choice` that isn't such a
 line is refused too.
+
+`environment` may be left out. It holds what the program needs to know of this server, as up to 20 variables
+that all four commands get. A name is capital letters, digits and `_`, doesn't start with a digit, and can't
+be one the loop sets (`PATH`, `LANG`, `HOME`) or one that changes how programs load (`LD_…`, `NODE_…`,
+`PYTHON…`, `BASH_ENV`, `ENV`, `IFS`, `GIT_…`). A value is one line of 1 to 1000 characters, with no control
+characters. A change counts from the program's next call, also in a run that is going; while `projects.json`
+can't be read or names no program for the project, nothing but `stop` is asked. `make` doesn't get the variables.
+
+**Never write a key here**, only the path of the file that holds it, owned by the server's user and with
+mode 600. The setup neither reads nor checks that file. The loop shows no value anywhere, but it does show
+the program's own words, such as a `why` on the run's page and its standard error in the server's log, so
+the program must write neither a key nor a value there.
 
 `checkout` is your clone of the project with that commit in it, and `data` a folder for the built checkouts
 and the runs' folders. No box may mount either. The program, the commit and this file are trusted.
@@ -1171,7 +1187,7 @@ The paid experiment's tests (`test/paid*.test.ts`) run a stand-in for a project'
 (`test/fake-paid.mjs`), which trains nothing and pays nothing, with the workflow's waits made short. They
 cover a whole run, its words, a price above the Yes, a refusal by each limit, a failure in each part, answers
 lost at every command, a server killed at every call, a cancel at each command, a program that can't run, falls
-silent or doesn't stop, a second run waiting its turn, the daily bill, and the program's build.
+silent or doesn't stop, a second run waiting its turn, the daily bill, the program's build, and its variables.
 
 The setup's tests (`test/project*.test.ts`) run stand-ins for `gh`, for `sudo` with root's command, for the
 Apps' side of GitHub and for the model (`test/fake-setup.mjs`), on a real empty clone. They cover a Node, a C and
