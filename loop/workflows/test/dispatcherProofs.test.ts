@@ -48,7 +48,7 @@ type Options = Omit<Parameters<typeof installAristotle>[1], "script">;
 
 /**
  * What looks at the project's proofs give, one for each of `asked`. Each task of `script` is sent
- * to the fake first, watched `watched` times, and `kept` makes the runs' records of where they are.
+ * to the fake first and watched once, and `kept` makes the runs' records of where they are.
  */
 const look = async (
   kept: (
@@ -235,6 +235,30 @@ describe("a dispatcher's look at its project's proofs", () => {
     expect(elsewhere).toMatchObject({ status: "stopped", result: null });
   });
 
+  it("counts an earlier proof's property its run never sent back, as the run does", async () => {
+    const [run] = await look(
+      ([first, second], [before]) => ({
+        "project-1": {
+          "run-1": {
+            "proof/1": record({
+              on: {
+                ...first!,
+                task: second!.task,
+                before: { properties: before!, questions: [], carried: [before![1]!.id] },
+              },
+            }),
+          },
+        },
+      }),
+      [{ runId: "run-1" }],
+      [{ result: RESULT }, { result: RESULT }],
+      { continues: true },
+    );
+    expect(given(run).proofs).toMatchObject([
+      { state: "ended", found: "1 refuted", properties: [{ name: "pop_in_bounds" }] },
+    ]);
+  });
+
   it("leaves an earlier proof's properties out, and goes by what the run took as its result", async () => {
     const counted = {
       status: "COMPLETE",
@@ -322,7 +346,7 @@ describe("a dispatcher's look at its project's proofs", () => {
     ]);
   });
 
-  it("doesn't say that nothing is asked when that can't be told", async () => {
+  it("doesn't say that nothing is asked or found when that can't be told", async () => {
     const script: ReadonlyArray<FakeTask> = [
       { questions: [{ id: "q-1", content: "May head start at 8?" }] },
     ];
@@ -355,6 +379,16 @@ describe("a dispatcher's look at its project's proofs", () => {
     );
     expect(given(done).proofs).toMatchObject([{ state: "ended", why }]);
     expect(given(done).proofs[0]).not.toHaveProperty("questions");
+    const [bare] = await look(
+      ([on]) => ({ "project-1": { "run-1": { "proof/1": record({ on: on! }) } } }),
+      [{ runId: "run-1" }],
+      [{ result: RESULT }],
+      { looks: "unread" },
+    );
+    expect(given(bare).proofs).toMatchObject([
+      { state: "ended", why: "Aristotle didn't give its properties just now", questions: [] },
+    ]);
+    expect(given(bare).proofs[0]).not.toHaveProperty("properties");
     for (const run of [unlisted, mixed]) {
       expect(given(run).proofs).toMatchObject([{ state: "going", why }]);
       expect(given(run).proofs[0]).not.toHaveProperty("questions");

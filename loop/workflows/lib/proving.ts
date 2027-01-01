@@ -521,6 +521,9 @@ const beforeOf = (plan: Plan & { readonly kind: "continue" }, task: string | nul
   questions: plan.before.questions ?? null,
   // A conversation project's one task keeps its id from run to run.
   ...(task !== null && plan.before.tasks.includes(task) ? { updated: plan.earlier.updated } : {}),
+  carried: plan.before.properties
+    .filter((property) => !plan.reported.includes(property))
+    .map(({ id }) => id),
 });
 
 /**

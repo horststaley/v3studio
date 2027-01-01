@@ -1380,6 +1380,16 @@ describe("proving a PR with Aristotle", () => {
     );
     expect(asked(ended.world, `merge/${H2}`).title).toContain("Aristotle: 1 refuted, 1 proved.");
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H2, method: "squash" }]);
+    // So does the dispatcher's look at it, while it goes.
+    expect(ended.proofs).toEqual([
+      expect.objectContaining({
+        "proof/2": expect.objectContaining({
+          on: expect.objectContaining({
+            before: expect.objectContaining({ carried: [expect.any(String)] }),
+          }),
+        }),
+      }),
+    ]);
   });
 
   it("carries only what is still refuted when the PR moves twice", async () => {

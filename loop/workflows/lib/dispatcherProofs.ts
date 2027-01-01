@@ -34,7 +34,10 @@ const Shown = Schema.Struct({
   page: Schema.optional(Schema.String),
   /** How many of its properties came out how. */
   found: Schema.optional(Schema.String),
-  /** Aristotle's summary, each property and the open questions: only of the run asked for. */
+  /**
+   * Aristotle's summary, each property and the open questions: only of the run asked for. The
+   * properties and the questions are left out when they can't be told.
+   */
   summary: Schema.optional(Schema.String),
   properties: Schema.optional(
     Schema.Array(
@@ -46,7 +49,6 @@ const Shown = Schema.Struct({
       }),
     ),
   ),
-  /** Left out when they can't be told. */
   questions: Schema.optional(Schema.Array(Schema.String)),
 });
 type Shown = typeof Shown.Type;
@@ -64,6 +66,7 @@ const PAUSED = {
   "check-in": "Aristotle waits at a credit check-in for the owner",
 } as const;
 const UNSAID = "Aristotle didn't say how it stands just now";
+const UNREAD = "Aristotle didn't give its properties just now";
 const UNLISTED = "Aristotle didn't say just now whether it has open questions";
 const OVERTAKEN = "a later proof went into its Aristotle project since";
 
@@ -148,7 +151,11 @@ const shown = Effect.fn("shown")(function* (
       ? null
       : yield* aristotle.liveNow(config, on.project, on.task, on.before);
   const stands = standing(record, live, later);
-  const why = [stands.why, live?.unlisted === true ? UNLISTED : undefined]
+  const why = [
+    stands.why,
+    live?.unread === true ? UNREAD : undefined,
+    live?.unlisted === true ? UNLISTED : undefined,
+  ]
     .filter((each) => each !== undefined)
     .join("; ");
   const result = live !== null && live.stands !== "unknown" ? live.result : record.result;
@@ -183,15 +190,19 @@ const shown = Effect.fn("shown")(function* (
       ? {}
       : {
           ...(result.summary === "" ? {} : { summary: result.summary }),
-          properties: result.properties.map((property) => {
-            const words = states.get(`${property.id} ${property.mark}`) ?? "";
-            return {
-              name: property.name,
-              result: property.outcome.replace("_", " "),
-              ...(words === "" ? {} : { states: words }),
-              ...(property.why === "" ? {} : { why: property.why }),
-            };
-          }),
+          ...(live?.unread === true
+            ? {}
+            : {
+                properties: result.properties.map((property) => {
+                  const words = states.get(`${property.id} ${property.mark}`) ?? "";
+                  return {
+                    name: property.name,
+                    result: property.outcome.replace("_", " "),
+                    ...(words === "" ? {} : { states: words }),
+                    ...(property.why === "" ? {} : { why: property.why }),
+                  };
+                }),
+              }),
           // A run's own result has none both when it asked nothing and when that can't be told.
           ...(result.left === undefined && (live === null || live.unlisted)
             ? {}

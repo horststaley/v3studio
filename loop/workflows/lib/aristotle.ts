@@ -53,6 +53,8 @@ export interface Before {
   readonly questions: ReadonlyArray<string> | null;
   /** When its task last changed, where this proof has the same one: until then it shows the last run. */
   readonly updated?: string | null | undefined;
+  /** The ids of those of its properties that count as this proof's all the same. */
+  readonly carried?: ReadonlyArray<string> | undefined;
 }
 
 /** How a run ended: its status, its summary (with its assumptions), its page and properties. */
@@ -520,7 +522,7 @@ export const LOOP_NAMED = "loop ";
 /**
  * The project named `name`, and its latest task, if Aristotle has one by that name. `absent` only
  * when Aristotle says it has none, nor one without the loop's name made since the send at `since`;
- * `unknown` when it couldn't be asked, or when the send was isn't known.
+ * `unknown` when it couldn't be asked, or when the time of the send isn't known.
  */
 export const findByName = (config: AristotleConfig, name: string, since?: string) =>
   attempt(async (signal): Promise<Started> => {
@@ -984,6 +986,8 @@ export interface Live {
   readonly result: Result;
   /** Whether its open questions can't be told: not listed, or maybe an earlier proof's. */
   readonly unlisted: boolean;
+  /** Whether its properties can't be told, as the CLI gave the task without them. */
+  readonly unread: boolean;
 }
 
 /** Why a paused task is paused: the CLI gives whose credits ran out, and the rest in words. */
@@ -1015,15 +1019,19 @@ export const liveNow = (
     const stands = standOf(reply, before, open?.length !== 0);
     const paused = text(field(field(reply, "task"), "status")) === "PAUSED";
     const all = Array.isArray(listed) ? listed : [];
+    const own = new Set(
+      before === undefined ? all : changedSince(before, all, field(reply, "events")),
+    );
     return {
       stands: stands === "working" ? "going" : stands === "ended" && paused ? "paused" : stands,
       paused: paused ? pausedFor(field(reply, "task")) : null,
       result: resultOf(
         reply,
-        before === undefined ? all : changedSince(before, all, field(reply, "events")),
+        all.filter((each) => own.has(each) || before?.carried?.includes(marked(each).id) === true),
         (open ?? []).map(({ content }) => content),
       ),
       unlisted: open === undefined,
+      unread: !Array.isArray(listed),
     };
   }).pipe(Effect.orElseSucceed(() => null));
 

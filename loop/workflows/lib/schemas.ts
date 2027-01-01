@@ -415,6 +415,8 @@ export const ProofRecord = Schema.Struct({
           properties: Schema.Array(Schema.Struct({ id: Schema.String, mark: Schema.String })),
           questions: Schema.NullOr(Schema.Array(Schema.String)),
           updated: Schema.optional(Schema.NullOr(Schema.String)),
+          /** Those of its properties the run counts as this proof's: refuted, and never sent back. */
+          carried: Schema.optional(Schema.Array(Schema.String)),
         }),
       ),
     }),
