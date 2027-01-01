@@ -843,7 +843,8 @@ const timed = Effect.fn("timed")(function* (
 /**
  * Looks at a paused proof until there is news of it, only reading. With `card`, the owner's open
  * question about it, that's also the question's end, and a proof that went on takes it back. Without
- * one, it's also credits where there were none, as the owner can then continue it.
+ * one, it's also credits where there were none, as the owner can then continue it, and a look that
+ * Aristotle doesn't answer: the next watch tells an error that lasts, such as a login that is gone.
  */
 const pauseOver = Effect.fn("pauseOver")(function* (
   ctx: Proving,
@@ -865,11 +866,14 @@ const pauseOver = Effect.fn("pauseOver")(function* (
     }
     if (since < every || end?.state === "none") continue;
     since = 0;
-    if (yield* aristotle.wentOn(ctx.config, sent.project, sent.task, paused.updated)) {
+    const went = yield* aristotle.wentOn(ctx.config, sent.project, sent.task, paused.updated);
+    if (went === true) {
       if (card === undefined) return "went on" as const;
       const took = yield* T3.withdraw({ ...card, reason: WENT_ON });
       // Else it was answered just now, which the next look at it finds.
       if (took === "withdrawn") return "went on" as const;
+    } else if (card === undefined && went === null) {
+      return "unsaid" as const;
     } else if (card === undefined && credits === "none") {
       credits = (yield* aristotle.creditsLeft(ctx.config)) ?? credits;
       if (credits === "some") return "came" as const;
@@ -1334,8 +1338,11 @@ const runs = Effect.fn("runs")(function* (
   // Whether this wait already ran past its time once for a look after a question.
   let looked = false;
   let asked = 0;
-  // When the proof last changed at the pause the owner said to wait through, until that's over.
-  let waitsThrough: { readonly updated: string | null } | undefined;
+  // The pause the owner said to wait through, until that's over: when the proof last changed, and
+  // the credits their card told of.
+  let waitsThrough:
+    | { readonly updated: string | null; readonly credits: typeof CreditsLeft.Type }
+    | undefined;
   const quietMs = Duration.toMillis(pause(QUIET));
   const quiet = (name: string) =>
     sleep(name, pause(QUIET), {
@@ -1389,8 +1396,12 @@ const runs = Effect.fn("runs")(function* (
     if (watched.state === "paused" && !stale) {
       // None of this counts as waiting for the proof: it does nothing until the owner continues it.
       const { updated, url } = watched.result;
-      const was = { updated, credits: watched.credits };
-      const over = (stepName: string, card?: { readonly run: string; readonly name: string }) =>
+      const now = { updated, credits: watched.credits };
+      const over = (
+        stepName: string,
+        was: typeof now,
+        card?: { readonly run: string; readonly name: string },
+      ) =>
         step(
           stepName,
           {
@@ -1404,8 +1415,10 @@ const runs = Effect.fn("runs")(function* (
           pauseOver(ctx, sent, was, card),
         );
       if (waitsThrough !== undefined && !aristotle.newer(updated, waitsThrough.updated)) {
-        yield* over(name(`paused/${watch}/wait`));
-        waitsThrough = undefined;
+        // Credits that came since the card are news too.
+        const none = waitsThrough.credits === "none";
+        const end = yield* over(name(`paused/${watch}/wait`), none ? waitsThrough : now);
+        if (end !== "unsaid") waitsThrough = undefined;
         continue;
       }
       const card = { run: ctx.runId, name: name(`paused/${watch}`) };
@@ -1426,11 +1439,11 @@ const runs = Effect.fn("runs")(function* (
             },
             { title: "Asks you about the paused run", ...inProof },
           ),
-          over(`${card.name}/look`, card),
+          over(`${card.name}/look`, now, card),
         ],
         { concurrency: "unbounded" },
       );
-      if (said === "wait") waitsThrough = { updated };
+      if (said === "wait") waitsThrough = now;
       if (said === "wait" || (said === undefined && end === "went on")) continue;
     }
     if (stopped !== undefined && !stale) {

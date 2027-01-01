@@ -336,10 +336,11 @@ export type ProofProgress = typeof ProofProgress.Type;
 export const CreditsLeft = Schema.NullOr(Schema.Literals(["some", "none"]));
 
 /**
- * What ended a look at a paused proof: it `went on`, credits `came` where there were none, or the
- * owner's card about it was `answered` or ran out.
+ * What ended a look at a paused proof: it `went on`, credits `came` where there were none, the
+ * owner's card about it was `answered` or ran out, or, without a card, Aristotle left its state
+ * `unsaid`.
  */
-export const PauseOver = Schema.Literals(["went on", "came", "answered"]);
+export const PauseOver = Schema.Literals(["went on", "came", "answered", "unsaid"]);
 
 /** What every watch keeps: how long it waited, and, since watches kept it, how long it might. */
 const watchedFor = { waited: Schema.Number, given: Schema.optional(Schema.Number) };

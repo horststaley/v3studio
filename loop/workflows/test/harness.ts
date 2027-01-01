@@ -409,6 +409,8 @@ export interface FakeTask {
     readonly looks: number;
     readonly summary: string;
     readonly scope?: "organization" | "member";
+    /** The looks that print nothing, by number from 1, and how they exit. */
+    readonly exits?: Readonly<Record<number, number>>;
     readonly properties: ReadonlyArray<FakeProperty>;
   }>;
   /** The properties its project holds from each watch on, the first watch's first. */

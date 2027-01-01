@@ -255,16 +255,18 @@ describe("a proof Aristotle pauses", () => {
   });
 
   it.each([
-    ["for credits", NO_CREDITS],
-    ["without saying why", ""],
-  ])(
-    "asks again about a pause %s once there are credits to continue it with",
-    async (_, summary) => {
+    // The balance at the yes, at the pause, and then while it waits.
+    ["for credits", NO_CREDITS, [1000, 0, 0, "unread", 50]],
+    ["without saying why", "", [1000, 0, 0, 50]],
+    ["whose credits came right after the card", NO_CREDITS, [1000, 0, 50]],
+    ["whose balance wasn't read right after it", NO_CREDITS, [1000, 0, "unread", 50]],
+  ] as const)(
+    "asks again about a pause %s, once there are credits to continue it with",
+    async (_, summary, credits) => {
       const ended = await runTicket(
         scenario({
           script: [pausing({ looks: FOR_GOOD, summary, properties: HALF })],
-          // At the yes, at the pause, and then while it waits.
-          aristotle: { credits: [1000, 0, 0, "unread", 50] },
+          aristotle: { credits },
           answer: (name, world) =>
             !PAUSED.test(name)
               ? undefined
@@ -283,6 +285,31 @@ describe("a proof Aristotle pauses", () => {
       ]);
     },
   );
+
+  it("waits on through looks Aristotle doesn't answer, without asking again", async () => {
+    const ended = await runTicket(
+      scenario({
+        script: [pausing({ ...noCredits(8), exits: { 3: 3, 4: 3, 6: 6 } })],
+        answer: (name) => (PAUSED.test(name) ? WAIT : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(pauseCards(ended)).toHaveLength(1);
+    expect(card(ended.world, `merge/${H1}`).title).toContain("Aristotle: 3 proved.");
+    onlyLooked(ended.world);
+  });
+
+  it("says so when the login is gone while it waits, instead of waiting for good", async () => {
+    const exits = Object.fromEntries(Array.from({ length: 50 }, (_, at) => [at + 4, 5]));
+    const ended = await runTicket(
+      scenario({
+        script: [pausing({ ...noCredits(FOR_GOOD), exits })],
+        answer: (name) => (PAUSED.test(name) ? WAIT : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("paused");
+    expect(ended.run.detail).toContain("Not signed in");
+  });
 
   it("doesn't count the pause against the wait for a proof", async () => {
     const ended = await runTicket(

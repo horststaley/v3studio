@@ -200,7 +200,13 @@ const pausedNow = (s, task) => {
     task.updated = now();
     setProperties(s, task, pause.properties);
   }
-  if (task.pausedLooks++ < pause.looks) return pause;
+  if (task.pausedLooks++ < pause.looks) {
+    const code = pause.exits?.[task.pausedLooks];
+    if (code === undefined) return pause;
+    write(s);
+    process.stderr.write(code === 5 ? "Not signed in\n" : "The server didn't answer\n");
+    process.exit(code);
+  }
   task.pausesOver = (task.pausesOver ?? 0) + 1;
   delete task.pausedLooks;
   task.updated = now();

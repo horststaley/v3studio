@@ -1122,7 +1122,7 @@ export const watch = (
 
 /**
  * Whether a task Aristotle paused, last changed at `updated`, went on since, also where it has
- * paused again: false while it stays so, or while Aristotle doesn't say. It only reads.
+ * paused again; null when Aristotle doesn't say. It only reads.
  */
 export const wentOn = (
   config: AristotleConfig,
@@ -1133,10 +1133,9 @@ export const wentOn = (
   attempt(async (signal) => {
     const now = field(await look(config, project, task, signal), "task");
     const status = text(field(now, "status"));
-    return status === "PAUSED"
-      ? newer(text(field(now, "last_updated_at")) || null, updated)
-      : WORKING.has(status) || ENDED.has(status);
-  }).pipe(Effect.orElseSucceed(() => false));
+    if (status === "PAUSED") return newer(text(field(now, "last_updated_at")) || null, updated);
+    return WORKING.has(status) || ENDED.has(status) ? true : null;
+  }).pipe(Effect.orElseSucceed(() => null));
 
 /**
  * Whether the login's organization has credits left: `none` at a balance of 0, or where the CLI may
