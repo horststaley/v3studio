@@ -27,7 +27,9 @@ import { type Project, PROOF_WATCH, span } from "./projects.ts";
 import {
   type Asked,
   CommitId,
+  CreditsLeft,
   Offer,
+  PauseOver,
   ProofChecked,
   ProofMissing,
   type ProofProgress,
@@ -86,6 +88,18 @@ const CONFIRM = "10 minutes";
 const CONFIRM_WAIT = "1 minute";
 /** How long the run waits before sending again an answer Aristotle surely didn't take. */
 const RESEND = "20 seconds";
+/**
+ * How often the run looks whether the card about a paused proof was answered, in milliseconds, and
+ * how soon it first looks at that proof.
+ */
+const CARD_LOOK = 5000;
+/** Why the run takes that card back, in the run's history, by what the looks beside it found. */
+const TAKEN_BACK = {
+  "went on": "Aristotle went on with the run, or it ended",
+  unsaid: "Aristotle's CLI doesn't say how the run is any more",
+} as const;
+/** Why a later proof starts a new project where the last one was left paused. */
+const PAUSED_THERE = "the last run there is paused";
 /** How many times a proof asks to send to a project that changed between the look and the send. */
 const TRIES = 5;
 
@@ -290,7 +304,8 @@ type Came =
       /** Whether it still worked at the last look; absent where the run didn't wait for it. */
       readonly stands?: aristotle.Stands;
     }
-  | { readonly kind: "left"; readonly sent: Sent }
+  /** `paused`: with nothing it found read. Else it was still running. */
+  | { readonly kind: "left"; readonly sent: Sent; readonly paused?: true }
   | {
       readonly kind: "ended";
       readonly sent: Sent;
@@ -319,7 +334,9 @@ const provenLine = (proven: Proven) => {
         ? proof.olderLine(proven.on)
         : `${proof.olderLine(proven.on)} ${proof.standsLine(proven.stands)}`;
     case "left":
-      return "Aristotle's proof was still running when the run went on.";
+      return proven.paused === true
+        ? "Aristotle's proof was stopped before its end, paused, and what it found couldn't be read."
+        : "Aristotle's proof was still running when the run went on.";
     case "ended":
       return proof.mergeLine(proven.result);
   }
@@ -973,6 +990,12 @@ const begun = Effect.fn("begun")(function* <E, R>(
 });
 
 /**
+ * Whether the run was seen paused, `before` or as the last that is known of it. Once it was, a look
+ * that doesn't find it is an error.
+ */
+type SeenPaused = "never" | "before" | "last";
+
+/**
  * One watch, and how long it took, so the run counts its wait from what it journaled. Unless the
  * run ended, it then reads how far the proof is, which starts and bills nothing on Aristotle.
  */
@@ -982,13 +1005,35 @@ const timed = Effect.fn("timed")(function* (
   reported: ReadonlyArray<{ readonly id: string; readonly mark: string }>,
   before: aristotle.Before | undefined,
   ms: number,
+  paused: SeenPaused,
 ) {
   yield* onPage(sent.url);
-  const [took, watched] = yield* Effect.timed(
-    aristotle.watch(ctx.config, sent.project, sent.task, ms, before),
-  );
-  const read = { ...watched, waited: Duration.toMillis(took), given: ms };
+  const look = (sure: boolean) =>
+    Effect.timed(aristotle.watch(ctx.config, sent.project, sent.task, ms, before, sure));
+  let [took, watched] = yield* look(paused !== "never");
+  // Where the last news was a pause, looks that fail leave it at that, and are no time of the wait.
+  while (paused === "last" && watched.state === "running" && watched.failed === true) {
+    yield* Effect.sleep(shorter(QUIET, ctx.watch));
+    [took, watched] = yield* look(true);
+  }
+  const seen = watched.state === "paused" ? { seen: true as const } : {};
+  // A pause without its properties is read again before the owner hears of it. Like the rest of the
+  // pause, that is no time of the wait.
+  for (let again = 0; again < 2; again++) {
+    if (watched.state !== "paused" || watched.unread !== true) break;
+    yield* Effect.sleep(shorter(RESEND, ctx.watch));
+    const [more, read] = yield* look(true);
+    if (read.state === "running" && read.failed === true) continue;
+    if (read.state !== "paused") took = Duration.sum(took, more);
+    watched = read;
+  }
+  const read = { ...watched, waited: Duration.toMillis(took), given: ms, ...seen };
   if (read.state === "ended") return read;
+  if (read.state === "paused") {
+    yield* onPage(read.result.url);
+    const credits = read.why === "budget" ? null : yield* aristotle.creditsLeft(ctx.config);
+    return { ...read, credits };
+  }
   if (read.state === "running" && read.url !== sent.url) yield* onPage(read.url);
   const listed = yield* aristotle.standing(ctx.config, sent.project);
   const going = read.state === "asked" ? { ...read, looks: "once" as const } : read;
@@ -998,6 +1043,57 @@ const timed = Effect.fn("timed")(function* (
         ...going,
         progress: proof.progressOf(listed, reported, yield* nowIso, before?.properties),
       };
+});
+
+/**
+ * Looks at a paused proof until there is news of it, only reading: that it went on, or an error that
+ * lasts, such as a login that is gone, which the next watch tells. With `card`, the owner's open
+ * question about it, either takes that back, and its end is news too. Without one, so are credits that
+ * the card didn't tell of, as the owner can then continue it.
+ */
+const pauseOver = Effect.fn("pauseOver")(function* (
+  ctx: Proving,
+  sent: Sent,
+  paused: {
+    readonly updated: string | null;
+    readonly why: aristotle.Pause;
+    readonly credits: typeof CreditsLeft.Type;
+  },
+  card?: { readonly run: string; readonly name: string },
+) {
+  yield* onPage(sent.url);
+  const every = Duration.toMillis(span(ctx.watch));
+  const pause = Math.max(1000, Math.min(CARD_LOOK, every));
+  const broke = paused.why !== "budget" && paused.credits !== "some";
+  let failed = 0;
+  // The first look comes soon, as a restart starts this over: it must not put the look off.
+  for (let since = every; ; since += pause) {
+    yield* Effect.sleep(pause);
+    const end = card === undefined ? undefined : yield* T3.questionEnd(card);
+    // Taken back by this step, before a restart.
+    if (end?.state === "withdrawn") {
+      if (end.reason === TAKEN_BACK["went on"]) return "went on" as const;
+      if (end.reason === TAKEN_BACK.unsaid) return "unsaid" as const;
+    }
+    if (end !== undefined && end.state !== "open" && end.state !== "none") {
+      return "answered" as const;
+    }
+    if (since < every || end?.state === "none") continue;
+    since = 0;
+    const went = yield* aristotle.wentOn(ctx.config, sent.project, sent.task, paused.updated);
+    failed = went === null ? failed + 1 : 0;
+    // One bad reply takes no card from the owner, only to ask again.
+    const gone = failed >= (card === undefined ? 1 : LOOKS);
+    const news = went === true ? "went on" : gone ? "unsaid" : undefined;
+    if (news !== undefined) {
+      if (card === undefined) return news;
+      const took = yield* T3.withdraw({ ...card, reason: TAKEN_BACK[news] });
+      // Else it was answered just now, which the next look at it finds.
+      if (took === "withdrawn") return news;
+    } else if (card === undefined && broke) {
+      if ((yield* aristotle.creditsLeft(ctx.config)) === "some") return "came" as const;
+    }
+  }
 });
 
 /**
@@ -1329,6 +1425,14 @@ const runs = Effect.fn("runs")(function* (
     const shown =
       named !== undefined ? asShown(named) : plan.kind === "fresh" ? "" : plan.earlier.project;
     if (agreed !== shown) {
+      const credits = yield* step(
+        nth("credits"),
+        {
+          returns: CreditsLeft,
+          label: { title: "Looking whether Aristotle has credits left", ...rows, ...kept },
+        },
+        aristotle.creditsLeft(ctx.config),
+      );
       const yes = yield* cards.prove(
         nth("ask"),
         {
@@ -1344,6 +1448,7 @@ const runs = Effect.fn("runs")(function* (
           project: plan.why,
           differs: named,
           url: named === undefined || plan.kind !== "continue" ? undefined : plan.earlier.url,
+          broke: credits === "none",
           timeout: question,
         },
         {
@@ -1491,6 +1596,9 @@ const runs = Effect.fn("runs")(function* (
   // Whether this wait already ran past its time once for a look after a question.
   let looked = false;
   let asked = 0;
+  let paused: SeenPaused = "never";
+  /** The pause the owner waits on, where the looks at it ended in an error before any news. */
+  let waitsOn: Parameters<typeof pauseOver>[2] | undefined;
   const quietMs = Duration.toMillis(pause(QUIET));
   const quiet = (name: string) =>
     sleep(name, pause(QUIET), {
@@ -1523,19 +1631,19 @@ const runs = Effect.fn("runs")(function* (
         }
         // At every watch, for a proof that started before its run kept this.
         yield* note(ctx, job, offer, { state: "started", on: onOf(sent, before) });
-        return yield* timed(ctx, sent, reported, before, most(watchMs));
+        return yield* timed(ctx, sent, reported, before, most(watchMs), paused);
       }),
     );
     if (watched.state === "overtaken") return { kind: "lost", why: OVERTAKEN } satisfies Came;
+    if (watched.seen === true || paused === "last") paused = "before";
+    if (watched.state !== "paused") waitsOn = undefined;
     const given = watched.given ?? most(beforeMs);
     waited += watched.waited;
-    if (watched.state !== "ended") progress = watched.progress ?? progress;
+    if ("progress" in watched) progress = watched.progress ?? progress;
+    const stopped =
+      watched.state === "ended" || watched.state === "paused" ? watched.result : undefined;
     const page =
-      watched.state === "ended"
-        ? watched.result.url
-        : watched.state === "running"
-          ? watched.url
-          : null;
+      stopped !== undefined ? stopped.url : watched.state === "running" ? watched.url : null;
     if (typeof page === "string") sent = pageSeen(sent, page);
     if (watched.state === "running" && watched.waited < given / 2) {
       // Back early with no news, as after an error reading the task: don't ask again at once.
@@ -1544,15 +1652,70 @@ const runs = Effect.fn("runs")(function* (
     }
     // Still the last run's result: this one hasn't shown yet, so it counts as running.
     const stale =
-      watched.state === "ended" &&
+      stopped !== undefined &&
       reused &&
       to.kind === "continue" &&
-      !aristotle.newer(watched.result.updated, to.earlier.updated);
+      !aristotle.newer(stopped.updated, to.earlier.updated);
     if (stale) {
       yield* quiet(name(`watch/${watch}/wait`));
       waited += quietMs;
     }
-    if (watched.state === "ended" && !stale) {
+    if (watched.state === "paused" && !stale) {
+      // None of this counts as waiting for the proof: it does nothing until the owner continues it.
+      const { updated, url } = watched.result;
+      // The owner said to wait on this same pause, so isn't asked again.
+      const same =
+        waitsOn !== undefined && !aristotle.newer(updated, waitsOn.updated) ? waitsOn : undefined;
+      const was = same ?? { updated, why: watched.why, credits: watched.credits };
+      const over = (stepName: string, card?: { readonly run: string; readonly name: string }) =>
+        step(
+          stepName,
+          {
+            returns: PauseOver,
+            label: {
+              title: "Paused on Aristotle, until you continue it there",
+              ...inProof,
+              bookkeeping: SHOWS && card === undefined ? { onceDone: true } : true,
+            },
+          },
+          pauseOver(ctx, sent, was, card),
+        );
+      const card = { run: ctx.runId, name: name(`paused/${watch}`) };
+      const [said, end] = same
+        ? (["wait", undefined] as const)
+        : yield* Effect.all(
+            [
+              cards.proofPaused(
+                card.name,
+                {
+                  purpose,
+                  ticket: ctx.ticket().displayKey,
+                  why: watched.why,
+                  credits: watched.credits,
+                  far:
+                    watched.unread === true
+                      ? null
+                      : proof.farLine(
+                          to.kind === "continue"
+                            ? proof.since(watched.result, reported, [])
+                            : watched.result,
+                        ),
+                  url: url ?? sent.url,
+                  timeout: question,
+                },
+                { title: "Asks you about the paused run", ...inProof },
+              ),
+              over(`${card.name}/look`, card),
+            ],
+            { concurrency: "unbounded" },
+          );
+      const last = said === "wait" ? yield* over(`${card.name}/wait`) : end;
+      waitsOn = said === "wait" && last === "unsaid" ? was : undefined;
+      paused = "last";
+      if (said === "wait" || (said === undefined && end !== "answered")) continue;
+      if (watched.unread === true) return { kind: "left", sent, paused: true } satisfies Came;
+    }
+    if (stopped !== undefined && !stale) {
       const touched =
         to.kind === "continue" && !reused && sent.task !== null
           ? yield* step(
@@ -1575,12 +1738,12 @@ const runs = Effect.fn("runs")(function* (
       const view: proof.View =
         to.kind === "continue"
           ? {
-              ...proof.since(watched.result, to.reported, touched ?? []),
+              ...proof.since(stopped, to.reported, touched ?? []),
               ...(named === undefined ? {} : { absent: named.absent.length }),
               ...(typeof named?.unsure === "string" ? { uncounted: named.unsure } : {}),
             }
-          : watched.result;
-      const final = { ...sent, updated: watched.result.updated };
+          : stopped;
+      const final = { ...sent, updated: stopped.updated };
       const results =
         purpose === "spec"
           ? yield* step(
@@ -1699,6 +1862,7 @@ const runs = Effect.fn("runs")(function* (
               "unsent",
               "refused",
               "ended",
+              "paused",
             ]),
             label: {
               title: "Sending the answer to Aristotle",
@@ -1720,6 +1884,14 @@ const runs = Effect.fn("runs")(function* (
                   }),
                 ),
         );
+        if (went === "paused") {
+          paused = "last";
+          // Nobody answered it, so it's answered anew if the proof still asks once it goes on.
+          handled.delete(open.id);
+          // The next watch tells the owner of the pause, also where the wait has just run out.
+          waited = Math.min(waited, Math.max(0, waitMs - quietMs));
+          break;
+        }
         if (went === "ended") {
           // The next watch takes its result, also where the wait has just run out.
           waited = 0;
@@ -1953,9 +2125,11 @@ const keepLast = (proofs: Proofs, proven: Proven, untold: boolean) => {
   if (proven.named === true) return;
   // A later proof continues this one's project only if the run knows what it holds.
   if (proven.kind === "ended") {
-    proofs.last = proven.result.status === "PAUSED" ? "the last run there is paused" : proven.sent;
+    proofs.last = proven.result.status === "PAUSED" ? PAUSED_THERE : proven.sent;
   }
-  if (proven.kind === "left") proofs.last = "the last run there may still be going";
+  if (proven.kind === "left") {
+    proofs.last = proven.paused === true ? PAUSED_THERE : "the last run there may still be going";
+  }
   if (proven.kind === "older") {
     proofs.last =
       proven.on === "older"
@@ -2032,7 +2206,11 @@ export const beforeBuild = Effect.fn("beforeBuild")(function* (proofs: Proofs, a
     case "older":
       return none("Aristotle didn't show that it had these files");
     case "left":
-      return none("it was still running when the build began");
+      return none(
+        proven.paused === true
+          ? "Aristotle had paused it, and what it found couldn't be read"
+          : "it was still running when the build began",
+      );
   }
 });
 

@@ -218,7 +218,20 @@ maintainer could get wrong:
   file still refuses the whole list, and where the ticket asked for the proof, the merge question
   says why.
 - The loop never stops, resumes or continues an Aristotle run on its own. Each run takes the
-  owner's yes; going on past the wait leaves the run going.
+  owner's yes; going on past the wait leaves the run going. Where `aristotle balance --json` says there
+  are no credits left, the card that asks for that yes says so. It says nothing when the balance can't be read.
+- Aristotle pauses a run when credits run out or at a credit check-in, and only its owner can
+  continue it, on Aristotle's page. So a pause is no end: the run asks the owner, with why and how
+  far it got (`proof/<round>/paused/<n>`, or `spec/paused/<n>`). The `…/look` step beside that card
+  takes it back once the run works again or ended, or once a few looks in a row fail for good. After
+  "Go on waiting" the `…/wait` step only looks, for as long as it takes, also through errors that
+  pass. One that lasts goes to the next watch, which pauses the ticket's run if the login or the
+  project is gone, and else goes on waiting. The card comes back only for a new pause, told by
+  `last_updated_at`, or once the balance shows credits that the card before didn't know of. After
+  "Go on without the rest", or no answer in the question's time, what it has counts as its result,
+  and the merge question says it stopped before its end. Where its properties can't be read after a
+  few looks, the card and the merge question say so instead. None of the pause counts against "Wait
+  for a proof", and the run keeps its turn in a shared project.
 - For files whose folder names no Aristotle project (below), a later proof of the run continues the
   last one's project, as the owner chose, only when that proof
   ended with its files confirmed and this one sends every path again: Aristotle never deletes a
@@ -231,7 +244,7 @@ maintainer could get wrong:
   `download --artifact` reading them back). Aristotle can take minutes to show files sent to a
   project that goes again, so the run looks again for about 10 minutes before it says they aren't
   there, and takes an older version, a missing file and no answer alike until then. A proof without
-  them is reported, not watched, and the merge question says whether it still worked.
+  them is reported, not watched, and the merge question says whether it still worked or was paused.
 - A restart never sends twice: the run notes a send before it goes, and a send run again looks
   for it (by the project's name, or a task `aristotle tasks` didn't list before) and asks the
   owner when it can't tell. A conversation project keeps one task id, so its result counts only
@@ -281,7 +294,7 @@ of the run's own. With none named, nothing changes.
 - **One at a time.** Tickets take turns in a project, from the look at it to the run's end. The next
   one waits, and its run's page names the ticket it takes turns with. A run the owner started there themselves is
   waited for too, and after "Wait for a proof" the owner is asked whether to wait on.
-- **A run that pauses in its turn**, as after an error, gives its place up, and goes on once it gets it
+- **A run of the loop's that pauses in its turn**, as after an error (not one Aristotle paused), gives its place up, and goes on once it gets it
   back. If another ticket's run went into the project meanwhile, the paused one doesn't read its own
   result any more, as the project holds both: the merge question says there is no proof and why.
 - **Right before the send** the run looks once more. If the project changed since the look, nothing

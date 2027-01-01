@@ -69,8 +69,8 @@ const GOING =
   "The counts of a proof that is going can stand still for hours, and results often come many at once near the end. So counts that don't change don't by themselves mean that it is stuck: say so to the owner, with how long it has run. `sent` is when it was sent, and `updated` when Aristotle last changed it.";
 
 const PAUSED = {
-  organization: "Aristotle ran out of credits",
-  member: proof.shortOf("member"),
+  credits: "Aristotle ran out of credits",
+  budget: proof.shortOf("member"),
   "check-in": "Aristotle waits at a credit check-in for the owner",
 } as const;
 const UNSAID = "Aristotle didn't say how it stands just now";

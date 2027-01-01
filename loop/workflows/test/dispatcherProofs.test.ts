@@ -167,7 +167,7 @@ describe("a dispatcher's look at its project's proofs", () => {
         { result: { ...RESULT, status: "PAUSED", scope: "member" } },
         { result: RESULT },
       ],
-      { credits: "none" },
+      { credits: [0] },
     );
     expect(run!.status).toBe("completed");
     const { text, credits, proofs, note } = given(run);
@@ -721,7 +721,7 @@ describe("a dispatcher's look at its project's proofs", () => {
     ]);
     const [unread] = await look(kept, [{ runId: "run-1" }], script, {
       looks: "limited",
-      credits: "unread",
+      credits: ["unread"],
     });
     expect(given(unread)).toMatchObject({
       credits: "unknown",

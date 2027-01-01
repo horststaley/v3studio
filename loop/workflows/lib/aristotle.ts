@@ -97,14 +97,30 @@ export type Started =
 /** Whose credits ran out: the organization's, or the login's own monthly budget within it. */
 export type Short = "organization" | "member";
 
+/**
+ * Why Aristotle paused a run: its organization's `credits` are used up, its owner reached their
+ * monthly `budget` of them, or it stopped at a `check-in`; null when the CLI doesn't say.
+ */
+export type Pause = "credits" | "budget" | "check-in" | null;
+
 export type Watched =
   | { readonly state: "asked"; readonly questions: ReadonlyArray<Question> }
   | { readonly state: "ended"; readonly result: Result }
-  /** `url`, the project's page, where the CLI printed it. */
-  | { readonly state: "running"; readonly url?: string };
+  /**
+   * `result` is what it had by then, `unread` where Aristotle gave no properties. It goes on once its
+   * owner says so on Aristotle's page.
+   */
+  | {
+      readonly state: "paused";
+      readonly result: Result;
+      readonly why: Pause;
+      readonly unread?: true;
+    }
+  /** `url`, the project's page, where the CLI printed it. `failed`: an error that passes, and no news. */
+  | { readonly state: "running"; readonly url?: string; readonly failed?: true };
 
-/** Whether a task works or has ended; `unknown` when the CLI doesn't tell. */
-export type Stands = "working" | "ended" | "unknown";
+/** Whether a task works, is paused or has ended; `unknown` when the CLI doesn't tell. */
+export type Stands = "working" | "ended" | "paused" | "unknown";
 
 /** The statuses a task stops at: `PAUSED` waits for its owner, which the loop never is. */
 export const ENDED = new Set([
@@ -146,6 +162,8 @@ interface Exit {
 const PROXY = /request (blocked by a proxy|refused) \(/;
 /** Exits after which a read is worth trying again: an error, a proxy, a rate limit, a signal. */
 const LOOK_AGAIN: ReadonlyArray<number | null> = [3, 4, 6, 130, null];
+/** Aristotle's own exit 4: the login can't see the project or the run, if there is one. */
+const unseen = (exit: Exit) => exit.code === 4 && !PROXY.test(exit.stderr);
 
 // What the CLI says after any refusal for want of credits: an organization's, then a member's.
 const NO_CREDITS = /\bcan buy credits (?:at|for)\b/;
@@ -332,6 +350,25 @@ const resultOf = (
     }),
   };
 };
+
+/** Why `task` is paused. The CLI gives the scope of a pause for credits, and the rest in words. */
+const pauseOf = (task: unknown): Pause => {
+  const scope = text(field(task, "out_of_credits_scope"));
+  const summary = text(field(task, "output_summary"));
+  if (scope === "member" || /monthly credit budget/i.test(summary)) return "budget";
+  if (scope !== "" || /out of credits/i.test(summary)) return "credits";
+  return /credit check-in/i.test(summary) ? "check-in" : null;
+};
+
+const pausedAs = (reply: Record<string, unknown>, result: Result) => ({
+  state: "paused" as const,
+  result,
+  why: pauseOf(field(reply, "task")),
+});
+
+/** What a watch makes of a task that stopped, with the `result` it has. */
+const stoppedAs = (reply: Record<string, unknown>, result: Result): Watched =>
+  result.status === "PAUSED" ? pausedAs(reply, result) : { state: "ended", result };
 
 /** The prompt goes in a file beside the upload, not in an argument, for any length. */
 const withPrompt = async <A>(folder: string, prompt: string, use: (file: string) => Promise<A>) => {
@@ -547,7 +584,7 @@ export const findByName = (config: AristotleConfig, name: string, since?: string
       if (since === undefined || (await mayBeMade(config, name, since, signal))) {
         return { state: "unknown" };
       }
-      return (await creditsLeft(config, signal)) === "no"
+      return (await creditsNow(config, signal)) === "none"
         ? { state: "absent", short: "organization" }
         : { state: "absent" };
     }
@@ -566,25 +603,36 @@ export const findByName = (config: AristotleConfig, name: string, since?: string
     };
   });
 
-/** Whether the login's organization has credits left; `unknown` when the CLI doesn't say. */
-export type CreditsLeft = "yes" | "no" | "unknown";
-
-const creditsLeft = async (config: AristotleConfig, signal: AbortSignal): Promise<CreditsLeft> => {
+/**
+ * How the credits of the login's organization stand: `none` at a balance of 0, or where the CLI may
+ * only say that it is out of them, and `unbilled` where it pays none; null when it doesn't tell.
+ */
+const creditsNow = async (
+  config: AristotleConfig,
+  signal: AbortSignal,
+): Promise<"some" | "none" | "unbilled" | null> => {
   const reply = json(await exec(config, ["balance", "--json"], LOOK_MS, signal));
   const left = field(field(reply, "balance"), "credits");
-  // An account that can't see its balance still gets how its credits stand; one that isn't billed
-  // has them `disabled`.
-  const stands = text(field(reply, "credit_status"));
-  if (stands === "out_of_credits") return "no";
-  if (["available", "low", "disabled"].includes(stands)) return "yes";
-  return typeof left !== "number" ? "unknown" : left > 0 ? "yes" : "no";
+  if (typeof left === "number") return left > 0 ? "some" : "none";
+  const status = text(field(reply, "credit_status"));
+  if (status === "out_of_credits") return "none";
+  if (status === "disabled") return "unbilled";
+  return status === "available" || status === "low" ? "some" : null;
 };
 
-/** `creditsLeft`, which says `unknown` also when the CLI didn't run. */
+/** Whether there are credits left; null also when the CLI didn't run. It starts and bills nothing. */
+export const creditsLeft = (config: AristotleConfig) =>
+  attempt(async (signal) => {
+    const now = await creditsNow(config, signal);
+    return now === "unbilled" ? null : now;
+  }).pipe(Effect.orElseSucceed(() => null));
+
+/** The same for the dispatcher, for whom one that pays no credits has them. */
 export const credits = (config: AristotleConfig) =>
-  attempt((signal) => creditsLeft(config, signal)).pipe(
-    Effect.orElseSucceed((): CreditsLeft => "unknown"),
-  );
+  attempt(async (signal) => {
+    const now = await creditsNow(config, signal);
+    return now === null ? "unknown" : now === "none" ? "no" : "yes";
+  }).pipe(Effect.orElseSucceed(() => "unknown" as const));
 
 /**
  * The ids of the tasks `aristotle tasks` lists for `project`, which lists a prompt once Aristotle
@@ -853,7 +901,7 @@ export const projectNow = (config: AristotleConfig, project: string) =>
     const reply = json(exit);
     const about = field(reply, "project");
     if (reply === undefined || typeof about !== "object" || about === null) {
-      return exit.code === 4 && !PROXY.test(exit.stderr)
+      return unseen(exit)
         ? { state: "gone", why: "Aristotle doesn't show that project to the loop's login" }
         : { state: "unread", why: said(exit) || `Aristotle's CLI exited ${exit.code ?? "early"}` };
     }
@@ -1009,7 +1057,7 @@ export const inFull = (config: AristotleConfig, project: string, task: string | 
 export interface Live {
   readonly stands: "going" | "paused" | "ended" | "unknown";
   /** Why it is paused, if it is and Aristotle says. */
-  readonly paused: Short | "check-in" | null;
+  readonly paused: Pause;
   /**
    * As it is now: its own properties, past `before`, and in `left` its open questions, unless they
    * can't be told: not listed, or maybe an earlier proof's.
@@ -1018,15 +1066,6 @@ export interface Live {
   /** Whether its properties can't be told, as the CLI gave the task without them. */
   readonly unread: boolean;
 }
-
-/** Why a paused task is paused: the CLI gives whose credits ran out, and the rest in words. */
-const pausedFor = (task: unknown): Live["paused"] => {
-  const summary = text(field(task, "output_summary"));
-  const scope = field(task, "out_of_credits_scope");
-  if (scope === "member" || /\bmonthly credit budget\b/.test(summary)) return "member";
-  if (scope === "organization" || /\bran out of credits\b/.test(summary)) return "organization";
-  return /\bpaused at a credit check-in\b/.test(summary) ? "check-in" : null;
-};
 
 /** The task as it stands, only reading; null when the CLI doesn't give it. */
 export const liveNow = (
@@ -1046,14 +1085,13 @@ export const liveNow = (
         ? undefined
         : asked?.filter(({ id }) => before?.questions?.includes(id) !== true);
     const stands = standOf(reply, before, open?.length !== 0);
-    const paused = text(field(field(reply, "task"), "status")) === "PAUSED";
     const all = Array.isArray(listed) ? listed : [];
     const own = new Set(
       before === undefined ? all : changedSince(before, all, field(reply, "events")),
     );
     return {
-      stands: stands === "working" ? "going" : stands === "ended" && paused ? "paused" : stands,
-      paused: paused ? pausedFor(field(reply, "task")) : null,
+      stands: stands === "working" ? "going" : stands,
+      paused: stands === "paused" ? pauseOf(field(reply, "task")) : null,
       result: resultOf(
         reply,
         all.filter((each) => own.has(each) || before?.carried?.includes(marked(each).id) === true),
@@ -1080,25 +1118,22 @@ export const newer = (updated: string | null, than: string | null) =>
 const taskArgs = (task: string | null) => (task === null ? [] : ["--task", task]);
 const questionText = (question: unknown) => cut(scrub(text(field(question, "content"))), 4000);
 
-/**
- * The task as it stands, with its latest `events`, waiting for nothing; undefined when the CLI
- * doesn't give it.
- */
-const look = async (
+/** How the CLI shows the task as it stands, with its latest `events`, waiting for nothing. */
+const shown = (
   config: AristotleConfig,
   project: string,
   task: string | null,
   signal: AbortSignal,
   events = 0,
 ) =>
-  json(
-    await exec(
-      config,
-      ["show", project, ...taskArgs(task), "--json", "--limit", String(events)],
-      LOOK_MS,
-      signal,
-    ),
+  exec(
+    config,
+    ["show", project, ...taskArgs(task), "--json", "--limit", String(events)],
+    LOOK_MS,
+    signal,
   );
+/** The same read, or undefined when the CLI doesn't give it. */
+const look = async (...asked: Parameters<typeof shown>) => json(await shown(...asked));
 
 /**
  * Those of a conversation project's `listed` properties that its latest prompt stated or reopened:
@@ -1132,6 +1167,7 @@ const standOf = (
   if (!ENDED.has(status)) return "unknown";
   const updated = text(field(task, "last_updated_at")) || null;
   if (before?.updated !== undefined && !newer(updated, before.updated)) return "unknown";
+  if (status === "PAUSED") return "paused";
   const conversation = field(task, "agent_task_id") === field(reply, "project_id");
   if (status !== "COMPLETE" || !conversation || !asks) return "ended";
   const listed = field(reply, "properties");
@@ -1167,6 +1203,7 @@ export const standsNow = (
     if (!ENDED.has(status) || (since !== undefined && !newer(updated, since.updated))) {
       return { stands: "unknown", url };
     }
+    if (status === "PAUSED") return { stands: "paused", url };
     // The CLI also says a conversation project's task completed when it stopped for an answer. This
     // look doesn't tell its properties from the earlier proofs', so an open question decides.
     const conversation =
@@ -1212,9 +1249,9 @@ export const openIds = (config: AristotleConfig, project: string, task: string |
   );
 
 /**
- * Follows the task for at most `ms`, only reading: it returns at once when Aristotle waits on
- * questions or the task ends, whatever that left unanswered. `before` is the project a proof
- * continues, as it stood: it keeps every proof's properties and questions, with none told apart.
+ * Follows the task for at most `ms`, only reading, until Aristotle waits on questions or it ends.
+ * `before` is the project a proof continues, as it stood: it keeps every proof's properties and
+ * questions, with none told apart. A run not `known` to be there may only not be listed yet.
  */
 export const watch = (
   config: AristotleConfig,
@@ -1222,6 +1259,7 @@ export const watch = (
   task: string | null,
   ms: number,
   before?: Before,
+  known = false,
 ) =>
   attempt(async (signal): Promise<Watched> => {
     const earlier = before === undefined ? [] : before.questions;
@@ -1234,8 +1272,8 @@ export const watch = (
     const reply = json(exit);
     // An error (3), a rate limit (6), a proxy's refusal (4), or the wait's end, by its own
     // handler (130) or before it (a signal): look again later.
-    if (reply === undefined && LOOK_AGAIN.includes(exit.code)) {
-      return { state: "running" };
+    if (reply === undefined && LOOK_AGAIN.includes(exit.code) && !(known && unseen(exit))) {
+      return { state: "running", failed: true };
     }
     if (reply === undefined) throw failure("show", exit);
     const status = text(field(field(reply, "task"), "status"));
@@ -1265,15 +1303,17 @@ export const watch = (
       const stands = standOf(now, before, before === undefined || questions.length > 0);
       if (stands === "working") return { state: "asked", questions };
       const found = field(now, "properties");
-      return now !== undefined && stands === "ended" && Array.isArray(found)
-        ? {
-            state: "ended",
-            result: resultOf(
+      return now !== undefined &&
+        (stands === "ended" || stands === "paused") &&
+        Array.isArray(found)
+        ? stoppedAs(
+            now,
+            resultOf(
               now,
               found,
               questions.map((question) => question.content),
             ),
-          }
+          )
         : { state: "running" };
     }
     const listed = field(reply, "properties");
@@ -1284,11 +1324,9 @@ export const watch = (
         earlier === null && task === project && open?.length !== 0
           ? null
           : (open?.filter(({ id }) => earlier?.includes(id) !== true) ?? null);
-      return {
-        state: "ended",
-        result: resultOf(reply, listed, left?.map(({ content }) => content) ?? null),
-      };
+      return stoppedAs(reply, resultOf(reply, listed, left?.map(({ content }) => content) ?? null));
     }
+    if (status === "PAUSED") return { ...pausedAs(reply, resultOf(reply, [], null)), unread: true };
     // Still going, or ended with its properties unread (null, after an error), or not listed yet
     // (`task` null, as after a submit that couldn't list it, however the wait ended): look again
     // later.
@@ -1301,8 +1339,34 @@ export const watch = (
   });
 
 /**
- * Sends one answer, if a look right before it finds the task still working: `ended` when it isn't,
- * and `unsent` when Aristotle doesn't say. Otherwise as `answer`.
+ * Whether a task Aristotle paused, last changed at `updated`, went on since, also where it has
+ * paused again, or ended. An error that passes, such as a rate limit, reads as still paused; null is
+ * for one that lasts, such as a login or a project that is gone, and on which `watch` fails for a run
+ * it knows. It only reads.
+ */
+export const wentOn = (
+  config: AristotleConfig,
+  project: string,
+  task: string | null,
+  updated: string | null,
+) =>
+  attempt(async (signal) => {
+    const exit = await shown(config, project, task, signal);
+    const reply = json(exit);
+    const now = field(reply, "task");
+    const status = text(field(now, "status"));
+    if (status === "PAUSED") return newer(text(field(now, "last_updated_at")) || null, updated);
+    if (WORKING.has(status) || ENDED.has(status)) return true;
+    const passes =
+      reply === undefined
+        ? LOOK_AGAIN.includes(exit.code) && !unseen(exit)
+        : (status !== "" || now === null) && exit.code !== 2 && exit.code !== 5;
+    return passes ? false : null;
+  }).pipe(Effect.orElseSucceed(() => null));
+
+/**
+ * Sends one answer, if a look right before it finds the task still working: `ended` or `paused` when
+ * it isn't, and `unsent` when Aristotle doesn't say. Otherwise as `answer`.
  */
 export const answerWorking = (
   config: AristotleConfig,
@@ -1319,7 +1383,7 @@ export const answerWorking = (
     (stands) =>
       stands === "working"
         ? answer(config, project, question, reply)
-        : Effect.succeed(stands === "ended" ? ("ended" as const) : ("unsent" as const)),
+        : Effect.succeed(stands === "unknown" ? ("unsent" as const) : stands),
   );
 
 /**
