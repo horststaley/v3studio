@@ -249,6 +249,12 @@ maintainer could get wrong:
   for it (by the project's name, or a task `aristotle tasks` didn't list before) and asks the
   owner when it can't tell. A conversation project keeps one task id, so its result counts only
   once `last_updated_at` moves past the last proof's.
+- "Try again" or "Go on without it" is asked only after a send refused for credits, or of a new
+  project that Aristotle, asked after every look, says it doesn't have. Exit 4 or 6 alone says
+  neither, as a proxy's refusal and a rate limit have them too: `notStarted` and `findByName` in
+  `lib/aristotle.ts` go by the CLI's words, and leave it open where a try the CLI repeated, or a
+  project without the loop's name, may be the proof. Whatever is left open keeps the question
+  whether to send again.
 - An answer to a question sets a finished proof of a conversation project going again, for more
   credits, on a copy of the code that reaches no pull request. So a finished proof counts as
   finished whatever it left unanswered, and each answer goes only after a look, in the same step,
@@ -589,7 +595,24 @@ but its thread lasts between wakes. A file an earlier version kept in the store,
 `dispatcher/<project id>/notes`, comes with every brief, so when a run starts its thread or goes on
 in it, to move there unless the file is there already.
 
-In `t3_workflow` it lists, reads, resumes and cancels its own project's runs, and lists their open
+Its `proofs` in `t3_workflow` reads how the project's proofs on Aristotle stand: going, paused and why,
+ended, never started, or not known and why; and whether credits are left. Without a `runId` it gives
+the latest in brief, with how many properties came out how; with one, that run's alone, each property
+with its words, result and reason, and the open questions. Where known, it gives when each was sent and
+when Aristotle last changed it. While one is going, it says that counts standing still don't by
+themselves mean it is stuck. Each ticket's run keeps where its proofs went (`lib/proofRecords.ts`),
+under its V3 Studio project, and keeps that once it ended. The server starts a `loop-dispatcher-proofs`
+run for the calling thread's project, which reads those records and asks Aristotle with the loop's
+login, on the server. So the key reaches no box, the dispatcher names no project, and nothing there is
+started, answered or stopped. A proof its run last looked at before runs kept this isn't listed, even
+one that still goes, and which of two sent before that came later isn't told. What a run took as a
+proof's result stands, and isn't asked about again, but for a paused one and one that may have left a
+question in a conversation project, or in one that may be: either may have gone on since. A later proof
+in the same Aristotle project, whatever V3 Studio project sent it, changes what that project holds:
+`shown` in `lib/dispatcherProofs.ts` keeps the two apart. What can't be told is left out, and `why` says
+so.
+
+In `t3_workflow` it also lists, reads, resumes and cancels its own project's runs, and lists their open
 questions: the runs about the project's tickets, and those it started for itself, such as a card, a
 start or a wake-up. A read gives every step's output, but for the words typed in an answer that came
 from no signed-in app, or in withdrawing a question, and the step's own lines on them: of such an
@@ -1239,7 +1262,7 @@ The proof tests run a fake of Aristotle's CLI that behaves as its reference desc
 real one, so none is billed. `test/namedProofs.test.ts` has the named projects and the runs a ticket asks
 for: a second ticket that goes on in the project, a file that differs there sent again or named,
 two tickets taking turns, a restart that sends nothing twice, a check before the build, and a pull request
-with only documents.
+with only documents. `test/dispatcherProofs.test.ts` has what a dispatcher reads of them.
 
 The experiment's tests run stand-ins for Archimedes' trainer, controller and evaluator
 (`test/fake-archimedes.mjs`), written for these tests: they speak the same command lines and files,
