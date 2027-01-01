@@ -108,9 +108,10 @@ naming the run. The store:
 
 - The end is set as the Yes is taken and only ever moves nearer. A restart keeps it.
 - A run gives one Yes. It is kept for 2 hours after its first use even once it's over, so it can't be taken again.
-  The one exception is a request that stands still for more than 2 hours after its first look at the record. If
-  another request uses the same Yes meanwhile, and a different Yes is first used once those 2 hours are over, the
-  first request can take its Yes once more, for just what it covered before.
+  The one exception: a request finds its Yes not used yet, and then stands still. Meanwhile another request uses
+  that Yes. Once the Yes is over and more than 2 hours have passed since that use, the first use of a different Yes
+  clears it from the record. The request that stood still can then take it anew, for the same login and the same
+  place, with its end set again as in the table. After "End them all" it can't.
 - "End them all" on the Logins page ends every Yes, with any signed until then that no use has taken yet.
   It goes by the signed time, which only the phone could make later. So a phone whose clock is some minutes behind
   has its Yeses refused for those minutes after "End them all", and the agent has to ask again.
