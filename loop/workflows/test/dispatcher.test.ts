@@ -6,6 +6,7 @@ import { issueReference } from "../../../apps/server/src/workflows/runReferences
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import * as server from "../../../apps/server/src/orchestration-v2/dispatcherReply.ts";
 import "./globals.ts";
+import { BOX_RULES } from "../lib/briefs.ts";
 import { dispatcherWatched } from "../lib/keys.ts";
 import { NOTHING_TO_DO, queueOnce, WHEN_TO_WRITE, type Watched } from "../lib/wakes.ts";
 import { wakes, world } from "./dispatcher-harness.ts";
@@ -396,6 +397,7 @@ describe("a project's dispatcher", () => {
     expect(w.turns).toHaveLength(2);
     for (const { prompt } of w.turns) expect(prompt).toContain(WHEN_TO_WRITE);
     expect(w.turns[0]?.prompt).toContain("Set yourself no wake-up to look whether");
+    expect(w.turns[0]?.prompt.split(BOX_RULES)).toHaveLength(2);
     // The thread shows the owner one line of each, none of it those words.
     expect(w.turns.map((turn) => turn.headline)).toEqual([
       "The dispatcher's instructions",

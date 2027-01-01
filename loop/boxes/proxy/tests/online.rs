@@ -1,5 +1,5 @@
 //! The box's own tools, with the image's config for each, through the proxy to the real GitHub,
-//! npm and crates.io: git clones, npm installs and cargo fetches over the routes alone, and an
+//! npm and crates.io: git clones and fetches, npm installs and cargo fetches over the routes alone, and an
 //! https request through the proxy is refused. It reaches the internet, so it runs only where
 //! LOOP_PROXY_ONLINE or LOOP_BOX_CI is set (Fork CI's Loop Box job sets LOOP_BOX_CI), and skips
 //! otherwise.
@@ -18,6 +18,7 @@ use loop_proxy::secret::Secret;
 use loop_proxy::warden::{MemorySites, MemorySpending};
 
 const IMAGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../image");
+const BRIEFS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../workflows/lib/briefs.ts");
 
 fn online() -> bool {
     if std::env::var_os("LOOP_PROXY_ONLINE").is_some() || std::env::var_os("LOOP_BOX_CI").is_some()
@@ -139,6 +140,35 @@ fn git_npm_and_cargo_reach_their_hosts_through_the_routes_alone() {
             .output(),
     );
     assert!(clone.join("README").exists());
+
+    // git again: a file at a named commit, where it reads otherwise than at the branch's tip, by
+    // the commands the agents' briefs give (`BOX_RULES`).
+    let briefs = std::fs::read_to_string(BRIEFS).unwrap();
+    let other = home.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let mut shown = Vec::new();
+    for given in [
+        "git init -q",
+        "git fetch -q --depth 1 https://github.com/OWNER/NAME COMMIT",
+        "git show FETCH_HEAD:PATH",
+    ] {
+        assert!(briefs.contains(&format!("`{given}`")), "{given}: {BRIEFS}");
+        let line = given
+            .replace("OWNER/NAME", "octocat/Hello-World")
+            .replace("COMMIT", "553c2077f0edc3d5dc5d17262f6aa498e69d6f8e")
+            .replace("PATH", "README");
+        let mut words = line.split(' ');
+        shown = ran(
+            &line,
+            tool(words.next().unwrap(), &proxy, &home)
+                .current_dir(&other)
+                .args(words)
+                .output(),
+        )
+        .stdout;
+    }
+    // The tip's ends with a newline.
+    assert_eq!(String::from_utf8_lossy(&shown), "Hello World!");
 
     // npm: an install, the package's document and its tarball both through npm's route.
     let app = home.join("app");
