@@ -1678,7 +1678,11 @@ const runs = Effect.fn("runs")(function* (
               bookkeeping: SHOWS && card === undefined ? { onceDone: true } : true,
             },
           },
-          pauseOver(ctx, sent, was, card),
+          // Noted here too, for a run that waited on a pause before runs kept this: its watch is over.
+          Effect.andThen(
+            note(ctx, job, offer, { state: "started", on: onOf(sent, before) }),
+            pauseOver(ctx, sent, was, card),
+          ),
         );
       const card = { run: ctx.runId, name: name(`paused/${watch}`) };
       const [said, end] = same
