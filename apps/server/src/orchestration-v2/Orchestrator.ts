@@ -16028,7 +16028,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       nodeId: state.rootNode.id,
       providerInstanceId: state.run.providerInstanceId,
       occurredAt: now,
-      payload: { ...state.run, status: "failed", completedAt: now },
+      payload: { ...state.run, status: "failed", completedAt: now, promptNeverSent: true },
     });
   });
 
@@ -16144,7 +16144,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* emitEvent({
       ...scope,
       type: "run.updated",
-      payload: { ...state.run, status: "preparing", completedAt: null },
+      payload: {
+        ...state.run,
+        status: "preparing",
+        completedAt: null,
+        promptNeverSent: undefined,
+      },
     });
     // Messages held by this preparation follow the run again. A later run's hold stays in place.
     const preparationOwnsQueue = latestExecutedRun(projection.runs)?.id === state.run.id;

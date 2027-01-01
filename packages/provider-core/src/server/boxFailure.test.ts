@@ -69,6 +69,8 @@ it.each([
 
 it("keeps a reason it doesn't know, or podman's own, in the log alone", () => {
   for (const line of [
+    // Codex's excerpt joins podman's lines when the last names an exit status.
+    "Trying to pull… | no such host | Error: starting the box: exit status 1",
     "loop-box: can't read /home/example/.private: Permission denied",
     "Error: statfs /home/example/.private: no such file or directory",
   ]) {

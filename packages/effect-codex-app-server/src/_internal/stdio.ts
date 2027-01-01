@@ -57,6 +57,8 @@ const STDERR_EXCERPT_MAX_CHARS = 512;
 // `Error: …`, `TypeError: …`, `Error [ERR_MODULE_NOT_FOUND]: …`, `error: …`, `ERROR: …`, `fatal: …`
 const ERROR_LINE_PATTERN = /^(?:[a-z]*error|fatal)(?: ?\[[^\]]+\])?:\s*\S/i;
 const EXIT_SUMMARY_PATTERN = /\b(?:exit status|exit code|exited with code)\s+\d+\.?$/i;
+// `loop/boxes` starts a workflow step's agent and says last why it couldn't, after podman's own errors.
+const BOX_LAUNCHER_PATTERN = /^loop-box(?:-relay)?: /;
 // Rust panics and aborts end with `note: run with \`RUST_BACKTRACE=1\` …` after the cause.
 const TRAILING_NOTE_PATTERN = /^note:\s/i;
 
@@ -73,7 +75,9 @@ export const stderrExcerpt = (tail: string): string | undefined => {
     .split(/\r?\n/)
     .map((line) => line.trim().replace(/\s+/g, " "))
     .filter((line) => line.length > 0);
-  const errorIndex = lines.findLastIndex((candidate) => ERROR_LINE_PATTERN.test(candidate));
+  const errorIndex = BOX_LAUNCHER_PATTERN.test(lines.at(-1) ?? "")
+    ? lines.length - 1
+    : lines.findLastIndex((candidate) => ERROR_LINE_PATTERN.test(candidate));
   const causeIndex = lines.findLastIndex((candidate) => !TRAILING_NOTE_PATTERN.test(candidate));
   const endsWithNote = causeIndex !== -1 && causeIndex < lines.length - 1;
   const lineIndex =

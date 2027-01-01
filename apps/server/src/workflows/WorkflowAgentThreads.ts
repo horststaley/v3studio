@@ -412,6 +412,7 @@ const make = Effect.gen(function* () {
         if (run.status !== "completed") {
           // Interrupted or cancelled is someone stopping it; the rest is the turn dying.
           const ending = run.status === "failed" ? ("failed" as const) : ("stopped" as const);
+          const unread = run.promptNeverSent === true ? { neverStarted: true } : {};
           const records = yield* threads
             .getThreadRecords(threadId, ["turnItems"], {
               turnItemRunId: run.id,
@@ -421,8 +422,13 @@ const make = Effect.gen(function* () {
           if (Result.isFailure(records)) {
             // A stopped turn only needs the detail for display. A failed turn needs it to decide
             // whether to start another turn.
-            if (ending === "stopped") return { ending, detail: run.status, reply: "" };
-            return { ending: "unreadable" as const, detail: records.failure.reason, reply: "" };
+            if (ending === "stopped") return { ending, detail: run.status, reply: "", ...unread };
+            return {
+              ending: "unreadable" as const,
+              detail: records.failure.reason,
+              reply: "",
+              ...unread,
+            };
           }
           const items = records.success.turnItems;
           const failure = items.findLast((item) => item.type === "error")?.failure;
@@ -433,7 +439,7 @@ const make = Effect.gen(function* () {
             reply: "",
             ...(limited ? { usageLimited: true } : {}),
             ...(failure?.code === SIGN_IN_CHANGING_ERROR_CODE ? { signInChanging: true } : {}),
-            ...(ending === "failed" && run.startedAt === null ? { neverStarted: true } : {}),
+            ...unread,
           };
         }
         const records = yield* threads

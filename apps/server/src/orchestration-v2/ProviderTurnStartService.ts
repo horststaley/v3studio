@@ -801,7 +801,18 @@ export const layer: Layer.Layer<
           ...(status === "starting"
             ? []
             : ([
-                { type: "run.updated", payload: { ...run, status, ...started, completedAt: now } },
+                {
+                  type: "run.updated",
+                  payload: {
+                    ...run,
+                    status,
+                    ...started,
+                    completedAt: now,
+                    ...(status === "failed" && input.startedAt === undefined
+                      ? { promptNeverSent: true as const }
+                      : {}),
+                  },
+                },
                 {
                   type: "run-attempt.updated",
                   payload: { ...attempt, status, ...started, completedAt: now },
@@ -1223,8 +1234,7 @@ export const layer: Layer.Layer<
       // later turn too, its news would be told twice.
       const isSentAgain = (source: OrchestrationV2Run) =>
         projection.thread.workflowRun?.role === "dispatcher" &&
-        source.status === "failed" &&
-        source.startedAt === null &&
+        source.promptNeverSent === true &&
         isAgentMessageId(source.userMessageId);
       // A retry delta carries later refused prompts. An accepted prompt and its reply need the full recovery history.
       const firstDestination = providerThread?.firstRunOrdinal;

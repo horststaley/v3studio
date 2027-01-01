@@ -5543,18 +5543,34 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
     }),
   );
 
-  it.effect("a step's turn that failed before its agent started says why", () =>
+  it.effect.each([
+    { name: "failed before its agent started", status: "failed", ending: "failed", unread: true },
+    {
+      name: "a restart cut before it started",
+      status: "cancelled",
+      ending: "stopped",
+      unread: true,
+    },
+    // As a person's stop leaves it, and a failure stored before runs were marked.
+    {
+      name: "was stopped before it started",
+      status: "cancelled",
+      ending: "stopped",
+      unread: false,
+    },
+    { name: "failed with no mark", status: "failed", ending: "failed", unread: false },
+  ] as const)("a step's turn that $name says why", ({ name, status, ending, unread }) =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
-      const projectId = ProjectId.make("workflow-launch-failure");
-      const threadId = ThreadId.make("workflow-launch-failure");
+      const projectId = ProjectId.make(`workflow-launch-failure:${name}`);
+      const threadId = ThreadId.make(`workflow-launch-failure:${name}`);
       yield* projects.create({
         commandId: CommandId.make(`${threadId}:project`),
         projectId,
         title: "Workflow launch failure",
-        workspaceRoot: "/tmp/workflow-launch-failure",
+        workspaceRoot: `/tmp/workflow-launch-failure/${name}`,
       });
       yield* orchestrator.dispatch({
         type: "thread.create",
@@ -5593,7 +5609,8 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
               userMessageId: MessageId.make(`${step}:prompt`),
               rootNodeId: nodeId,
               activeAttemptId: null,
-              status: "failed",
+              status,
+              ...(unread ? { promptNeverSent: true as const } : {}),
               requestedAt: now,
               startedAt: null,
               completedAt: now,
@@ -5638,11 +5655,11 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
         return yield* agents.result({ threadId, turnId: step });
       }).pipe(Effect.provide(layerWorkflowAgentThreads));
       assert.deepEqual(result, {
-        ending: "failed",
-        detail: `failed: ${message}`,
+        ending,
+        detail: `${status}: ${message}`,
         reply: "",
         signInChanging: true,
-        neverStarted: true,
+        ...(unread ? { neverStarted: true } : {}),
       });
     }),
   );

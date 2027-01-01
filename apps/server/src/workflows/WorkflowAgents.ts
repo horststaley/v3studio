@@ -74,7 +74,7 @@ export const AgentResult = Schema.Struct({
   usageLimited: Schema.optional(Schema.Boolean),
   /** The turn failed after it waited as long as it may for the provider's sign-in to settle. */
   signInChanging: Schema.optional(Schema.Boolean),
-  /** The turn failed before it started, so its message never reached the agent. */
+  /** The turn ended before it started, and no one stopped it: its message never reached the agent. */
   neverStarted: Schema.optional(Schema.Boolean),
 });
 export type AgentResult = typeof AgentResult.Type;

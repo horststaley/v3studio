@@ -38,7 +38,9 @@ const REASONS: ReadonlyArray<readonly [RegExp, string]> = [
 ];
 
 /** The launcher, the first program inside the box, and podman each name themselves. */
-const BOX_LINE = /^(loop-box|loop-box-relay|Error): (.*)$/gmu;
+const BOX_LINE = /^(loop-box|loop-box-relay|Error): (.*)$/u;
+/** Codex's stderr comes as an excerpt, which joins lines with a bar. */
+const LINE_BREAK = /\r?\n| \| /u;
 /** How the launcher, that first program and podman exit when the agent's own program never ran. */
 const BOX_NOT_STARTED = 125;
 
@@ -48,8 +50,10 @@ const BOX_NOT_STARTED = 125;
  */
 export function boxStartFailure(output: unknown, exitCode: unknown): string | undefined {
   if (exitCode !== BOX_NOT_STARTED || typeof output !== "string") return undefined;
-  const line = [...output.matchAll(BOX_LINE)].at(-1);
-  if (line === undefined) return undefined;
+  const line = BOX_LINE.exec(
+    output.split(LINE_BREAK).findLast((candidate) => BOX_LINE.test(candidate)) ?? "",
+  );
+  if (line === null) return undefined;
   const [, program, said = ""] = line;
   const reason =
     program === "Error" ? undefined : REASONS.find(([pattern]) => pattern.test(said))?.[1];

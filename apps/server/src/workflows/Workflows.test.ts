@@ -5355,6 +5355,23 @@ it.effect("a workflow can take an agent's failure as an answer and go on", () =>
           ["failed", `${TURN_STOPPED}: interrupted`],
         );
 
+        // One a server restart cut before it started says both.
+        const cut = yield* workflows.start(
+          "fallback",
+          { project: "p1" },
+          { idempotencyKey: "cut" },
+        );
+        yield* agents.started(cut.runId, "first/0");
+        yield* agents.end(cut.runId, "first/0", {
+          ending: "stopped",
+          detail: "cancelled",
+          neverStarted: true,
+        });
+        yield* agents.started(cut.runId, "second/0");
+        yield* agents.end(cut.runId, "second/0", { output: { head: "lmn" } });
+        const afterCut = yield* workflows.waitFor(cut.runId, status("completed", "paused"));
+        assert.equal(afterCut.result, `lmn after: ${TURN_STOPPED}: cancelled (never started)`);
+
         // A turn that started once may have been read, though the one more try never started.
         const startedOnce = yield* workflows.start(
           "fallback",
