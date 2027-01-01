@@ -3185,14 +3185,22 @@ export const layerOrchestrationDispatchWsRpc = (options: {
         yield* EnvironmentAuth.EnvironmentAuth,
         currentSession.sessionId,
       );
-      // Who sends a message or a queued edit, only into a dispatcher's thread: there alone it
-      // matters that the owner's app sent it, and other threads don't read the sessions per send.
+      // Who sends a message or a queued edit, only into a dispatcher's thread or the Studio chat:
+      // there alone it matters that the owner's app sent it, and other threads don't read the
+      // sessions per send.
       const ownerMaySend = (command: OrchestrationV2Command) =>
         command.type === "message.dispatch" || command.type === "queued-run.edit"
           ? threadManagement.getThreadShell(command.threadId).pipe(
-              Effect.map((shell) => shell?.workflowRun?.role === "dispatcher"),
-              Effect.orElseSucceed(() => false),
-              Effect.flatMap((dispatcher) => (dispatcher ? signedInAs : Effect.succeed({}))),
+              Effect.map((shell) => shell?.workflowRun?.role),
+              Effect.orElseSucceed(() => undefined),
+              Effect.flatMap((role) =>
+                ThreadManagementService.marksOwnersApp(
+                  role,
+                  currentSession.scopes.includes(AuthSettingsWriteScope),
+                )
+                  ? signedInAs
+                  : Effect.succeed({}),
+              ),
             )
           : Effect.succeed({});
       return OrchestrationDispatchWsRpcGroup.of({

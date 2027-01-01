@@ -5,7 +5,13 @@ import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts/usage";
-import { type RouteProp, useIsFocused, useNavigation, useRoute } from "@react-navigation/native";
+import {
+  type RouteProp,
+  type StaticScreenProps,
+  useIsFocused,
+  useNavigation,
+  useRoute,
+} from "@react-navigation/native";
 import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
@@ -129,10 +135,19 @@ export function UsageRouteScreen(props: {
   );
 }
 
+/** Usage as a page of Settings, which a link opens at one server. */
+export function SettingsUsageRouteScreen({
+  route,
+}: StaticScreenProps<{ tab?: string; environmentId?: EnvironmentId } | undefined>) {
+  return <UsageScreen tabParam={route.params?.tab} environmentId={route.params?.environmentId} />;
+}
+
 function UsageScreen(props: {
   readonly workspace?: boolean;
   readonly headerTrailing?: ReactNode;
   readonly tabParam: string | undefined;
+  /** The one server whose usage a link asks for; without it, every server's is shown. */
+  readonly environmentId?: EnvironmentId | undefined;
 }) {
   const gt = useGT();
   const isWrappedUnopened = useWrappedUnopened();
@@ -169,7 +184,9 @@ function UsageScreen(props: {
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
-    useState<ReadonlySet<EnvironmentId> | null>(null);
+    useState<ReadonlySet<EnvironmentId> | null>(() =>
+      props.environmentId === undefined ? null : new Set([props.environmentId]),
+    );
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
     () => new Set(),
   );

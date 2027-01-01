@@ -185,6 +185,13 @@ export function withCreationProvenance(
 }
 
 /**
+ * Whether a message into a thread of `role` says that the owner's app sent it: only there it
+ * matters. What is said in the Studio chat changes settings, so its sender may change them too.
+ */
+export const marksOwnersApp = (role: string | undefined, maySaveSettings: boolean) =>
+  role === "dispatcher" || (role === "studio" && maySaveSettings);
+
+/**
  * A message sent from an app the owner signed in to says so, as a workflow answer keeps its
  * session: `sentBy` names a session only for a signed-in app, never a command-line token. A
  * guest's message the owner lets through, or a schedule's, is neither's. An edit of a queued

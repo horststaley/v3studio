@@ -9,6 +9,9 @@ const isPage = Schema.is(StudioPage);
 export const SETTINGS_PAGE_NAMES: Readonly<Record<StudioPage, string>> = {
   general: "General",
   appearance: "Appearance",
+  chat: "Chat",
+  diffs: "Diffs & pull requests",
+  keybindings: "Keybindings",
   threads: "Threads",
   providers: "Providers",
   "source-control": "Source control & issues",
@@ -21,6 +24,8 @@ export const SETTINGS_PAGE_NAMES: Readonly<Record<StudioPage, string>> = {
   tools: "Tools",
   maintenance: "Maintenance",
   labs: "Labs",
+  about: "About",
+  archived: "Archive",
   voice: "Voice",
   browser: "Browser",
   devices: "Devices",

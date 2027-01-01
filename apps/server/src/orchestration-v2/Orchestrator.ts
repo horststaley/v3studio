@@ -8004,6 +8004,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.sourceThreadId} is not a fork of ${command.targetThreadId}.`,
       });
     }
+    yield* refuseOthersToStudio(command, targetProjection.thread, true);
     if (sourceProjection.thread.deletedAt !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -9176,6 +9177,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             commandId: command.commandId,
             commandType: command.type,
             cause: "The Studio chat takes no files or pictures. Write what you need instead.",
+          }),
+        )
+      : Effect.void;
+
+  /** The Studio chat changes settings on its owner's word, so no one else's reaches its agent. */
+  const refuseOthersToStudio = (
+    command: OrchestrationV2ServerCommand,
+    thread: Pick<OrchestrationV2AppThread, "workflowRun">,
+    fromAnother: boolean,
+  ) =>
+    thread.workflowRun?.role === "studio" && fromAnother
+      ? Effect.fail(
+          new OrchestratorCommandRejectedError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause:
+              "The Studio chat changes settings, so only an app you signed in to that may change them can write in it.",
           }),
         )
       : Effect.void;
@@ -12437,6 +12455,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (cause) => new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
           ),
         );
+      yield* refuseOthersToStudio(command, parentProjection.thread, true);
       const parentRun = parentProjection.runs.find(
         (candidate) => candidate.id === command.parentRunId,
       );
@@ -15698,6 +15717,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       messageRoles: ["user"],
       firstUserMessageItemForMessageId: queuedRun.userMessageId,
     });
+    yield* refuseOthersToStudio(command, projection.thread, command.fromSignedInApp !== true);
     yield* refuseStudioFiles(command, projection.thread, command.attachments ?? []);
     const queuedMessage = projection.messages.find(
       (candidate) => candidate.id === queuedRun.userMessageId,
@@ -20473,6 +20493,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 text: guestSend.text,
                 context: { version: 1 as const, records: [], guest: guestSend.guest },
               };
+        yield* refuseOthersToStudio(command, thread, DispatcherMessages.isFromAnother(dispatched));
         if (DispatcherMessages.waitsForWake(thread, dispatched)) {
           waiting = yield* keepForDispatcher(dispatched, thread, events);
           break;

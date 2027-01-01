@@ -197,6 +197,14 @@ export const DEVICE_SETTINGS: ReadonlyArray<{
     section: "notifications",
   },
   { title: "The look: theme, colors, fonts and text size", page: "appearance" },
+  {
+    title: "The chats: tool calls, follow-ups, the send shortcut, images, and where links open",
+    page: "chat",
+  },
+  {
+    title: "How diffs and pull requests look and open, in the web and desktop apps",
+    page: "diffs",
+  },
   { title: "How the sidebar sorts and groups threads and projects", page: "general" },
   { title: "Language, time format and confirmations", page: "general" },
   { title: "Microphone, dictation and read aloud", page: "voice" },
@@ -209,6 +217,9 @@ export const OTHER_PAGES: ReadonlyArray<{ readonly title: string; readonly page:
   { title: "Saved logins of websites", page: "logins" },
   { title: "Scheduled tasks", page: "scheduled-tasks" },
   { title: "The workflow settings of all projects", page: "workflows" },
+  { title: "Keyboard shortcuts", page: "keybindings" },
+  { title: "Archived threads", page: "archived" },
+  { title: "The app's version, its updates and its licenses", page: "about" },
 ];
 
 /** The workflow settings with fields the chat may change, as `T3.settings` names them. */

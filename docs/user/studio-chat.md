@@ -24,7 +24,7 @@ Spending limits, keys, accounts, trusted devices, allowed sites, merge rules, tu
 
 ## What it can reach
 
-Its agent has one tool, the server's own actions for these settings. It has no files, no shell, no repository, no web access, and none of your MCP servers, skills or hooks. It doesn't see a value that can hold a key, an account or an address, only where that setting is. It takes no files or pictures: a message with one is turned down. Only you write in it: no other chat's agent can.
+Its agent has one tool, the server's own actions for these settings. It has no files, no shell, no repository, no web access, and none of your MCP servers, skills or hooks. It doesn't see a value that can hold a key, an account or an address, only where that setting is. It takes no files or pictures: a message with one is turned down. Only you write in it, from an app you signed in to that may change settings: no other chat's agent, script, schedule or guest can.
 
 It runs on the server itself, not in a loop box: the server starts its program without any other tool, but no box would hold in a fault of that program.
 

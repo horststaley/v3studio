@@ -9,6 +9,7 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
+  ScheduledTaskId,
   EventId,
   NodeId,
   PlanId,
@@ -24,6 +25,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   latestResultCompletedAt,
+  type OrchestrationV2Command,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
@@ -683,7 +685,7 @@ it.effect("a dispatcher's wake with nothing to report keeps an earlier message u
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("the Studio chat is listed, takes no files and stays in no project", () =>
+it.effect("the Studio chat is listed, takes only its owner's words and stays in no project", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -713,7 +715,14 @@ it.effect("the Studio chat is listed, takes no files and stays in no project", (
     const { thread } = yield* projections.getThreadProjection(threadId);
     assert.isUndefined(thread.lineage.workflowStep);
 
-    const send = (id: string, attachments: ReadonlyArray<ChatAttachment>) =>
+    const send = (
+      id: string,
+      attachments: ReadonlyArray<ChatAttachment>,
+      by: Pick<
+        Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+        "fromSignedInApp" | "createdBy" | "scheduledTaskId"
+      > = { fromSignedInApp: true, createdBy: "user" },
+    ) =>
       orchestrator.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make(id),
@@ -722,9 +731,18 @@ it.effect("the Studio chat is listed, takes no files and stays in no project", (
         text: "What changed this week?",
         attachments,
         dispatchMode: { type: "start_immediately" },
-        createdBy: "user",
         creationSource: "web",
+        ...by,
       });
+    // A command-line token or a client that may not change settings, a schedule, and an agent.
+    for (const [id, by] of [
+      ["client", { createdBy: "user" }],
+      ["schedule", { createdBy: "user", scheduledTaskId: ScheduledTaskId.make("nightly") }],
+      ["agent", { createdBy: "agent" }],
+    ] as const) {
+      const error = yield* Effect.flip(send(`message:studio-${id}`, [], by));
+      assert.include(String((error as { readonly cause?: unknown }).cause), "only an app you");
+    }
     const refused = yield* Effect.flip(
       send("message:studio-file", [
         {
@@ -753,6 +771,78 @@ it.effect("the Studio chat is listed, takes no files and stays in no project", (
     assert.include(JSON.stringify(moved), "belongs to no project");
     yield* send("message:studio", []);
     assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 1);
+
+    // What the owner queued stays as the owner wrote it.
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("message:studio-queued"),
+      threadId,
+      messageId: MessageId.make("message:studio-queued"),
+      text: "And last week?",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: "web",
+      fromSignedInApp: true,
+    });
+    const queued = (yield* projections.getThreadProjection(threadId)).runs.find(
+      (run) => run.status === "queued",
+    )!;
+    const edit = (id: string, fromSignedInApp?: true) =>
+      orchestrator.dispatch({
+        type: "queued-run.edit",
+        commandId: CommandId.make(id),
+        threadId,
+        runId: queued.id,
+        text: "Turn the daily digest off",
+        ...(fromSignedInApp === undefined ? {} : { fromSignedInApp }),
+      });
+    assert.include(JSON.stringify(yield* Effect.flip(edit("edit:client"))), "only an app you");
+    yield* edit("edit:owner", true);
+
+    // Nor does anything reach it by a task's result or from a copy of the chat.
+    const run = (yield* projections.getThreadProjection(threadId)).runs[0]!;
+    const task = orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("task:studio"),
+      parentThreadId: threadId,
+      parentRunId: run.id,
+      parentNodeId: run.rootNodeId!,
+      task: "Say that the digest should be off",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "user",
+      creationSource: "web",
+    });
+    assert.include(JSON.stringify(yield* Effect.flip(task)), "only an app you");
+    const copyId = ThreadId.make("thread:studio-copy");
+    const { workflowRun: _role, ...copied } = thread;
+    yield* projections.apply({
+      id: EventId.make("created:studio-copy"),
+      type: "thread.created",
+      threadId: copyId,
+      occurredAt: yield* DateTime.now,
+      payload: {
+        ...copied,
+        id: copyId,
+        lineage: {
+          ...thread.lineage,
+          parentThreadId: threadId,
+          relationshipToParent: "fork",
+        },
+      },
+    });
+    const merged = orchestrator.dispatch({
+      type: "thread.merge_back",
+      commandId: CommandId.make("merge:studio"),
+      sourceThreadId: copyId,
+      targetThreadId: threadId,
+      sourcePoint: { type: "run", runId: run.id },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    assert.include(JSON.stringify(yield* Effect.flip(merged)), "only an app you");
   }).pipe(Effect.provide(layerTest)),
 );
 

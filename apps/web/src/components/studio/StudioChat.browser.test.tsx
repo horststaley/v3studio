@@ -229,7 +229,10 @@ it("leads from an answer to the page of a setting", async () => {
     params: { environmentId: ENVIRONMENT_ID, threadId: chat.id },
   });
   await page.getByRole("link", { name: "Usage", exact: true }).last().click();
-  await vi.waitFor(() => expect(app.router.state.location.pathname).toBe("/usage"));
+  await vi.waitFor(() => {
+    expect(app.router.state.location.pathname).toBe("/usage");
+    expect(app.router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID });
+  });
   await app.router.navigate({
     to: "/$environmentId/$threadId",
     params: { environmentId: ENVIRONMENT_ID, threadId: chat.id },

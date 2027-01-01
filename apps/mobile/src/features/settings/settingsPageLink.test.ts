@@ -46,8 +46,10 @@ it("opens every page the Studio chat links to, over the Settings list", () => {
     const { routes, shown } = opened(settingsPageHref({ environmentId, page }));
     expect(routes.slice(0, 2)).toMatchObject([{ name: "Home" }, { name: "Settings" }]);
     expect(routes, page).toHaveLength(3);
-    // Workflow settings are opened at the server itself.
-    expect(shown, page).toBe(page === "workflows" ? undefined : environmentId);
+    // These two are opened at the server itself.
+    const own = page === "workflows" || page === "usage";
+    expect(shown, page).toBe(own ? undefined : environmentId);
+    if (own) expect(routes.at(-1), page).toMatchObject({ params: { environmentId } });
   }
 });
 

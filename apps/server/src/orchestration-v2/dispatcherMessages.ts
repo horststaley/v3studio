@@ -32,19 +32,23 @@ const isServerWork = (message: Partial<Dispatched>) =>
   message.usageLimitContinuationOfRunId !== undefined ||
   message.steerFollowUpOfRunId !== undefined;
 
+type Written = Pick<Dispatched, "createdBy"> & Partial<Dispatched>;
+
 /**
- * Whether a message waits for the dispatcher's next wake. Not the owner's from a signed-in app, the
- * loop's own wake (`system`), or the server's own work. A client's message is always `user`, and
- * can't pass for the server's by the fields it sets.
+ * Whether a message is another's: not the owner's from a signed-in app, the loop's own (`system`),
+ * or the server's own work. A client's message is always `user`, and can't pass for the server's by
+ * the fields it sets.
  */
-export const waitsForWake = (
-  thread: Pick<OrchestrationV2AppThread, "workflowRun">,
-  message: Pick<Dispatched, "createdBy"> & Partial<Dispatched>,
-) =>
-  isDispatcherThread(thread) &&
+export const isFromAnother = (message: Written) =>
   message.fromSignedInApp !== true &&
   message.createdBy !== "system" &&
   (message.createdBy === "user" || !isServerWork(message));
+
+/** Whether a message waits for the dispatcher's next wake. */
+export const waitsForWake = (
+  thread: Pick<OrchestrationV2AppThread, "workflowRun">,
+  message: Written,
+) => isDispatcherThread(thread) && isFromAnother(message);
 
 /** A message as the loop reads it, until a wake told it. */
 const Waiting = Schema.Struct({

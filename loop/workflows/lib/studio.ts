@@ -175,6 +175,21 @@ export const studioWorkflows = (loop: Loop) => {
           };
         }
         if (by.choice !== YES) return { text: "Nothing was changed: the owner said no" };
+        const stale = (since: ReadonlyArray<string>) =>
+          `${since.join(", ")} changed after this card was made. Ask the Studio chat again`;
+        // A step of its own, so the save can tell its own change from one made meanwhile.
+        const since = yield* step(
+          "again",
+          {
+            returns: Schema.Array(Schema.String),
+            label: { title: "Reading the settings again", ...kept },
+          },
+          Effect.sync(() => {
+            const entry = entryOf(loop.now(), project);
+            return entry === undefined ? [] : moved(entry.values, changes);
+          }),
+        );
+        if (since.length > 0) return { text: `Nothing was changed: ${stale(since)}` };
         const refused = yield* step(
           "save",
           {
@@ -195,7 +210,7 @@ export const studioWorkflows = (loop: Loop) => {
                   entry === undefined
                     ? "the project is no longer in the workflow settings"
                     : since.length > 0 && !made
-                      ? `${since.join(", ")} changed after this card was made. Ask the Studio chat again`
+                      ? stale(since)
                       : null;
                 // Made already: this step was run again after its save.
                 if (entry === undefined || since.length > 0) return now;

@@ -9,6 +9,9 @@ export const STUDIO_WORKFLOW = "loop-studio";
 export const StudioPage = Schema.Literals([
   "general",
   "appearance",
+  "chat",
+  "diffs",
+  "keybindings",
   "threads",
   "providers",
   "source-control",
@@ -21,6 +24,8 @@ export const StudioPage = Schema.Literals([
   "tools",
   "maintenance",
   "labs",
+  "about",
+  "archived",
   "voice",
   "browser",
   "devices",

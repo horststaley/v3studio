@@ -243,6 +243,14 @@ it("says a message came from a signed-in app only when the server knows it did",
   expect(ThreadManagementService.fromSignedInApp(edit, {})).not.toHaveProperty("fromSignedInApp");
 });
 
+it("asks who sends only for a dispatcher and the Studio chat, whose sender may change settings", () => {
+  expect(ThreadManagementService.marksOwnersApp("dispatcher", false)).toBe(true);
+  expect(ThreadManagementService.marksOwnersApp("studio", true)).toBe(true);
+  expect(ThreadManagementService.marksOwnersApp("studio", false)).toBe(false);
+  expect(ThreadManagementService.marksOwnersApp("builder", true)).toBe(false);
+  expect(ThreadManagementService.marksOwnersApp(undefined, true)).toBe(false);
+});
+
 it.effect(
   "refuses continuation dispatch on a project-disabled instance but allows replaying an accepted command",
   () => {

@@ -1729,7 +1729,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
                 },
               }
             : page === "usage"
-              ? { to: "/usage" }
+              ? { to: "/usage", search: { machine } }
               : {
                   to: `/settings/${page}`,
                   search: { machine },

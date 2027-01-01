@@ -189,7 +189,8 @@ function UsageModelDialogHost({
   );
 }
 
-export function UsagePage() {
+/** `machine` is the one server whose usage a link asks for; without it, every server's is shown. */
+export function UsagePage({ machine }: { readonly machine?: EnvironmentId | undefined }) {
   const [preferences, setPreferences] = useState(readUsagePagePreferences);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const hour12 = usePrimarySettings((settings) => resolveHour12(settings.timestampFormat));
@@ -220,7 +221,9 @@ export function UsagePage() {
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
-    useState<ReadonlySet<EnvironmentId> | null>(null);
+    useState<ReadonlySet<EnvironmentId> | null>(() =>
+      machine === undefined ? null : new Set([machine]),
+    );
   const hiddenProviders = new Set(preferences.hiddenProviders);
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;

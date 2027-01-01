@@ -230,6 +230,14 @@ describe("a card for a project's settings", () => {
     expect(turns.at(-1)?.prompt).toContain("Review rounds changed after this card was made");
   });
 
+  it("doesn't take another's change for its own, also when it is the same", async () => {
+    const { ended, versions } = await asked([ROUNDS], { rounds: ROUNDS.after });
+    expect(ended.detail).toBe(
+      "Nothing was changed: Review rounds changed after this card was made. Ask the Studio chat again",
+    );
+    expect(versions[0]?.note).not.toBe("Asked for in the Studio chat");
+  });
+
   it("tells the chat that asked, also before its first turn is over and it is kept", async () => {
     const w = world(undefined, { saves: true, projects });
     await w.run(

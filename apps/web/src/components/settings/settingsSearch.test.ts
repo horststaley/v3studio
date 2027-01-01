@@ -339,3 +339,10 @@ it("calls each page what the Studio chat's links to it do", () => {
     );
   }
 });
+
+it("has no page that the Studio chat can't link to, but the desktop app's own", () => {
+  const linked: ReadonlyArray<string> = StudioPage.literals.map((page) => `/settings/${page}`);
+  expect(Object.keys(SETTINGS_SECTION_LABELS).filter((path) => !linked.includes(path))).toEqual([
+    "/settings/snap-shot",
+  ]);
+});
