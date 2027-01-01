@@ -482,7 +482,8 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
               count++;
             }
             if (missing !== null) {
-              yield* begin({ missing, why, off: state === "off" }, `missing/${missing}`);
+              const { last, waits } = missing;
+              yield* begin({ missing: last, why, off: state === "off" }, `missing/${waits}`);
               count++;
             }
             // Kept last: a look cut off before it starts the same nights, which are the same runs.

@@ -190,6 +190,13 @@ describe("a digest's facts", () => {
     ]) {
       expect(factsOf({ ...quiet, nights: [one] })).toContain("**Aristotle's nights**");
     }
+    // Weeks of quiet nights go before it without a digest, and it is the one to see.
+    const weeks = Array.from({ length: 20 }, (_, at) => ({
+      ...calm[0]!,
+      endedAt: new Date(Date.UTC(2026, 11, 26, 11, at)).toISOString(),
+    }));
+    const one = night("completed", "1 new fault. Changed code: …");
+    expect(factsOf({ ...quiet, nights: [...weeks, one] })).toContain("1 new fault.");
     const cut = { ...night("cancelled", ""), detail: null };
     expect(factsOf({ ...quiet, nights: [cut] })).toContain("was cancelled before it was read");
   });

@@ -897,7 +897,15 @@ export type Elsewhere =
   /** It stopped short of results that count, `why` as far as Aristotle says. */
   | {
       readonly state: "short";
-      readonly why: "credits" | "budget" | "failed" | "cancelled" | "paused" | null;
+      readonly why:
+        | "credits"
+        | "busy"
+        | "billing"
+        | "budget"
+        | "failed"
+        | "cancelled"
+        | "paused"
+        | null;
       readonly url: string | null;
       readonly made: string | null;
     }
@@ -914,6 +922,12 @@ const SHORT = {
   FAILED: "failed",
   CANCELED: "cancelled",
   PAUSED: "paused",
+} as const;
+/** Why billing stopped a run, which then ends as out of budget. */
+const BILLED = {
+  OUT_OF_CREDITS: "credits",
+  TRIAL_CREDIT_CONCURRENCY_LIMIT: "busy",
+  BILLING_UNAVAILABLE: "billing",
 } as const;
 
 /** What the run in the project named `name` came to, which something else started. It only reads. */
@@ -935,12 +949,17 @@ export const endedNamed = (config: AristotleConfig, name: string) =>
     const cutBy = status === "FAILED" || status === "CANCELED" ? SHORT[status] : null;
     const short = (): Elsewhere => {
       const task = field(reply, "task");
-      const credits =
-        field(task, "budget_failure_reason_name") === "OUT_OF_CREDITS" ||
-        text(field(task, "out_of_credits_scope")) !== "";
+      const billed = text(field(task, "budget_failure_reason_name"));
       return {
         state: "short",
-        why: credits ? "credits" : status in SHORT ? SHORT[status as keyof typeof SHORT] : null,
+        why:
+          text(field(task, "out_of_credits_scope")) !== ""
+            ? "credits"
+            : billed in BILLED
+              ? BILLED[billed as keyof typeof BILLED]
+              : status in SHORT
+                ? SHORT[status as keyof typeof SHORT]
+                : null,
         url,
         made,
       };

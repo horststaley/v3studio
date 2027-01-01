@@ -59,6 +59,8 @@ export const functionAt = (text: string, line: number) => {
 
 const SHORT = {
   credits: NO_CREDITS,
+  busy: "another of your projects was running on Aristotle, and free credits allow one at a time",
+  billing: "Aristotle couldn't check your organization's credits",
   budget: "its run on Aristotle used up what it may use",
   failed: "its run failed on Aristotle",
   cancelled: "its run was cancelled on Aristotle",
@@ -314,9 +316,11 @@ const NEWS = 3 * DAY;
 export const Watch = Schema.Struct({
   /** When it began to look: a night that ended before isn't read. */
   from: Schema.Number,
-  /** When GitHub last answered, and when the last night started, or would have, in epoch milliseconds. */
+  /** When GitHub last answered, and when the last night started, in epoch milliseconds. */
   looked: Schema.Number,
   last: Schema.Number,
+  /** From when the next one is waited for: that, or later where none was due or one was missed since. */
+  waits: Schema.Number,
   /** The nights read, of those GitHub still lists, as `<run>.<attempt>`. */
   read: Schema.Array(Schema.String),
   /** Why none came, once that was told: the same reason isn't told again until a night comes. */
@@ -352,14 +356,15 @@ export const lookedAt = (
 ): {
   readonly next: Watch;
   readonly ended: ReadonlyArray<Listed>;
-  readonly missing: number | null;
+  /** When the last one started, and from when this one was waited for, which tells one miss from another. */
+  readonly missing: { readonly last: number; readonly waits: number } | null;
 } => {
-  const was: Watch = before ?? { from: now, looked: now, last: now, read: [] };
+  const was: Watch = before ?? { from: now, looked: now, last: now, waits: now, read: [] };
   if (runs === undefined) {
     const told = now - was.looked <= LATE || was.missed === why;
     return {
       ended: [],
-      missing: told ? null : was.looked,
+      missing: told ? null : { last: was.looked, waits: was.looked },
       next: told ? was : { ...was, missed: why },
     };
   }
@@ -372,23 +377,21 @@ export const lookedAt = (
         !was.read.includes(tryOf(run)),
     )
     .toSorted((a, b) => a.updatedAt - b.updatedAt);
-  const last = Math.max(
-    was.last,
-    // No one looked for a day, so no one can say that a night of then is missing.
-    now - was.looked > DAY ? now : 0,
-    ...runs.map(({ createdAt }) => createdAt),
-  );
-  const missing = now - last > LATE;
+  const last = Math.max(was.last, ...runs.map(({ createdAt }) => createdAt));
+  // No one looked for a day, so no one can say that a night of then is missing.
+  const waits = Math.max(was.waits, last, now - was.looked > DAY ? now : 0);
+  const missing = now - waits > LATE;
   const came = runs.some(({ createdAt }) => createdAt > was.last);
   const missed = missing ? why : came ? undefined : was.missed;
   return {
     ended,
-    missing: missing && (came || why !== was.missed) ? last : null,
+    missing: missing && (came || why !== was.missed) ? { last, waits } : null,
     next: {
       from: was.from,
       looked: now,
+      last,
       // Where GitHub starts none, the next is due only from when it does again.
-      last: !on && missed === why ? now : missing ? last + DAY : last,
+      waits: !on && missed === why ? now : missing ? waits + DAY : waits,
       ...(missed === undefined ? {} : { missed }),
       read: [
         ...was.read.filter((one) => runs.some((run) => tryOf(run) === one)),

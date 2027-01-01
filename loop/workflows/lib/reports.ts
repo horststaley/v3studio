@@ -245,10 +245,13 @@ export const factsOf = (held: Held): string | undefined => {
     ...part("Being built", building),
     ...part(
       "Aristotle's nights",
-      nights.map(
-        (run) =>
-          `${quote(run.title)}${run.status === "cancelled" ? " was cancelled before it was read" : ""}${run.detail === null ? "" : `: ${quote(run.detail)}`} ${linked(run)}`,
-      ),
+      // The newest first, as the one that makes a digest may follow weeks of nights that don't.
+      nights
+        .toReversed()
+        .map(
+          (run) =>
+            `${quote(run.title)}${run.status === "cancelled" ? " was cancelled before it was read" : ""}${run.detail === null ? "" : `: ${quote(run.detail)}`} ${linked(run)}`,
+        ),
     ),
     ...part(
       "Next",

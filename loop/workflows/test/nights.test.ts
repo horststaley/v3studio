@@ -576,6 +576,12 @@ const PROVED = [
 ];
 const PUSH = [property("Ring.push_in_bounds", "refuted")];
 
+/** A watch whose last night started `hours` before `at`. */
+const watchedSince = (at: number, hours: number) => {
+  const last = at - hours * 3_600_000;
+  return JSON.stringify({ from: at, looked: at, last, waits: last, read: [] });
+};
+
 describe("reading Aristotle's nights", () => {
   it("tells the dispatcher of a fault, and not again the next night, over a restart", async () => {
     const s = await studio();
@@ -780,6 +786,8 @@ describe("reading Aristotle's nights", () => {
               const broke = { budget_failure_reason_name: "OUT_OF_CREDITS" };
               yield* s.night(2, { how: 3, found: [], ended: "OUT_OF_BUDGET", task: broke });
               yield* s.night(9, { how: 3, found: [], ended: "PAUSED" });
+              const busy = { budget_failure_reason_name: "TRIAL_CREDIT_CONCURRENCY_LIMIT" };
+              yield* s.night(10, { how: 3, found: [], ended: "OUT_OF_BUDGET", task: busy });
               yield* s.night(3, { how: 6 });
               yield* s.night(4, { how: 8 });
               yield* s.night(5, { how: 0, found: PROVED, named: 2 });
@@ -796,6 +804,7 @@ describe("reading Aristotle's nights", () => {
                   "Changed code: not checked, as Aristotle had no credits left for it",
                   "Changed code: not checked, as Aristotle has more than one run by the name the night gave it",
                   "Changed code: not checked, as Aristotle shows V3 Studio no run by the name the night gave it",
+                  "Changed code: not checked, as another of your projects was running on Aristotle, and free credits allow one at a time",
                   "Changed code: not checked, as it didn't finish (exit code 6)",
                   "Changed code: not checked, as it ran out of time",
                   "Changed code: not checked, as its run is paused on Aristotle until you resume or cancel it",
@@ -870,10 +879,7 @@ describe("reading Aristotle's nights", () => {
             }),
           );
           const at = yield* Clock.currentTimeMillis;
-          yield* s.w.store(
-            keys.nightWatch("example"),
-            JSON.stringify({ from: at, looked: at, last: at - 31 * 3_600_000, read: [] }),
-          );
+          yield* s.w.store(keys.nightWatch("example"), watchedSince(at, 31));
           s.github.state.workflows.clear();
           yield* s.w.serve(
             Effect.gen(function* () {
@@ -886,10 +892,7 @@ describe("reading Aristotle's nights", () => {
             }),
           );
           // Then it is there, and the owner switched it off.
-          yield* s.w.store(
-            keys.nightWatch("example"),
-            JSON.stringify({ from: at, looked: at, last: at - 32 * 3_600_000, read: [] }),
-          );
+          yield* s.w.store(keys.nightWatch("example"), watchedSince(at, 32));
           s.github.state.workflows.set(FILE, { state: "disabled_manually", runs: [] });
           yield* s.w.serve(
             Effect.gen(function* () {
@@ -1017,21 +1020,25 @@ describe("the parts of reading a night", () => {
   it("misses a night 30 hours after the last, once for each reason, and none while no one looked", () => {
     const hour = 3_600_000;
     const then = 1000 * hour;
-    const was = { from: 0, looked: then - hour, last: then - 31 * hour, read: [] };
+    const last = then - 31 * hour;
+    const was = { from: 0, looked: then - hour, last, waits: last, read: [] };
     const first = lookedAt(was, [], then, "off");
-    expect(first.missing).toBe(was.last);
+    expect(first.missing).toEqual({ last, waits: last });
     expect(lookedAt(first.next, [], then + hour, "off").missing).toBeNull();
     // Told once, until the reason is another or a night came.
     const second = lookedAt(first.next, [], then + 24 * hour, "off");
     expect(second.missing).toBeNull();
-    expect(lookedAt(second.next, [], then + 48 * hour, "gone").missing).not.toBeNull();
+    // Still since the last that started, though another was missed.
+    const gone = lookedAt(second.next, [], then + 48 * hour, "gone").missing;
+    expect(gone?.last).toBe(last);
+    expect(gone?.waits).toBeGreaterThan(last);
     // No one looks for more than a day at a time below, as that alone would say nothing is missing.
     const at = then + 40 * hour;
     // GitHub not answering isn't a night missing, until it hasn't for as long.
     const mute = lookedAt(was, undefined, then, "unread");
     expect(mute).toEqual({ ended: [], missing: null, next: was });
     const later = lookedAt(was, undefined, then + 30 * hour, "unread");
-    expect(later.missing).toBe(was.looked);
+    expect(later.missing?.last).toBe(was.looked);
     expect(lookedAt(later.next, undefined, then + 90 * hour, "unread").missing).toBeNull();
     const night = { id: 1, attempt: 1, done: true, createdAt: at, updatedAt: at };
     const third = lookedAt(second.next, [night], at, "off");
@@ -1039,13 +1046,14 @@ describe("the parts of reading a night", () => {
     expect(lookedAt(fourth.next, [night], at + 31 * hour, "off").missing).not.toBeNull();
     // Switched off, then on again: the next is due a day later, not at once.
     const off = lookedAt(was, [], then, "off", false);
-    expect(off.missing).toBe(was.last);
+    expect(off.missing?.last).toBe(last);
     const still = lookedAt(off.next, [], then + 20 * hour, "off", false);
     expect(still.missing).toBeNull();
     const on = lookedAt(still.next, [], then + 44 * hour, "none");
     expect(on.missing).toBeNull();
     expect(lookedAt(on.next, [], then + 51 * hour, "none").missing).not.toBeNull();
-    const away = { ...was, looked: then - 400 * hour, last: then - 400 * hour };
+    const long = then - 400 * hour;
+    const away = { ...was, looked: long, last: long, waits: long };
     const back = lookedAt(away, [], then, "off");
     expect(back.missing).toBeNull();
     const day = lookedAt(back.next, [], then + 24 * hour, "off");
