@@ -930,8 +930,6 @@ export type Elsewhere =
        * as the CLI has it, where its proofs don't.
        */
       readonly cut: "failed" | "cancelled" | null;
-      /** When its project was made, as an ISO time. */
-      readonly made: string | null;
     }
   /** It stopped short of results that count, `why` as far as Aristotle says. */
   | {
@@ -946,7 +944,6 @@ export type Elsewhere =
         | "paused"
         | null;
       readonly url: string | null;
-      readonly made: string | null;
     }
   /** No project has the name, or more than one has. */
   | { readonly state: "none" }
@@ -984,7 +981,6 @@ export const endedNamed = (config: AristotleConfig, name: string) =>
     }
     const status = text(field(field(reply, "task"), "status"));
     const url = pageOf(reply);
-    const made = text(field(field(reply, "project"), "created_at")) || null;
     if (!ENDED.has(status)) return unread("Aristotle still shows it at work");
     const cutBy = status === "FAILED" || status === "CANCELED" ? SHORT[status] : null;
     const short = (): Elsewhere => {
@@ -1003,7 +999,6 @@ export const endedNamed = (config: AristotleConfig, name: string) =>
                   ? SHORT[status as keyof typeof SHORT]
                   : null,
         url,
-        made,
       };
     };
     if (!["COMPLETE", "COMPLETE_WITH_ERRORS", "FAILED", "CANCELED"].includes(status))
@@ -1038,7 +1033,6 @@ export const endedNamed = (config: AristotleConfig, name: string) =>
     return {
       state: "ended",
       url,
-      made,
       cut: cutBy,
       asks:
         status === "COMPLETE_WITH_ERRORS" &&

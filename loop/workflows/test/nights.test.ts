@@ -360,11 +360,9 @@ describe("what a night's job shows", () => {
     }
     const counted = { all: 3, refuted: 1, errors: 0 };
     expect(ran.end).toEqual({ state: "finished", passed: false, counted });
-    expect(ran.asked).toContain(`--name ${projectName(REPO, 7, 1).name}\n`);
+    expect(ran.asked).toContain(`--name ${projectName(REPO, 7, 1)}\n`);
     expect(ran.asked).not.toMatch(/GITHUB|a-key/);
-    expect(review(0, report(HELD), "", "2").asked).toContain(
-      `--name ${projectName(REPO, 7, 2).name}\n`,
-    );
+    expect(review(0, report(HELD), "", "2").asked).toContain(`--name ${projectName(REPO, 7, 2)}\n`);
   });
 
   it.each([
@@ -460,8 +458,6 @@ interface Past {
   /** How many projects have its name. */
   readonly named?: number;
   readonly title?: string;
-  /** What its log says of the end, where not as its exit code alone. */
-  readonly words?: string;
   /** What its log counts, where not by what Aristotle holds. */
   readonly counts?: string;
   /** How its run ended on Aristotle; COMPLETE by default. */
@@ -493,7 +489,7 @@ const studio = async () => {
   };
   /** A night that ended on GitHub just now. */
   const night = Effect.fn("test.night")(function* (id: number, past: Past) {
-    const { how, found, named = 1, title, words = "", ended = "COMPLETE", task } = past;
+    const { how, found, named = 1, title, ended = "COMPLETE", task } = past;
     const { mute, counts } = past;
     const all = github.state.workflows.get(FILE) ?? { state: "active", runs: [] };
     github.state.workflows.set(FILE, all);
@@ -513,7 +509,6 @@ const studio = async () => {
                   `Properties: ${found?.length ?? 0}. Refuted: ${refuted}. Errors: 0. No result: 0.`,
               ]
             : []),
-          ...(words === "" ? [] : [words]),
           ...(green ? [] : [`##[error]Process completed with exit code ${ran ? how : 1}.`]),
           "",
         ].join("\n"),
@@ -522,7 +517,7 @@ const studio = async () => {
       for (let n = 0; found !== undefined && n < named; n++) {
         projects.push({
           id: `p-${id}-${n}`,
-          name: projectName(REPO, id, 1).name,
+          name: projectName(REPO, id, 1),
           files: {},
           tasks: [],
           ended,
@@ -835,11 +830,7 @@ describe("reading Aristotle's nights", () => {
           yield* begun(s);
           yield* s.w.serve(
             Effect.gen(function* () {
-              // An older file's word for it.
-              yield* s.night(1, {
-                how: 3,
-                words: "It didn't finish (exit code 3, for want of credits).",
-              });
+              yield* s.night(1, { how: 3 });
               const broke = { budget_failure_reason_name: "OUT_OF_CREDITS" };
               yield* s.night(2, { how: 3, found: [], ended: "OUT_OF_BUDGET", task: broke });
               yield* s.night(9, { how: 3, found: [], ended: "PAUSED" });
@@ -860,10 +851,10 @@ describe("reading Aristotle's nights", () => {
                 [
                   "Changed code: 1 of 2 properties proved and 1 without a result. Aristotle stopped with questions only you can answer",
                   "Changed code: not checked, as Aristotle had no credits left for it",
-                  "Changed code: not checked, as Aristotle had no credits left for it",
                   "Changed code: not checked, as Aristotle has more than one run by the name the night gave it",
                   "Changed code: not checked, as Aristotle shows V3 Studio no run by the name the night gave it",
                   "Changed code: not checked, as another of your projects was running on Aristotle, and free credits allow one at a time",
+                  "Changed code: not checked, as it didn't finish (exit code 3)",
                   "Changed code: not checked, as it didn't finish (exit code 6)",
                   "Changed code: not checked, as it ran out of time",
                   "Changed code: not checked, as its run is paused on Aristotle until you resume or cancel it",
@@ -1107,7 +1098,7 @@ describe("the parts of reading a night", () => {
     expect(endsOf([{ ...job(FINDS), log: none }]).changed.state).toBe("stands");
   });
 
-  it("takes the folder a file sends, and an older file's without one", () => {
+  it("takes the folder a file sends, and the whole repository where it names none", () => {
     expect(folderIn(WORKFLOW)).toBe(".");
     expect(folderIn(WORKFLOW.replace("FOLDER: .", 'FOLDER: "loop" # its Rust'))).toBe("loop");
     expect(folderIn("name: Aristotle nightly\n")).toBe(".");

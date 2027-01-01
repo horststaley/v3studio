@@ -133,23 +133,6 @@ const WHAT: Readonly<Record<Part, string>> = { changed: "the changed code" };
 export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
   const retry = { times: times.tries, schedule: Schedule.exponential(times.again) };
 
-  /** The night's run on Aristotle, by the name its job gave it, or an older file would have. */
-  const runOf = Effect.fn("nights.runOf")(function* (
-    config: aristotle.AristotleConfig,
-    night: typeof OnGitHub.Type,
-    at: { readonly run: number; readonly attempt: number },
-  ) {
-    const { name, plain } = projectName(night.repository, at.run, at.attempt);
-    const found = yield* aristotle.endedNamed(config, name);
-    if (found.state !== "none" || name === plain) return found;
-    // That name is the first try's too, whose run was made before this try began.
-    const older = yield* aristotle.endedNamed(config, plain);
-    return "made" in older &&
-      (older.made === null || Date.parse(older.made) < Date.parse(night.startedAt))
-      ? found
-      : older;
-  });
-
   /** What Aristotle holds of a check that finished. */
   const look = Effect.fn("nights.look")(function* (
     p: Project,
@@ -158,7 +141,8 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
     ended: Ended & { readonly state: "finished" | "short" },
     at: { readonly run: number; readonly attempt: number },
   ) {
-    const found = yield* runOf(config, night, at);
+    const name = projectName(night.repository, at.run, at.attempt);
+    const found = yield* aristotle.endedNamed(config, name);
     if (found.state === "unread") return { state: "again", why: found.why } as const;
     if ("url" in found && found.url !== null) yield* T3.link(found.url, "The run on Aristotle");
     // Its run may have ended all the same, as when only its results didn't come through to the job:

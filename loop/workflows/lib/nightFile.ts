@@ -22,14 +22,9 @@ const JOBS: Readonly<
   },
 };
 
-/**
- * What a job names its Aristotle project, the only way V3 Studio finds it. Older files name a night
- * that GitHub ran again as its first try (`plain`).
- */
-export const projectName = (repository: string, run: number, attempt: number) => {
-  const plain = `${repository.split("/").at(-1)} nightly ${run}`;
-  return { plain, name: attempt === 1 ? plain : `${plain} try ${attempt}` };
-};
+/** What a job names its Aristotle project, the only way V3 Studio finds it. */
+export const projectName = (repository: string, run: number, attempt: number) =>
+  `${repository.split("/").at(-1)} nightly ${run}${attempt === 1 ? "" : ` try ${attempt}`}`;
 
 /** How one check ended, by what GitHub shows of its job. */
 export const Ended = Schema.Union([
@@ -55,7 +50,6 @@ export const Ended = Schema.Union([
 ]);
 export type Ended = typeof Ended.Type;
 
-export const NO_CREDITS = "Aristotle had no credits left for it";
 /** Why a check didn't finish, by the code its program exited with, where that alone says it. */
 const EXITS: Readonly<Record<number, string>> = {
   2: "Aristotle's program found a mistake in its setup",
@@ -118,8 +112,6 @@ const endOf = (part: Part, jobs: ReadonlyArray<Job>): Ended => {
   // GitHub's own line, the last of a step that failed.
   const code = Number([...log.matchAll(/Process completed with exit code (\d+)/g)].at(-1)?.[1]);
   if (code === 1) return { state: "finished", passed: false, counted };
-  // Words an older file adds.
-  if (/ for want of credits\)/.test(log)) return unfinished(NO_CREDITS);
   if (Number.isNaN(code)) return { state: "short", code: null };
   const why = EXITS[code];
   return why === undefined ? { state: "short", code } : unfinished(why);

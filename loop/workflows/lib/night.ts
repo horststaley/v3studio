@@ -4,7 +4,7 @@
 import type { Elsewhere } from "./aristotle.ts";
 import type { ListedRun } from "./github.ts";
 import { functionAt } from "./functionAt.ts";
-import { type Ended, NO_CREDITS, type Part, PARTS } from "./nightFile.ts";
+import { type Ended, type Part, PARTS } from "./nightFile.ts";
 import { listing } from "./proof.ts";
 
 /** A property Aristotle refuted, and where the code it is about stands in the repository. */
@@ -42,7 +42,7 @@ export type Came = typeof Came.Type;
 export type Night = Readonly<Record<Part, Came>>;
 
 const SHORT = {
-  credits: NO_CREDITS,
+  credits: "Aristotle had no credits left for it",
   busy: "another of your projects was running on Aristotle, and free credits allow one at a time",
   billing: "Aristotle couldn't check your organization's credits",
   budget: "its run on Aristotle used up what it may use",
