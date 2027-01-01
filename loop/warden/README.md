@@ -69,6 +69,8 @@ One JSON object per line, answered by one JSON object per line:
   dispatcher's sites" below.
 - `confirm` is the login store's: whether one of the owner's confirmed sessions asked for a change to the
   logins; see "A change to the logins" below.
+- `login` and `use` are the login store's too: whether the owner said Yes to the use of a login, and whether
+  V3 Studio asks for that use right now; see "The use of a login" below.
 
 Every reply has a `decision` (`allow` or `deny`), its `reasons`, the `policy_version` it was made
 under, and `seq`, the audit record it made (absent when it made none: a connection over the limit,
@@ -283,6 +285,40 @@ asked for it, while the change is under way. These are its rules:
    waits for none.
 7. Whoever may connect to the socket may ask. It hands out no credential, and only V3 Studio's server and
    the store know a change's number.
+
+## The use of a login
+
+```json
+{"op":"use","use":"5d0c…","run":"41"}
+{"decision":"allow","reasons":["V3 Studio asks for it now"],"policy_version":"9f2c…","seq":15}
+{"op":"login","run":"41"}
+{"decision":"allow","reasons":["the owner's phone signed a Yes for login 3 on shop.example, for the thread t-1"],"policy_version":"9f2c…","seq":16,
+ "login":{"use":{"login":3,"name":"Garden shop","user_name":"","site":"shop.example","reason":"…","thread":"t-1","thread_title":"…","project":"…","target":{"tab":"tab-1"}},"lasts":"once","signed_at":1798559161}}
+```
+
+`loop-vault` gives a login's password, key or code out for nothing else than a Yes this reads. How long a Yes
+then lasts, and what it covers, are the store's rules (`loop/vault/README.md`, "The use of a login").
+
+`login` reads the Yes in a run of `loop-login`. It takes one by the same function as a command as root,
+`runs::owner_yes`, so a phone of the owner's must have signed it within the hour ("Signed answers"). There is no
+switch for that, and with no phone added there is no Yes. Besides, all of these must hold:
+
+1. The answer is "Yes, once" or "Yes, for this thread". The second counts for a browser tab only.
+2. The question's `data` is `use` and `body` and nothing else. The use has every field and no other, each of a
+   form a card shows as written and within its limit.
+3. `body` is, to the letter, the text the warden writes for that use. No two uses have the same text. The text
+   is the workflow's too, in `loop/workflows/lib/loginCard.ts`, and both sides' tests read
+   `tests/login-cards.json`.
+
+`signed_at` is the phone's time, or V3 Studio's as it took the answer if that is earlier: a phone whose clock is
+ahead doesn't make its Yes newer than it is.
+
+`use` asks V3 Studio's `GET /api/logins/uses/<use>`, which names the run while V3 Studio itself is asking the
+store. It is allowed only if V3 Studio names exactly this use and this run. So a program that reaches the
+store's socket but isn't V3 Studio gets nothing with the id of a run whose Yes holds.
+
+Both only read. Each is one audit record, written before the reply, and a deny if it can't be. A deny's
+reasons don't quote what the question held.
 
 ## Spending
 
@@ -799,8 +835,8 @@ v3studio signed yes 1
 ```
 
 and so on. The length comes first, so no text can pass for two, or for the next one. A question whose title
-or body isn't text, whose choices aren't a list of texts, or whose choices don't hold the answer has no such
-bytes, and so no Yes. The rest of a question's `data` isn't signed, as the phone doesn't show it: what acts on
+or body isn't text, whose choices aren't a list of at most 10 texts, or whose choices don't hold the answer has
+no such bytes, and so no Yes. The rest of a question's `data` isn't signed, as the phone doesn't show it: what acts on
 a signed Yes must hold that data to the body, to the letter, as `root` does.
 
 The signature is ECDSA on P-256 with SHA-256, in DER, as lower-case hex in the answer's `signature`; the time is

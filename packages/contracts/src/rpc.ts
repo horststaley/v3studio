@@ -848,6 +848,7 @@ export const WS_METHODS = {
   loginsSave: "logins.save",
   loginsDelete: "logins.delete",
   loginsFile: "logins.file",
+  loginsEndYeses: "logins.endYeses",
 
   sourceControlLookupRepository: "sourceControl.lookupRepository",
   sourceControlCloneRepository: "sourceControl.cloneRepository",
@@ -1844,6 +1845,13 @@ const WsLoginsDeleteRpc = Rpc.make(WS_METHODS.loginsDelete, {
 const WsLoginsFileRpc = Rpc.make(WS_METHODS.loginsFile, {
   payload: Schema.Struct({}),
   success: LoginFile,
+  error: LoginRpcError,
+});
+
+/** Ends every Yes that still lets an agent use a login. */
+const WsLoginsEndYesesRpc = Rpc.make(WS_METHODS.loginsEndYeses, {
+  payload: Schema.Struct({}),
+  success: Schema.Void,
   error: LoginRpcError,
 });
 
@@ -2980,6 +2988,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsLoginsSaveRpc,
   WsLoginsDeleteRpc,
   WsLoginsFileRpc,
+  WsLoginsEndYesesRpc,
   WsGuestShareCreateRpc,
   WsGuestShareListRpc,
   WsServerProbeRpc,

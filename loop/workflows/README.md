@@ -28,6 +28,8 @@ head the warden gated.
   which builds those workspaces again when their standard one changed.
 - `lib/rootCommand.ts` holds `loop-root-command` (see "A command as root"). `rootCard.ts` has its card's one
   text and limits, and `rootProgram.ts` runs root's command.
+- `lib/loginUse.ts` holds `loop-login` (see "The use of a login"), and `loginCard.ts` its card's one text and
+  limits.
 
 ## A ticket's run
 
@@ -900,6 +902,23 @@ v3studio workflow show RUN  # how it ended, and the last it printed
 - The run says how it ended and shows the last it printed, which the agent reads too. All of it is in the log
   the run names, for root alone.
 - An agent in a box can't start it: no role has a tool that starts a workflow by its name.
+
+## The use of a login
+
+`loop-login` asks you whether an agent may use one of your stored logins. V3 Studio starts it when an agent, in a
+thread or as a project's dispatcher, calls `t3_logins`. It needs the store of logins (`loop/vault/README.md`)
+and your phone added on the server.
+
+- The card shows the login's name and user name, the site, the MCP server a key is for, the thread,
+  the project, and the agent's reason, marked as its own words. It says what your Yes allows and what the agent can
+  do afterwards. Its last line has the login's number, the tab or header, and the thread's id, for the record.
+  A sign in a name that a card could show as something else is a `#` there.
+- You say Yes on your phone, which signs it: "Yes, once", or for a tab "Yes, for this thread". No works everywhere.
+- The card goes when the agent stops waiting, after 30 minutes at most, or when V3 Studio starts again.
+- On a Yes, V3 Studio asks the store for the values and types them into the page, or saves the key in the MCP
+  server's settings. The run waits up to 10 minutes to hear how that went, and its line says it.
+- The store reads the Yes itself, through the warden, from the question. Nothing this workflow, its input or the
+  agent says later changes what is given out.
 
 ## What the cards show
 

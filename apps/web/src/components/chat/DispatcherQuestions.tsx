@@ -5,6 +5,7 @@ import {
   dispatcherQuestionsShown,
   dispatcherThreadQuestions,
   type NeedsYouQuestion,
+  threadLoginQuestions,
 } from "@t3tools/client-runtime/state/needs-you";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2WorkflowOrigin } from "@t3tools/contracts/orchestrationV2";
@@ -167,8 +168,9 @@ function QuestionsFold({ asked }: { readonly asked: ReadonlyArray<NeedsYouQuesti
 }
 
 /**
- * In a project's dispatcher thread, the questions its project's runs ask the owner: the same
- * cards as Needs you, answered here only by the owner, with any line the dispatcher added.
+ * In a project's dispatcher thread, the questions its project's runs ask the owner; in any other,
+ * whether its agent may use a login. The same cards as Needs you, answered here only by the owner,
+ * with any line the dispatcher added.
  */
 export function DispatcherQuestions({
   thread,
@@ -182,11 +184,14 @@ export function DispatcherQuestions({
 }) {
   const items = useAtomValue(needsYou.itemsAtom);
   const origin = thread?.workflowRun;
-  if (thread === null || origin?.role !== "dispatcher") return null;
-  const asked = dispatcherThreadQuestions(items, thread);
+  if (thread === null) return null;
+  const dispatches = origin?.role === "dispatcher";
+  const asked = dispatches
+    ? dispatcherThreadQuestions(items, thread)
+    : threadLoginQuestions(items, thread);
   return (
     <>
-      <DispatcherStopped origin={origin} projectId={thread.projectId} />
+      {dispatches ? <DispatcherStopped origin={origin} projectId={thread.projectId} /> : null}
       {/* Keyed by thread: the fold lasts while the thread is open. */}
       <QuestionsFold key={`${thread.environmentId}:${thread.id}`} asked={asked} />
     </>

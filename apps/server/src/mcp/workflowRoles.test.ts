@@ -25,6 +25,7 @@ import { DispatchToolkit } from "./toolkits/dispatch/tools.ts";
 import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import { HtmlToolkit } from "./toolkits/html/tools.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
+import { LoginsToolkit } from "./toolkits/logins/tools.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import { PictureSlotsToolkit, PicturesViewToolkit } from "./toolkits/pictures/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
@@ -55,6 +56,7 @@ const declared: Record<string, Tool.Any> = {
   ...EnvironmentToolkit.tools,
   ...HtmlToolkit.tools,
   ...IssuesToolkit.tools,
+  ...LoginsToolkit.tools,
   ...OrchestratorToolkit.tools,
   ...PictureSlotsToolkit.tools,
   ...PicturesViewToolkit.tools,
@@ -107,6 +109,7 @@ it("gives a project's dispatcher reads of its project, its runs and its own tool
     "list_issues",
     "read_issue",
     "t3_dispatch",
+    "t3_logins",
     "t3_workflow",
   ]);
   for (const name of [...Object.keys(declared), "t3_a_tool_added_later"]) {

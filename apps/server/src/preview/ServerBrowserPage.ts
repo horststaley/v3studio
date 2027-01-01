@@ -212,7 +212,7 @@ const targetPoint = async (
 
 const SNAPSHOT_SCRIPT = rawAsset("preview/snapshot.raw.js");
 
-const MASKED_VALUE = "••••••••";
+export const MASKED_VALUE = "••••••••";
 
 /**
  * A `data:` URL carries its content, which can be a whole file, and URLs and diagnostics
@@ -270,11 +270,15 @@ const CATCH_UP_LIMIT_MS = 2_000;
 export const SNAPSHOT_WORLD = "t3-preview";
 /** That world's global holding the fields a sign-in filled, wherever their frame is. */
 export const SIGNED_IN_FIELDS = "__t3PreviewSignedIn";
+/** Its global holding the passwords and codes of stored logins typed into the page, and whether its picture is taken. */
+const STORED_LOGIN = "__t3PreviewStoredLogin";
 
 // Include password and CSS-masked text in open shadow roots, normalized like accessible text,
 // and what a sign-in filled. A page world's copy of the marks is the page's, which can hide its
 // own text anyway.
 const DOTTED_SCRIPT = rawAsset("preview/maskedText.raw.js");
+/** What the script finds in one frame: texts to hide, and parts of a stored login, to hide inside a word too. */
+type Dotted = { readonly values: ReadonlyArray<string>; readonly parts: ReadonlyArray<string> };
 
 const pageChanged = () =>
   new ServerBrowserOperationError({
@@ -327,7 +331,11 @@ const answered = <A>(promise: Promise<A>, limitMs = FRAME_ANSWER_MS) => {
 };
 
 /** Isolated worlds prevent spoofing; desktop out-of-process frames use page worlds. Missing own-frame reads or changed frames fail; other missing reads return undefined. */
-const openReaders = async (page: Page, cdp: CDPSession) => {
+const openReaders = async (
+  page: Page,
+  cdp: CDPSession,
+  storedLogins: SnapshotInput["storedLogins"],
+) => {
   const frames = page.frames();
   const owners = new Map<Frame, CDPSession | null | undefined>(
     await Promise.all(
@@ -353,6 +361,8 @@ const openReaders = async (page: Page, cdp: CDPSession) => {
     return parent ? ownerOf(parent) : null;
   };
   const sessionReader = (frame: Frame, session: CDPSession) => {
+    // Only for the frames in the page's own process: another site's gets no login.
+    const stored = () => (session === cdp ? storedLogins() : []);
     const owned = frames.filter((each) => ownerOf(each) === session);
     const open = async () => {
       const { frameTree } = await session.send("Page.getFrameTree");
@@ -374,21 +384,22 @@ const openReaders = async (page: Page, cdp: CDPSession) => {
     };
     let contexts: ReturnType<typeof open> | undefined;
     const read = async () => {
+      const login = { typed: stored(), pictured: contexts !== undefined };
       const values = (contexts ??= open()).then((ids) =>
         Promise.all(
           ids.map(async (contextId) => {
             const { result, exceptionDetails } = await session.send("Runtime.evaluate", {
               contextId,
-              expression: DOTTED_SCRIPT,
+              expression: `globalThis.${STORED_LOGIN} = ${JSON.stringify(login)}; ${DOTTED_SCRIPT}`,
               returnByValue: true,
             });
             if (exceptionDetails) throw pageChanged();
-            return result.value as Array<string>;
+            return result.value as Dotted;
           }),
         ),
       );
       try {
-        return (await values).flat();
+        return await values;
       } catch (cause) {
         // The frame may have moved to another process; the next snapshot opens a new session.
         if (session !== cdp) {
@@ -405,7 +416,7 @@ const openReaders = async (page: Page, cdp: CDPSession) => {
     ...frames.flatMap((frame) => {
       const owner = owners.get(frame);
       if (owner) return owner === cdp ? [] : [sessionReader(frame, owner)];
-      const own = () => frame.evaluate(DOTTED_SCRIPT) as Promise<Array<string>>;
+      const own = async () => [(await frame.evaluate(DOTTED_SCRIPT)) as Dotted];
       return ownerOf(frame) === null ? [{ frames: [frame], read: own }] : [];
     }),
   ];
@@ -426,9 +437,10 @@ const openReaders = async (page: Page, cdp: CDPSession) => {
   };
 };
 
-/** Short values need word boundaries to avoid masking unrelated text. */
-const dottedPattern = (values: ReadonlyArray<string>) => {
-  const sources = values
+/** Short values need word boundaries to avoid masking unrelated text; parts of a stored login go without. */
+export const dottedPattern = (values: ReadonlyArray<string>, parts: ReadonlyArray<string> = []) => {
+  const within = new Set(parts);
+  const sources = [...values, ...parts]
     .flatMap((value) => {
       const json = JSON.stringify(value).slice(1, -1);
       // Playwright writes control characters like JSON does, with \xNN for the unnamed ones.
@@ -438,7 +450,10 @@ const dottedPattern = (values: ReadonlyArray<string>) => {
           : `\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}`,
       );
       const forms = [value, json, quoted].flatMap((form) => [form, form.replaceAll("'", "''")]);
-      return [...new Set(forms)].map((form) => ({ form, word: value.length < 4 }));
+      return [...new Set(forms)].map((form) => ({
+        form,
+        word: value.length < 4 && !within.has(value),
+      }));
     })
     // Longest first, so a form inside another never leaves the rest showing.
     .toSorted((a, b) => b.form.length - a.form.length)
@@ -452,6 +467,8 @@ const dottedPattern = (values: ReadonlyArray<string>) => {
     // Force regex compilation for one-byte and two-byte strings now; size errors name every value.
     pattern.test("");
     pattern.test("\u2022");
+    // A match would have the next search start after it.
+    pattern.lastIndex = 0;
   } catch {
     throw new ServerBrowserOperationError({
       tag: "PreviewAutomationExecutionError",
@@ -809,6 +826,8 @@ type SnapshotInput = {
   /** Headless pages render at the scale the server set; a desktop page at its display's. */
   readonly renderScale: number | "display";
   readonly fullScreenshot?: boolean | undefined;
+  /** The passwords and codes that were typed into the page for an agent, which may be anywhere in it. */
+  readonly storedLogins: () => ReadonlyArray<string>;
   readonly consoleEntries: ReadonlyArray<PreviewAutomationConsoleEntry>;
   readonly networkEntries: ReadonlyArray<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: PreviewAutomationSnapshot["actionTimeline"];
@@ -860,7 +879,9 @@ const capture = async (
   const state = refsFor(input.page);
   invalidateRefs(input.page);
   const generation = state.generation;
-  const { readers, read } = await track("frames", () => openReaders(input.page, input.cdp));
+  const { readers, read } = await track("frames", () =>
+    openReaders(input.page, input.cdp, input.storedLogins),
+  );
   const before = await track("frames", () => read());
   // Bracket the tree with value reads to detect changes; await tree completion before retrying failed captures.
   const pageAndScreenshot = Promise.all([
@@ -897,6 +918,8 @@ const capture = async (
       timeout: Math.max(1, deadline - Date.now() - 2_000),
     }),
   );
+  // The second read tells whether all that shows a login was covered in the picture.
+  if (input.storedLogins().length > 0) await pageAndScreenshot;
   const [after, viewportTree] = await Promise.all([
     track("frames", () => read(before)),
     track("frames", () => withViewportBoxes(input.page, tree)),
@@ -904,7 +927,11 @@ const capture = async (
   // A value that changed meanwhile may be in the tree under neither reading.
   if (after.some((values, i) => values && JSON.stringify(values) !== JSON.stringify(before[i])))
     throw pageChanged();
-  const dotted = dottedPattern(after.flatMap((values) => values ?? []));
+  const found = after.flatMap((dotted) => dotted ?? []);
+  const dotted = dottedPattern(
+    found.flatMap(({ values }) => values),
+    found.flatMap(({ parts }) => parts),
+  );
   // Unread frames can expose values only if their content appears in the tree.
   const unread = readers.flatMap((reader, i) => (after[i] ? [] : reader.frames));
   const filled = /^\s*- iframe (?:\[active\] )?\[ref=(\S+?)\].*:$/gm;
@@ -933,6 +960,7 @@ const capture = async (
   return {
     ...page,
     url: withoutDataPayload(page.url),
+    title: mask(page.title),
     // Mask text before truncating so a value crossing the cut cannot leak its prefix.
     visibleText: mask(page.visibleText).slice(0, MAX_VISIBLE_TEXT_LENGTH),
     accessibilityTree,

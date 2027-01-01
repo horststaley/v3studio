@@ -42,6 +42,7 @@ import { takeBackUnowned } from "./lib/dispatcherQuestions.ts";
 import { experimentWorkflow } from "./lib/experiment.ts";
 import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
+import { loginWorkflow } from "./lib/loginUse.ts";
 import * as messages from "./lib/messages.ts";
 import { paidExperiments } from "./lib/paidExperiment.ts";
 import { packageSearch } from "./lib/projectPackages.ts";
@@ -1620,3 +1621,6 @@ workspaceRebuild();
 
 // One command as root, on one Yes.
 rootCommandWorkflow();
+
+// One use of a stored login, on the owner's Yes.
+loginWorkflow();

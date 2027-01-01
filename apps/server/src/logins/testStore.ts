@@ -1,10 +1,36 @@
-/** A stand-in for `loop-vault` in tests: it records each line it gets and answers as told. */
 import * as NodeNet from "node:net";
+import * as NodeUtil from "node:util";
 
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
+import * as References from "effect/References";
+import * as Tracer from "effect/Tracer";
 
+/** Runs `effect` and gives back all that its spans and log lines hold, for a search for a secret. */
+export const recorded = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
+  const written: Array<unknown> = [];
+  const tracer = Tracer.make({
+    span(options) {
+      const span = new Tracer.NativeSpan(options);
+      written.push(span);
+      return span;
+    },
+  });
+  yield* effect.pipe(
+    Effect.exit,
+    Effect.tap((exit) => Effect.sync(() => written.push(exit))),
+    Effect.withTracer(tracer),
+    Effect.withTracerEnabled(true),
+    Effect.provide(Logger.layer([Logger.make((line) => void written.push(line))])),
+    Effect.provideService(References.MinimumLogLevel, "All"),
+  );
+  // Read only now, since a span gets its attributes and its end after it is made.
+  return written.map((part) => NodeUtil.inspect(part, { depth: 12 })).join("\n");
+});
+
+/** A stand-in for `loop-vault` in tests: it records each line it gets and answers as told. */
 export const startTestStore = Effect.fn("startTestStore")(function* (
   answer: (line: string) => string | null | Promise<string | null>,
 ) {

@@ -4,6 +4,7 @@ use serde::Serialize;
 
 use crate::code::{Key, number_from_1};
 use crate::json::{Json, Object};
+use crate::uses::{Lasts, Target, Use, Yes};
 
 /// Longest line of a request, and of the warden's answer, in bytes without its newline.
 pub const MAX_LINE: usize = 64 * 1024;
@@ -26,6 +27,9 @@ pub enum Code {
     Unchecked,
     NotSaved,
     Unsure,
+    NoYes,
+    Ended,
+    OtherUse,
 }
 
 impl Code {
@@ -55,10 +59,7 @@ impl Code {
             Code::NotFound => ("not_found", "no login has this id"),
             Code::Full => ("full", "the store is full"),
             Code::Unconfirmed => ("unconfirmed", "no confirmed session asked for this change"),
-            Code::Unchecked => (
-                "unchecked",
-                "the warden didn't say who asked for this change",
-            ),
+            Code::Unchecked => ("unchecked", "the warden didn't give an answer that counts"),
             Code::NotSaved => (
                 "not_saved",
                 "the store couldn't write its file, so nothing changed",
@@ -67,6 +68,12 @@ impl Code {
                 "unsure",
                 "the change is in place, but the disk didn't confirm it",
             ),
+            Code::NoYes => (
+                "no_yes",
+                "the warden found no Yes of the owner's to this use",
+            ),
+            Code::Ended => ("ended", "the owner's Yes to this use has ended"),
+            Code::OtherUse => ("other_use", "the owner's Yes is for another use"),
         }
     }
 }
@@ -99,6 +106,15 @@ pub enum Request {
     Change {
         change: String,
         what: Change,
+    },
+    /// `number` is the one V3 Studio's server gave this use, for the warden to ask about.
+    Use {
+        number: String,
+        what: Use,
+    },
+    /// Ends the Yeses of one thread, or all of them.
+    End {
+        thread: Option<String>,
     },
 }
 
@@ -274,12 +290,17 @@ fn is_site(site: &str) -> bool {
         && port.is_none_or(|port| number_from_1(port, 65535).is_some())
 }
 
-/// A change's number: 64 lowercase hex digits.
-fn is_change(text: &str) -> bool {
+/// The number of a change or a use: 64 lowercase hex digits.
+fn is_number(text: &str) -> bool {
     text.len() == 64
         && text
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// A run's id: letters, digits and `-`, as V3 Studio makes them.
+fn is_run(text: &str) -> bool {
+    (1..=100).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 /// The request a line stands for, its newline taken off; none if its shape is no request's. The
@@ -298,7 +319,7 @@ pub fn read_request(line: &[u8]) -> Option<Request> {
         "list" => Request::List,
         "file" => Request::File,
         "add" | "change" | "delete" => {
-            let change = members.take("change")?.text().filter(|c| is_change(c))?;
+            let change = members.take("change")?.text().filter(|c| is_number(c))?;
             let what = if op == "add" {
                 let mut login = members.take("login")?.object()?;
                 let fields = Fields::take(&mut login)?;
@@ -317,6 +338,22 @@ pub fn read_request(line: &[u8]) -> Option<Request> {
             };
             Request::Change { change, what }
         }
+        "use" => Request::Use {
+            number: members.take("use")?.text().filter(|n| is_number(n))?,
+            what: Use {
+                run: members.take("run")?.text().filter(|run| is_run(run))?,
+                login: members.take("login")?.count()?,
+                site: members.take("site")?.text()?,
+                thread: members.take("thread")?.text()?,
+                target: Target::take(&mut members)?,
+            },
+        },
+        "end" => Request::End {
+            thread: match members.take("thread") {
+                None => None,
+                Some(thread) => Some(thread.text()?),
+            },
+        },
         _ => return None,
     };
     members.done()?;
@@ -328,21 +365,63 @@ pub fn warden_question(change: &str) -> String {
     format!("{{\"op\":\"confirm\",\"change\":\"{change}\"}}\n")
 }
 
-/// The confirmed session the warden names, or why the change doesn't count. `answer` is its line, the
-/// newline taken off; none if no whole line came. A line that `Json` can't read whole is no answer,
-/// even if the part it can't read is one that doesn't count.
+/// The line that asks the warden whether V3 Studio asks for the use `number` of `run` right now.
+pub fn use_question(number: &str, run: &str) -> String {
+    format!("{{\"op\":\"use\",\"use\":\"{number}\",\"run\":\"{run}\"}}\n")
+}
+
+/// The line that asks the warden for the owner's signed Yes in `run`.
+pub fn login_question(run: &str) -> String {
+    format!("{{\"op\":\"login\",\"run\":\"{run}\"}}\n")
+}
+
+/// The confirmed session the warden names, or why the change doesn't count.
 pub fn read_warden_answer(answer: Option<&[u8]>) -> Result<String, Code> {
+    read_allowed(answer, Code::Unconfirmed, |members| {
+        let session = members.take("session")?.text()?;
+        let named = (1..=256).contains(&session.len())
+            && !session.chars().any(|c| c.is_whitespace() || c.is_control());
+        named.then_some(session)
+    })
+}
+
+/// Whether the warden says that V3 Studio asks for the use.
+pub fn read_use_answer(answer: Option<&[u8]>) -> Result<(), Code> {
+    read_allowed(answer, Code::NoYes, |_| Some(()))
+}
+
+/// The Yes the warden read, or why there is none that counts.
+pub fn read_login_answer(answer: Option<&[u8]>) -> Result<Yes, Code> {
+    read_allowed(answer, Code::NoYes, |members| {
+        let mut login = members.take("login")?.object()?;
+        let mut what = login.take("use")?.object()?;
+        // For people alone.
+        what.take("reason")?.text()?;
+        let yes = Yes {
+            lasts: Lasts::take(&mut login)?,
+            signed_at: login.take("signed_at")?.count()?,
+            ..Yes::take_shown(&mut what)?
+        };
+        what.done()?;
+        login.done()?;
+        Some(yes)
+    })
+}
+
+/// What `read` finds in an answer that allows, or `denied` for one that denies. `answer` is the
+/// warden's line, the newline taken off; none if no whole line came. A line that `Json` can't read
+/// whole is no answer, even if the part it can't read is one that doesn't count.
+fn read_allowed<A>(
+    answer: Option<&[u8]>,
+    denied: Code,
+    read: impl FnOnce(&mut Object) -> Option<A>,
+) -> Result<A, Code> {
     let read = || {
         let mut members = Json::read(answer.filter(|line| line.len() <= MAX_LINE)?)?.object()?;
         let decision = members.take("decision")?.text()?;
         match decision.as_str() {
-            "allow" => {
-                let session = members.take("session")?.text()?;
-                let named = (1..=256).contains(&session.len())
-                    && !session.chars().any(|c| c.is_whitespace() || c.is_control());
-                named.then_some(Ok(session))
-            }
-            "deny" => Some(Err(Code::Unconfirmed)),
+            "allow" => read(&mut members).map(Ok),
+            "deny" => Some(Err(denied)),
             _ => None,
         }
     };

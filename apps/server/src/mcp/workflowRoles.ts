@@ -53,6 +53,8 @@ export const DISPATCHER_TOOLS: ReadonlySet<string> = new Set([
   "list_issues",
   "read_issue",
   "t3_dispatch",
+  // It only asks: V3 Studio signs in, on the owner's signed Yes.
+  "t3_logins",
   "t3_workflow",
 ]);
 
