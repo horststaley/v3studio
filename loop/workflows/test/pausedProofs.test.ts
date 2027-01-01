@@ -220,6 +220,42 @@ describe("a proof Aristotle pauses", () => {
     expect(card(ended.world, PAUSED).data.body).toContain(why);
   });
 
+  it("reads a pause without its properties again before it asks", async () => {
+    const ended = await runTicket(
+      scenario({
+        script: [pausing({ ...noCredits(FOR_GOOD), unreadFor: 2 })],
+        answer: (name) => (PAUSED.test(name) ? WITHOUT : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(card(ended.world, PAUSED).data.body).toContain("So far: 1 proved");
+    expect(card(ended.world, `merge/${H1}`).title).toContain("2 unresolved, 1 proved.");
+  });
+
+  it.each([
+    ["a proof", false],
+    ["a check before the build", true],
+  ])("asks about %s whose properties can't be read too, and says so", async (_, asks) => {
+    const ended = await runTicket(
+      scenario({
+        asks,
+        script: [pausing({ ...noCredits(FOR_GOOD), unreadFor: FOR_GOOD })],
+        answer: (name) => (PAUSED.test(name) ? WITHOUT : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(pauseCards(ended)).toHaveLength(1);
+    const asked = card(ended.world, PAUSED);
+    expect(asked.data.body).toContain("How far it got couldn't be read.");
+    expect(asked.choiceDetails[1]!.description).toContain("without what it found so far");
+    const told = asks
+      ? ended.world.turns.find((turn) => turn.step === "build")!.prompt
+      : card(ended.world, `merge/${H1}`).title;
+    expect(told).toContain("paused");
+    expect(told).toContain("what it found couldn't be read");
+    expect(comments(ended.world)).toEqual([]);
+  });
+
   it("takes the card back once the run works again, and watches on", async () => {
     const ended = await runTicket(
       scenario({

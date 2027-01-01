@@ -216,7 +216,8 @@ maintainer could get wrong:
   takes, and hands a look that Aristotle doesn't answer to the next watch, which pauses the ticket's run
   if the login is gone. The card comes back only for a new pause, told by `last_updated_at`, or when there are
   credits again after a balance of 0. After "Go on without the rest", or no answer in the question's time,
-  what it has counts as its result, and the merge question says it stopped before its end. None of
+  what it has counts as its result, and the merge question says it stopped before its end. Where its properties
+  can't be read after a few looks, the card and the merge question say so instead. None of
   the pause counts against "Wait for a proof", and the run keeps its turn in a shared project.
 - For files whose folder names no Aristotle project (below), a later proof of the run continues the
   last one's project, as the owner chose, only when that proof

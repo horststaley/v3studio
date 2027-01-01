@@ -378,6 +378,8 @@ export const ProofWatched = Schema.Union([
     why: Schema.NullOr(Schema.Literals(["credits", "budget", "check-in"])),
     /** Whether any credits were left, where Aristotle said and they can be what it waits for. */
     credits: CreditsLeft,
+    /** Aristotle gave no properties, so the result says nothing of them. */
+    unread: Schema.optional(Schema.Literal(true)),
     ...watchedFor,
   }),
   /** Not looked at: another ticket's run went into the project while this one was paused. */

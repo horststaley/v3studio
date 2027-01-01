@@ -487,7 +487,7 @@ if (command === "show") {
       project_id: task.project,
       task: pausedJson(task, pause),
       web_url: page(task.project),
-      properties: project.properties,
+      properties: task.pausedLooks <= (pause.unreadFor ?? 0) ? null : project.properties,
     });
     // As for a run that waits for an answer, but it gives no questions.
     process.exit(10);

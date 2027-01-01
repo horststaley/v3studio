@@ -97,8 +97,16 @@ export type Pause = "credits" | "budget" | "check-in" | null;
 export type Watched =
   | { readonly state: "asked"; readonly questions: ReadonlyArray<Question> }
   | { readonly state: "ended"; readonly result: Result }
-  /** `result` is what it had by then. It goes on once its owner says so on Aristotle's page. */
-  | { readonly state: "paused"; readonly result: Result; readonly why: Pause }
+  /**
+   * `result` is what it had by then, `unread` where Aristotle gave no properties. It goes on once its
+   * owner says so on Aristotle's page.
+   */
+  | {
+      readonly state: "paused";
+      readonly result: Result;
+      readonly why: Pause;
+      readonly unread?: true;
+    }
   /** `url`, the project's page, where the CLI printed it. */
   | { readonly state: "running"; readonly url?: string };
 
@@ -317,11 +325,15 @@ const pauseOf = (task: unknown): Pause => {
   return /credit check-in/i.test(summary) ? "check-in" : null;
 };
 
+const pausedAs = (reply: Record<string, unknown>, result: Result) => ({
+  state: "paused" as const,
+  result,
+  why: pauseOf(field(reply, "task")),
+});
+
 /** What a watch makes of a task that stopped, with the `result` it has. */
 const stoppedAs = (reply: Record<string, unknown>, result: Result): Watched =>
-  result.status === "PAUSED"
-    ? { state: "paused", result, why: pauseOf(field(reply, "task")) }
-    : { state: "ended", result };
+  result.status === "PAUSED" ? pausedAs(reply, result) : { state: "ended", result };
 
 /** The prompt goes in a file beside the upload, not in an argument, for any length. */
 const withPrompt = async <A>(folder: string, prompt: string, use: (file: string) => Promise<A>) => {
@@ -1109,6 +1121,7 @@ export const watch = (
         ),
       );
     }
+    if (status === "PAUSED") return { ...pausedAs(reply, resultOf(reply, [], [])), unread: true };
     // Still going, or ended with its properties unread (null, after an error), or not listed yet
     // (`task` null, as after a submit that couldn't list it, however the wait ended): look again
     // later.

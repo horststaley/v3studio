@@ -288,7 +288,8 @@ type Came =
       /** Whether it still worked at the last look; absent where the run didn't wait for it. */
       readonly stands?: aristotle.Stands;
     }
-  | { readonly kind: "left"; readonly sent: Sent }
+  /** `paused`: with nothing it found read. Else it was still running. */
+  | { readonly kind: "left"; readonly sent: Sent; readonly paused?: true }
   | {
       readonly kind: "ended";
       readonly sent: Sent;
@@ -317,7 +318,9 @@ const provenLine = (proven: Proven) => {
         ? proof.olderLine(proven.on)
         : `${proof.olderLine(proven.on)} ${proof.standsLine(proven.stands)}`;
     case "left":
-      return "Aristotle's proof was still running when the run went on.";
+      return proven.paused === true
+        ? "Aristotle's proof was stopped before its end, paused, and what it found couldn't be read."
+        : "Aristotle's proof was still running when the run went on.";
     case "ended":
       return proof.mergeLine(proven.result);
   }
@@ -820,7 +823,14 @@ const timed = Effect.fn("timed")(function* (
 ) {
   yield* onPage(sent.url);
   const [took, watched] = yield* Effect.timed(
-    aristotle.watch(ctx.config, sent.project, sent.task, ms, before),
+    // A pause without its properties is read again before the owner hears of it.
+    aristotle.watch(ctx.config, sent.project, sent.task, ms, before).pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced(shorter(RESEND, ctx.watch)),
+        times: 2,
+        until: (read) => read.state !== "paused" || read.unread !== true,
+      }),
+    ),
   );
   const read = { ...watched, waited: Duration.toMillis(took), given: ms };
   if (read.state === "ended") return read;
@@ -1431,9 +1441,14 @@ const runs = Effect.fn("runs")(function* (
               ticket: ctx.ticket().displayKey,
               why: watched.why,
               credits: watched.credits,
-              far: proof.farLine(
-                to.kind === "continue" ? proof.since(watched.result, reported, []) : watched.result,
-              ),
+              far:
+                watched.unread === true
+                  ? null
+                  : proof.farLine(
+                      to.kind === "continue"
+                        ? proof.since(watched.result, reported, [])
+                        : watched.result,
+                    ),
               url: url ?? sent.url,
               timeout: question,
             },
@@ -1445,6 +1460,7 @@ const runs = Effect.fn("runs")(function* (
       );
       if (said === "wait") waitsThrough = now;
       if (said === "wait" || (said === undefined && end === "went on")) continue;
+      if (watched.unread === true) return { kind: "left", sent, paused: true } satisfies Came;
     }
     if (stopped !== undefined && !stale) {
       const touched =
@@ -1905,7 +1921,11 @@ export const beforeBuild = Effect.fn("beforeBuild")(function* (proofs: Proofs, a
     case "older":
       return none("Aristotle didn't show that it had these files");
     case "left":
-      return none("it was still running when the build began");
+      return none(
+        proven.paused === true
+          ? "Aristotle had paused it, and what it found couldn't be read"
+          : "it was still running when the build began",
+      );
   }
 });
 

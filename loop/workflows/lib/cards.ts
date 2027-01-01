@@ -673,8 +673,8 @@ export const proofPaused = (
     readonly why: Pause;
     /** Whether there are credits now, if Aristotle said and they can be what it waits for. */
     readonly credits: "some" | "none" | null;
-    /** How far it got. */
-    readonly far: string;
+    /** How far it got, or null when that couldn't be read. */
+    readonly far: string | null;
     readonly url: string | null;
     readonly timeout: Duration.Input;
   },
@@ -710,7 +710,7 @@ export const proofPaused = (
         },
         {
           value: "Go on without the rest",
-          description: `Go on to the ${NEXT[asked.purpose]} with what it found so far. The run stays paused on Aristotle. If you continue it there later, it uses credits, but its result isn't read.`,
+          description: `Go on to the ${NEXT[asked.purpose]} ${asked.far === null ? "without what it found so far, which couldn't be read" : "with what it found so far"}. The run stays paused on Aristotle. If you continue it there later, it uses credits, but its result isn't read.`,
         },
       ],
       data: {
@@ -718,7 +718,7 @@ export const proofPaused = (
         body: [
           `${why} Aristotle keeps what it did.`,
           "",
-          asked.far,
+          asked.far ?? "How far it got couldn't be read.",
           "",
           `To let it finish, ${asked.credits === "some" ? "continue it on Aristotle's page: there are credits now" : "add credits if needed, then continue it on Aristotle's page"}. This card goes away once it works again.`,
         ].join("\n"),
