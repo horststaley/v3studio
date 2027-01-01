@@ -65,10 +65,14 @@ const Night = Schema.Struct({
     /** A run of the nightly workflow on GitHub, and which try of it. */
     Schema.Struct({ run: Schema.Number, attempt: Schema.Number }),
     /**
-     * None since then, in epoch milliseconds, and what is known of why, as a sentence; `off` where
-     * someone switched the workflow off, so none was due.
+     * None since then, in epoch milliseconds, and what is known of why, as a sentence; or none was due,
+     * as someone switched the workflow off, or GitHub hasn't shown any since then.
      */
-    Schema.Struct({ missing: Schema.Number, why: Schema.String, off: Schema.Boolean }),
+    Schema.Struct({
+      missing: Schema.Number,
+      why: Schema.String,
+      as: Schema.Literals(["none", "off", "unread"]),
+    }),
   ]),
 });
 
@@ -200,12 +204,17 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
     },
     Effect.fn(function* ({ project: name, night: at }, run) {
       if ("missing" in at) {
-        if (at.off) {
+        if (at.as === "off") {
           yield* title(`${name}: Aristotle's nights are switched off`);
           // Not skipped, as the list leaves those out; nor stopped, as nothing went wrong.
           return at.why;
         }
-        yield* title(`${name}: no night of Aristotle's since ${dated(at.missing)}`);
+        const since = dated(at.missing);
+        yield* title(
+          at.as === "unread"
+            ? `${name}: GitHub hasn't shown Aristotle's nights since ${since}`
+            : `${name}: no night of Aristotle's since ${since}`,
+        );
         return yield* stop(at.why);
       }
       yield* title(`${name}: Aristotle's night`);
@@ -460,12 +469,18 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
             const now = yield* Effect.sync(Date.now);
             const state = got._tag === "Success" ? got.success.state : undefined;
             const why = missingWhy(state);
+            const reading = yield* T3.runs({
+              workflow: oneNight,
+              keyPrefix: keys.nights(name),
+              status: ["running"],
+              limit: 1,
+            });
             const { next, ended, missing } = lookedAt(
               Option.getOrUndefined(yield* watched.get),
               got._tag === "Success" ? got.success.runs : undefined,
               now,
               why,
-              state === undefined || state === "on",
+              { on: state === undefined || state === "on", reading: reading.length > 0 },
             );
             const about = yield* aboutDispatcher(loop, name, project);
             const begin = (night: (typeof Night.Type)["night"], key: string) =>
@@ -477,13 +492,14 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
                   { key: `${keys.nights(name)}${key}/`, ...about },
                 ),
               );
-            for (const one of ended) {
-              yield* begin({ run: one.id, attempt: one.attempt }, tryOf(one));
+            if (ended !== undefined) {
+              yield* begin({ run: ended.id, attempt: ended.attempt }, tryOf(ended));
               count++;
             }
             if (missing !== null) {
               const { last, waits } = missing;
-              yield* begin({ missing: last, why, off: state === "off" }, `missing/${waits}`);
+              const as = state === undefined ? "unread" : state === "off" ? "off" : "none";
+              yield* begin({ missing: last, why, as }, `missing/${waits}`);
               count++;
             }
             // Kept last: a look cut off before it starts the same nights, which are the same runs.

@@ -488,23 +488,26 @@ export const world = (
     return yield* workflows.waitFor(runId, (run) => run.endedAt !== null);
   });
   let looks = 0;
-  /** One look for Aristotle's nights, as its timer would start it, and the nights it began, read. */
+  /** Looks for Aristotle's nights, as its timer would, until none is left, and gives those read. */
   const nights = Effect.gen(function* () {
     const workflows = yield* Workflows.Workflows;
-    const { runId } = yield* workflows.start(
-      "loop-night-watch",
-      { scheduledAt: `look-${++looks}` },
-      { idempotencyKey: `night-watch-${looks}` },
-    );
-    yield* workflows.waitFor(runId, (run) => run.endedAt !== null);
-    const begun = (yield* workflows.list({ limit: 100 })).filter(
-      (run) => run.workflow === "loop-night",
-    );
-    return yield* Effect.forEach(begun, (run) =>
-      workflows
-        .waitFor(run.runId, (now) => now.endedAt !== null || now.status === "paused")
-        .pipe(Effect.timeout("30 seconds")),
-    );
+    for (;;) {
+      const { runId } = yield* workflows.start(
+        "loop-night-watch",
+        { scheduledAt: `look-${++looks}` },
+        { idempotencyKey: `night-watch-${looks}` },
+      );
+      const look = yield* workflows.waitFor(runId, (run) => run.endedAt !== null);
+      const begun = (yield* workflows.list({ limit: 100 })).filter(
+        (run) => run.workflow === "loop-night",
+      );
+      const read = yield* Effect.forEach(begun, (run) =>
+        workflows
+          .waitFor(run.runId, (now) => now.endedAt !== null || now.status === "paused")
+          .pipe(Effect.timeout("30 seconds")),
+      );
+      if (look.status === "skipped") return read;
+    }
   });
   /** The newest dispatcher run. */
   const dispatcherRun = Effect.gen(function* () {

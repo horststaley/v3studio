@@ -321,6 +321,8 @@ export const Watch = Schema.Struct({
   last: Schema.Number,
   /** From when the next one is waited for: that, or later where none was due or one was missed since. */
   waits: Schema.Number,
+  /** Whether GitHub started nights at all, as it last said. */
+  on: Schema.Boolean,
   /** The nights read, of those GitHub still lists, as `<run>.<attempt>`. */
   read: Schema.Array(Schema.String),
   /** Why none came, once that was told: the same reason isn't told again until a night comes. */
@@ -341,8 +343,9 @@ interface Listed {
 }
 
 /**
- * What a look at `now` has to read: the nights that ended since, and whether one is missing, by when
- * the last one started. `runs` is undefined where GitHub couldn't be read: then it is missing only
+ * What a look at `now` has to read: the first of the nights that ended since, and whether one is missing,
+ * by when the last one started. The others wait for later looks, as each is compared with what those
+ * before it found, and none is begun while one is being read. `runs` is undefined where GitHub couldn't be read: then it is missing only
  * once GitHub hasn't answered for as long, as no one can say that none came.
  */
 export const lookedAt = (
@@ -351,35 +354,38 @@ export const lookedAt = (
   now: number,
   /** Why none would have come, as GitHub says now. */
   why: string,
-  /** Whether GitHub starts nights at all, as far as it says. */
-  on = true,
+  /** Whether GitHub starts nights at all, as far as it says, and whether one is being read. */
+  { on = true, reading = false } = {},
 ): {
   readonly next: Watch;
-  readonly ended: ReadonlyArray<Listed>;
+  readonly ended: Listed | undefined;
   /** When the last one started, and from when this one was waited for, which tells one miss from another. */
   readonly missing: { readonly last: number; readonly waits: number } | null;
 } => {
-  const was: Watch = before ?? { from: now, looked: now, last: now, waits: now, read: [] };
+  const was: Watch = before ?? { from: now, looked: now, last: now, waits: now, on, read: [] };
   if (runs === undefined) {
     const told = now - was.looked <= LATE || was.missed === why;
     return {
-      ended: [],
+      ended: undefined,
       missing: told ? null : { last: was.looked, waits: was.looked },
       next: told ? was : { ...was, missed: why },
     };
   }
-  // The oldest first, as each is compared with what those before it found.
-  const ended = runs
-    .filter(
-      (run) =>
-        run.done &&
-        run.updatedAt > Math.max(was.from, now - NEWS) &&
-        !was.read.includes(tryOf(run)),
-    )
-    .toSorted((a, b) => a.updatedAt - b.updatedAt);
+  const ended = reading
+    ? undefined
+    : runs
+        .filter(
+          (run) =>
+            run.done &&
+            run.updatedAt > Math.max(was.from, now - NEWS) &&
+            !was.read.includes(tryOf(run)),
+        )
+        .toSorted((a, b) => a.createdAt - b.createdAt || a.attempt - b.attempt)[0];
   const last = Math.max(was.last, ...runs.map(({ createdAt }) => createdAt));
-  // No one looked for a day, so no one can say that a night of then is missing.
-  const waits = Math.max(was.waits, last, now - was.looked > DAY ? now : 0);
+  // No one looked for a day, so no one can say that a night of then is missing. And where GitHub started
+  // none until now, none was due.
+  const anew = now - was.looked > DAY || (on && !was.on);
+  const waits = Math.max(was.waits, last, anew ? now : 0);
   const missing = now - waits > LATE;
   const came = runs.some(({ createdAt }) => createdAt > was.last);
   const missed = missing ? why : came ? undefined : was.missed;
@@ -390,12 +396,12 @@ export const lookedAt = (
       from: was.from,
       looked: now,
       last,
-      // Where GitHub starts none, the next is due only from when it does again.
-      waits: !on && missed === why ? now : missing ? waits + DAY : waits,
+      waits: missing ? waits + DAY : waits,
+      on,
       ...(missed === undefined ? {} : { missed }),
       read: [
         ...was.read.filter((one) => runs.some((run) => tryOf(run) === one)),
-        ...ended.map(tryOf),
+        ...(ended === undefined ? [] : [tryOf(ended)]),
       ],
     },
   };

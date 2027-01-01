@@ -579,7 +579,7 @@ const PUSH = [property("Ring.push_in_bounds", "refuted")];
 /** A watch whose last night started `hours` before `at`. */
 const watchedSince = (at: number, hours: number) => {
   const last = at - hours * 3_600_000;
-  return JSON.stringify({ from: at, looked: at, last, waits: last, read: [] });
+  return JSON.stringify({ from: at, looked: at, last, waits: last, on: true, read: [] });
 };
 
 describe("reading Aristotle's nights", () => {
@@ -763,6 +763,30 @@ describe("reading Aristotle's nights", () => {
               yield* s.night(4, { how: 1, found: map, made: now - hour / 2 });
               expect(ends(yield* s.w.nights)[0]).toMatch(/^completed: 1 new fault\./);
               expect(yield* standing).toHaveLength(2);
+            }),
+          );
+        }),
+      )
+      .finally(s.close);
+  });
+
+  it("reads nights found in one look one after the other, the oldest first", async () => {
+    const s = await studio();
+    await s.w
+      .run(
+        Effect.gen(function* () {
+          yield* begun(s);
+          const now = yield* Clock.currentTimeMillis;
+          yield* s.w.store(keys.nightFaults("example"), known(0));
+          yield* s.w.serve(
+            Effect.gen(function* () {
+              // The fault came back after a night that passed, and GitHub gives the newest first.
+              yield* s.night(1, { how: 0, found: PROVED, made: now - 2 * 3_600_000 });
+              yield* s.night(2, { how: 1, found: PUSH, made: now - 3_600_000 });
+              expect(ends(yield* s.w.nights)).toEqual([
+                "completed: 1 new fault. Changed code: 0 of 1 properties proved and 1 refuted",
+                "completed: Nothing refuted. Changed code: 1 of 2 properties proved and 1 without a result",
+              ]);
             }),
           );
         }),
@@ -1021,7 +1045,7 @@ describe("the parts of reading a night", () => {
     const hour = 3_600_000;
     const then = 1000 * hour;
     const last = then - 31 * hour;
-    const was = { from: 0, looked: then - hour, last, waits: last, read: [] };
+    const was = { from: 0, looked: then - hour, last, waits: last, on: true, read: [] };
     const first = lookedAt(was, [], then, "off");
     expect(first.missing).toEqual({ last, waits: last });
     expect(lookedAt(first.next, [], then + hour, "off").missing).toBeNull();
@@ -1036,7 +1060,7 @@ describe("the parts of reading a night", () => {
     const at = then + 40 * hour;
     // GitHub not answering isn't a night missing, until it hasn't for as long.
     const mute = lookedAt(was, undefined, then, "unread");
-    expect(mute).toEqual({ ended: [], missing: null, next: was });
+    expect(mute).toEqual({ ended: undefined, missing: null, next: was });
     const later = lookedAt(was, undefined, then + 30 * hour, "unread");
     expect(later.missing?.last).toBe(was.looked);
     expect(lookedAt(later.next, undefined, then + 90 * hour, "unread").missing).toBeNull();
@@ -1045,13 +1069,20 @@ describe("the parts of reading a night", () => {
     const fourth = lookedAt(third.next, [night], at + 20 * hour, "off");
     expect(lookedAt(fourth.next, [night], at + 31 * hour, "off").missing).not.toBeNull();
     // Switched off, then on again: the next is due a day later, not at once.
-    const off = lookedAt(was, [], then, "off", false);
+    const off = lookedAt(was, [], then, "off", { on: false });
     expect(off.missing?.last).toBe(last);
-    const still = lookedAt(off.next, [], then + 20 * hour, "off", false);
+    const still = lookedAt(off.next, [], then + 20 * hour, "off", { on: false });
     expect(still.missing).toBeNull();
     const on = lookedAt(still.next, [], then + 44 * hour, "none");
     expect(on.missing).toBeNull();
-    expect(lookedAt(on.next, [], then + 51 * hour, "none").missing).not.toBeNull();
+    const more = lookedAt(on.next, [], then + 68 * hour, "none");
+    expect(more.missing).toBeNull();
+    expect(lookedAt(more.next, [], then + 75 * hour, "none").missing).not.toBeNull();
+    // Also where it was off for less than it takes to say so.
+    const fresh = { ...was, last: then - 12 * hour, waits: then - 12 * hour };
+    const short = lookedAt(fresh, [], then, "off", { on: false });
+    const again = lookedAt(short.next, [], then + 10 * hour, "none");
+    expect(lookedAt(again.next, [], then + 20 * hour, "none").missing).toBeNull();
     const long = then - 400 * hour;
     const away = { ...was, looked: long, last: long, waits: long };
     const back = lookedAt(away, [], then, "off");

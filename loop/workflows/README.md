@@ -262,7 +262,7 @@ merge waits for none. A ticket may still ask for a proof of its own, on your car
 request what is worth proving.
 
 `loop-night-watch` looks every quarter of an hour, and starts one `loop-night` run for each night that ended,
-which is the night's page under Workflows. That run finds the night on Aristotle by the name its job gave it.
+one at a time for a project and the oldest first, which is the night's page under Workflows. That run finds the night on Aristotle by the name its job gave it.
 
 - **What it says.** How many properties were proved, refuted, or left without a result; or why the night didn't
   finish, as far as the exit code or Aristotle says. It never says that there are no faults. A night that
