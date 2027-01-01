@@ -313,6 +313,7 @@ import {
   subagentThreadTitle,
 } from "@t3tools/provider-core/server/subagentProjection";
 import {
+  BOXED_CLAUDE,
   CLAUDE_DEFAULT_INSTANCE_ID,
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
@@ -515,9 +516,6 @@ const CLAUDE_ROOT_REFUSAL =
   "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
 // Claude Code's answer to a --resume whose session store is gone, as a result error and on stderr.
 const CLAUDE_CONVERSATION_NOT_FOUND = "No conversation found with session ID:";
-// The program a boxed instance runs Claude Code through (loop/boxes). Claude's home is in the box,
-// where the server cannot read it.
-export const BOXED_CLAUDE = "loop-box-claude";
 // A boxed dispatcher's session lasts for months, and every request of every wake reads all of it.
 // Unless the owner chose a window, this keeps that at about the cost of a recap at each wake.
 const BOXED_DISPATCHER_COMPACT_WINDOW = "125000";

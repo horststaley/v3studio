@@ -43,6 +43,10 @@ import { isProcessAlive } from "../../serverRuntimeState.ts";
 import type * as PortScanner from "../../preview/PortScanner.ts";
 import type * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 
+// The program a boxed instance runs Claude Code through (loop/boxes). Claude's home is in the box,
+// where the server cannot read it.
+export const BOXED_CLAUDE = "loop-box-claude";
+
 export const CLAUDE_PROVIDER = ProviderDriverKind.make("claudeAgent");
 /** The query exited before the turn attached, so the prompt was never offered. */
 export const CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL =

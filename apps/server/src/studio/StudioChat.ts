@@ -12,7 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as Semaphore from "effect/Semaphore";
 
-import { BOXED_CLAUDE } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
+import { BOXED_CLAUDE } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
