@@ -81,7 +81,8 @@ const UNLISTED = "its open questions can't be told";
 const OVERTAKEN = "a later proof went into its Aristotle project since";
 const PASSED = `it was paused, and ${OVERTAKEN}`;
 const MIXED = `${OVERTAKEN}, so its own properties can't be told`;
-const RESTATED = `${OVERTAKEN}, so what its properties state is as they read now`;
+const NOW = "what its properties state is as they read now";
+const RESTATED = `${OVERTAKEN}, so ${NOW}`;
 const REWORDED = "a property given without its words reads otherwise on Aristotle by now";
 
 type Kept = ProofRecord & { readonly runId: string };
@@ -103,7 +104,10 @@ const standing = (
     case "other":
       return {
         state: "not known",
-        why: `it isn't a proof of this version: ${record.why ?? "Aristotle doesn't show its files"}`,
+        why:
+          record.why === aristotle.UNREAD
+            ? "whether it is a proof of this version can't be told, as Aristotle's CLI couldn't read its files back"
+            : `it isn't a proof of this version: ${record.why ?? "Aristotle doesn't show its files"}`,
       };
     case "lost":
       return { state: "not known", ...(record.why === undefined ? {} : { why: record.why }) };
@@ -186,7 +190,11 @@ const shown = Effect.fn("shown")(function* (
       ? REOPENED
       : undefined,
     unread ? (followed ? MIXED : UNREAD) : undefined,
-    followed && seen === null && worded.includes(true) ? RESTATED : undefined,
+    followed && seen === null && worded.includes(true)
+      ? stands.why === PASSED
+        ? NOW
+        : RESTATED
+      : undefined,
     whole && worded.includes(false) ? (stated === null ? UNWORDED : REWORDED) : undefined,
     result !== undefined && result.left === undefined ? UNLISTED : undefined,
   ]

@@ -376,26 +376,31 @@ describe("a dispatcher's look at its project's proofs", () => {
     ]);
     // Nor is one that was paused said to have ended.
     const [paused] = await look(
-      ([on]) => ({
+      ([on], [marks]) => ({
         "project-1": {
           "run-1": {
             "proof/1": record({
               state: "ended",
               on: on!,
-              result: { ...left, status: "PAUSED", left: [] },
+              result: {
+                ...left,
+                status: "PAUSED",
+                left: [],
+                properties: [{ ...marks![0]!, name: "push_in_bounds", outcome: "proved", why: "" }],
+              },
             }),
           },
           "run-2": { "proof/1": record({ on: on!, at: "2026-12-20T11:00:00.000Z" }) },
         },
       }),
       [{ runId: "run-1" }],
-      script,
+      [{ result: RESULT }],
       { conversation: "new" },
     );
     expect(given(paused).proofs).toMatchObject([
       {
         state: "not known",
-        why: "it was paused, and a later proof went into its Aristotle project since",
+        why: "it was paused, and a later proof went into its Aristotle project since; what its properties state is as they read now",
       },
     ]);
     expect(given(paused).proofs[0]).not.toHaveProperty("ended");
@@ -546,6 +551,31 @@ describe("a dispatcher's look at its project's proofs", () => {
     ]);
     expect(given(changed).proofs[0]!["properties"]).toEqual([
       { name: "push_in_bounds", result: "proved" },
+    ]);
+  });
+
+  it("tells a proof of another version from one whose files couldn't be read back", async () => {
+    const other = (why: string) => ({ "proof/1": record({ state: "other", why }) });
+    const [older, unread] = await look(
+      () => ({
+        "project-1": {
+          "run-1": other("Aristotle's project has no src/ring.c"),
+          "run-2": other(aristotle.UNREAD),
+        },
+      }),
+      [{ runId: "run-1" }, { runId: "run-2" }],
+    );
+    expect(given(older).proofs).toMatchObject([
+      {
+        state: "not known",
+        why: "it isn't a proof of this version: Aristotle's project has no src/ring.c",
+      },
+    ]);
+    expect(given(unread).proofs).toMatchObject([
+      {
+        state: "not known",
+        why: "whether it is a proof of this version can't be told, as Aristotle's CLI couldn't read its files back",
+      },
     ]);
   });
 
