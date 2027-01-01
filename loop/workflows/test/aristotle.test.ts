@@ -397,11 +397,25 @@ describe("Aristotle's CLI, as the client reads it", () => {
 
   it.live("can't tell from a refusal for credits that followed a try which may have gone in", () =>
     Effect.gen(function* () {
-      const { sent } = yield* sending([], {
-        outOfCredits: { sends: 1, again: true },
-        conversation: "new",
+      const refusedAfter = (again: string) =>
+        Effect.map(
+          sending([], { outOfCredits: { sends: 1, again }, conversation: "new" }),
+          ({ sent }) => sent,
+        );
+      expect(yield* refusedAfter("ReadTimeout on POST /projects")).toMatchObject({
+        state: "unknown",
+        said: expect.stringContaining("credits"),
       });
-      expect(sent).toMatchObject({ state: "unknown", said: expect.stringContaining("credits") });
+      // A read or an upload starts nothing, however often it is made.
+      for (const harmless of [
+        "429 on GET /project/p-1: Too many",
+        "ReadTimeout on POST /uploads",
+      ]) {
+        expect(yield* refusedAfter(harmless)).toMatchObject({
+          state: "refused",
+          short: "organization",
+        });
+      }
     }),
   );
 

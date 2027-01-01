@@ -226,12 +226,13 @@ maintainer could get wrong:
   owner when it can't tell. A conversation project keeps one task id, so its result counts only
   once `last_updated_at` moves past the last proof's.
 - "It never started" is said only of a send refused for credits, or of a new project that Aristotle,
-  asked after every look, says it doesn't have. The owner is then asked "Try again" or "Go on without
-  it", and a try looks once more before it sends. Exit 4 alone isn't that answer, as a proxy's refusal
-  has it too, nor is exit 6 alone a refusal for credits, as a rate limit has it: `lib/aristotle.ts` goes
-  by the CLI's words. An account of conversation projects names a project only after it makes it, so a
-  new one there without the loop's name also leaves it open. Whatever can't be told keeps the question
-  whether to send again, as does a prompt sent into an existing project.
+  asked after every look, says it doesn't have. The owner is then asked "Try again" or "Go on
+  without it"; of a project it didn't have, a try looks once more before it sends. Exit 4 alone
+  isn't that answer, as a proxy's refusal has it too, nor is exit 6 alone a refusal for credits, as
+  a rate limit has it: `lib/aristotle.ts` goes by the CLI's words. An account of conversation
+  projects names a project only after it makes it, so a new one there without the loop's name also
+  leaves it open. Whatever can't be told keeps the question whether to send again, as does a prompt
+  sent into an existing project.
 - An answer to a question sets a finished proof of a conversation project going again, for more
   credits, on a copy of the code that reaches no pull request. So a finished proof counts as
   finished whatever it left unanswered, and each answer goes only after a look, in the same step,
@@ -557,14 +558,15 @@ but its thread lasts between wakes. A file an earlier version kept in the store,
 in it, to move there unless the file is there already.
 
 Its `proofs` in `t3_workflow` reads how the project's proofs on Aristotle stand: going, paused and why,
-ended or never started, each property with its words, result and reason, the open questions, and whether
-credits are left. Each ticket's run keeps where its proofs went (`lib/proofRecords.ts`), under its V3 Studio
-project, and keeps that once it ended. The server starts a `loop-dispatcher-proofs` run for the calling
-thread's project, which reads those records and asks Aristotle with the loop's login, on the server. So
-the key reaches no box, the dispatcher names no project, and nothing there is started, answered or
-stopped. A proof that ended before runs kept this isn't listed. What a run took as a proof's result
-stands, and isn't asked about again, but for a paused one and a conversation project's that left a
-question: either may have gone on since.
+ended, never started, or not known and why; and whether credits are left. Without a `runId` it gives
+the latest in brief, with how many properties came out how; with one, that run's alone, each property
+with its words, result and reason, and the open questions. Each ticket's run keeps where its proofs
+went (`lib/proofRecords.ts`), under its V3 Studio project, and keeps that once it ended. The server
+starts a `loop-dispatcher-proofs` run for the calling thread's project, which reads those records and
+asks Aristotle with the loop's login, on the server. So the key reaches no box, the dispatcher names no
+project, and nothing there is started, answered or stopped. A proof that ended before runs kept this
+isn't listed. What a run took as a proof's result stands, and isn't asked about again, but for a paused
+one and a conversation project's that left a question: either may have gone on since.
 
 In `t3_workflow` it also lists, reads, resumes and cancels its own project's runs, and lists their open
 questions: the runs about the project's tickets, and those it started for itself, such as a card, a

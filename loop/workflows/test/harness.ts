@@ -307,12 +307,12 @@ export interface Scenario {
     readonly unnamed?: boolean;
     /**
      * So many first sends are refused for credits (exit 6), the organization's or the `member`'s
-     * budget; `again` once the CLI had sent the request a second time.
+     * budget; `again` what the CLI had repeated a request after.
      */
     readonly outOfCredits?: {
       readonly sends: number;
       readonly scope?: "member";
-      readonly again?: boolean;
+      readonly again?: string;
     };
     /** What `balance` says: none left, as a number or to an account that may not see it, or nothing. */
     readonly credits?: "none" | "restricted" | "unread";

@@ -346,6 +346,15 @@ describe("a dispatcher's look at its project's proofs", () => {
       script,
       { conversation: "new" },
     );
+    // One that ended and then can't be asked about what it left says so too.
+    const [done] = await look(
+      ([on]) => ({ "project-1": { "run-1": { "proof/1": record({ on: on! }) } } }),
+      [{ runId: "run-1" }],
+      [{ result: RESULT }],
+      { looks: "unasked" },
+    );
+    expect(given(done).proofs).toMatchObject([{ state: "ended", why }]);
+    expect(given(done).proofs[0]).not.toHaveProperty("questions");
     for (const run of [unlisted, mixed]) {
       expect(given(run).proofs).toMatchObject([{ state: "going", why }]);
       expect(given(run).proofs[0]).not.toHaveProperty("questions");

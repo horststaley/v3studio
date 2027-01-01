@@ -150,8 +150,8 @@ const NO_CREDITS = /\bcan buy credits (?:at|for)\b/;
 const NO_BUDGET = /\bYou reached your monthly credit budget\b/;
 /** That Aristotle answered, and has no project by the name or id looked for. */
 const NO_PROJECT = /^(?:ERROR - )?No project (?:is named|has the id prefix or name) '/m;
-/** The CLI's warning as it sends a request again, whose first try may have gone in. */
-const SENT_AGAIN = /^Retrying in /m;
+/** The CLI's warning as it repeats a request that may start something: not a read, nor an upload. */
+const SENT_AGAIN = /^Retrying in (?!\S+ s after \S+ on (?:GET |POST \/uploads\b))/m;
 
 const cut = (text: string, max: number) =>
   text.length <= max ? text : `${startOf(text, max - 1)}…`;
@@ -243,7 +243,7 @@ const firstSaid = (exit: Exit, reply: Record<string, unknown> | undefined) => {
 };
 
 /** Whose credits `words` of the CLI say ran out, if they do. */
-const shortIn = (words: string): Short | undefined =>
+export const shortIn = (words: string): Short | undefined =>
   NO_BUDGET.test(words) ? "member" : NO_CREDITS.test(words) ? "organization" : undefined;
 
 const failure = (what: string, exit: Exit) => {

@@ -504,7 +504,7 @@ it.effect("gives a dispatcher its own project's proofs, by a run that names it",
       ["loop-dispatcher-proofs", { projectId: OWN, runId: "ticket" }, subject],
     ];
     expect(started).toEqual(looks);
-    // Another project's run, and a project named in the call, which no parameter takes.
+    // Another project's run is refused; no parameter names a project.
     expect(yield* ask({ action: "proofs", runId: "other" })).toMatchObject({
       code: "invalid_request",
       message: expect.stringContaining("not one of your project's"),

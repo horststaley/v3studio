@@ -123,7 +123,7 @@ const standing = (
               state: "paused",
               why: live.paused === null ? "Aristotle didn't say why" : PAUSED[live.paused],
             }
-          : { state: live.stands, ...(live.unlisted ? { why: UNLISTED } : {}) };
+          : { state: live.stands };
   }
 };
 
@@ -147,7 +147,10 @@ const shown = Effect.fn("shown")(function* (
     config === undefined || on === undefined || !open
       ? null
       : yield* aristotle.liveNow(config, on.project, on.task, on.before);
-  const now = standing(record, live, later);
+  const stands = standing(record, live, later);
+  const why = [stands.why, live?.unlisted === true ? UNLISTED : undefined]
+    .filter((each) => each !== undefined)
+    .join("; ");
   const result = live !== null && live.stands !== "unknown" ? live.result : record.result;
   const stated =
     config === undefined || on === undefined || result === undefined || !whole
@@ -171,8 +174,9 @@ const shown = Effect.fn("shown")(function* (
     of: record.purpose === "spec" ? "base branch" : "pull request",
     head: record.head,
     files: record.files,
-    ...now,
-    ...(now.state === "ended" && result !== undefined ? { ended: result.status } : {}),
+    state: stands.state,
+    ...(why === "" ? {} : { why }),
+    ...(stands.state === "ended" && result !== undefined ? { ended: result.status } : {}),
     ...(page === null ? {} : { page }),
     ...(found === "" ? {} : { found }),
     ...(result === undefined || !whole

@@ -1606,6 +1606,24 @@ describe("proving a PR with Aristotle", () => {
       ]);
     });
 
+    it("goes by what the send said for whose credits ran out", async () => {
+      const ended = await start(
+        {
+          outOfCredits: { sends: 1, scope: "member", again: "ReadTimeout on POST /projects" },
+          conversation: "new",
+          credits: "none",
+        },
+        { "proof/1/absent": "Go on without it" },
+      );
+      expect(ended.run.status).toBe("completed");
+      expect(result(ended, "proof/1/start/look/3")?.result).toMatchObject({
+        state: "absent",
+        short: "member",
+      });
+      expect(asked(ended.world, "proof/1/absent").title).toContain("monthly credit budget");
+      expect(merge(ended)).toContain("monthly credit budget");
+    });
+
     it("isn't said of one Aristotle can't be asked about", async () => {
       const unasked = await start(
         { dropSubmits: 1, lookupBlocked: true },

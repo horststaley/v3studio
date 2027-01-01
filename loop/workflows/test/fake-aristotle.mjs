@@ -307,7 +307,9 @@ if (
       error: `${why} No run was started, so it is safe to submit it again.`,
     });
   } else {
-    if (wanting.again === true) process.stderr.write("Retrying in 1.2 s after a timeout\n");
+    if (wanting.again !== undefined) {
+      process.stderr.write(`Retrying in 1.2 s after ${wanting.again}\n`);
+    }
     process.stderr.write(`ERROR - ${why}\n`);
   }
   process.exit(6);

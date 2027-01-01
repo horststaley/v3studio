@@ -499,6 +499,12 @@ const noteStart = (
 
 const NOT_STARTED = "Aristotle didn't start it";
 
+/** What a look found, going by what the CLI `said` of the send for whose credits ran out. */
+const withSaid = (found: aristotle.Started, said: string | undefined): aristotle.Started => {
+  const short = said === undefined ? undefined : aristotle.shortIn(said);
+  return found.state === "absent" && short !== undefined ? { ...found, short } : found;
+};
+
 /** Why a proof surely didn't start, where trying again may help; undefined for any other start. */
 const whyNot = (started: typeof ProofStarted.Type) =>
   started.state !== "absent" && started.state !== "refused"
@@ -854,7 +860,7 @@ const send = Effect.fn("send")(function* (
             });
       if (sent.state === "refused") yield* unmark;
       if (sent.state !== "unknown") return sent;
-      const now = yield* found();
+      const now = withSaid(yield* found(), sent.said);
       // What the CLI said of the send is all that tells why it failed.
       return now.state === "started" || sent.said === undefined ? now : { ...now, said: sent.said };
     }),
@@ -1246,7 +1252,11 @@ const runs = Effect.fn("runs")(function* (
           returns: ProofStarted,
           label: { title: "Looking for it on Aristotle", ...asks },
         },
-        starting(to, { settled: look === looks, again }, lookFor(ctx, job, stepName, to)),
+        starting(
+          to,
+          { settled: look === looks, again },
+          Effect.map(lookFor(ctx, job, stepName, to), (found) => withSaid(found, said)),
+        ),
       );
     }
     return { started, said };
@@ -1329,7 +1339,11 @@ const runs = Effect.fn("runs")(function* (
           returns: ProofStarted,
           label: { title: "Looking for it on Aristotle once more", ...asks },
         },
-        starting(plan, { settled: true, again: false }, lookFor(ctx, job, startName, plan)),
+        starting(
+          plan,
+          { settled: true, again: false },
+          Effect.map(lookFor(ctx, job, startName, plan), (found) => withSaid(found, tried.said)),
+        ),
       );
       if (started.state !== "absent") break;
     }
