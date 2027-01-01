@@ -1,4 +1,5 @@
 import {
+  EnvironmentId,
   TurnItemId,
   NodeId,
   MessageId,
@@ -16,6 +17,10 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
+import {
+  AGENT_MESSAGE_ID_PREFIX,
+  DISPATCHER_WORKFLOW,
+} from "@t3tools/shared/orchestrationV2ManualContinuation";
 import {
   usageLimitBlockedRun,
   usageLimitNoticeResetAt,
@@ -272,6 +277,28 @@ describe("thread execution presentation", () => {
     expect(deriveResumableRunId(workspaceMissing, deriveThreadRuntime(workspaceMissing))).toBe(
       failed.id,
     );
+    // A dispatcher's wake is sent again by its workflow, so resuming it would tell its news twice.
+    const wake = {
+      ...workspaceMissing,
+      thread: {
+        ...v2Projection.thread,
+        workflowRun: {
+          environmentId: EnvironmentId.make("environment"),
+          runId: "run",
+          workflow: DISPATCHER_WORKFLOW,
+          step: "wake/1",
+          role: "dispatcher" as const,
+        },
+      },
+      runs: [
+        {
+          ...failed,
+          userMessageId: MessageId.make(`${AGENT_MESSAGE_ID_PREFIX}wake`),
+          promptNeverSent: true as const,
+        },
+      ],
+    };
+    expect(deriveResumableRunId(wake, deriveThreadRuntime(wake))).toBeNull();
   });
 
   it("keeps live activity attached to an executing run when a newer run is queued", () => {

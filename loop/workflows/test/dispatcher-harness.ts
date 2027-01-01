@@ -131,6 +131,8 @@ export const world = (
     readonly stopped?: ReadonlySet<string>;
     /** Steps whose turn fails once it has started, with this detail. */
     readonly failed?: ReadonlyMap<string, string>;
+    /** Steps whose turn fails before it starts, as after a sign-in that outlasted its wait. */
+    readonly neverStarted?: ReadonlySet<string>;
     /** How long the project's questions wait for the owner. */
     readonly questionsWait?: string;
     /** Steps the server refuses outright, as it does a thread that was archived. */
@@ -252,6 +254,15 @@ export const world = (
     result: Effect.fn("test.agents.result")(function* (input) {
       const step = stepOfTurn.get(input.turnId) ?? "";
       const failure = failed.get(step);
+      if (options.neverStarted?.has(step)) {
+        return yield* Effect.succeed({
+          ending: "failed" as const,
+          detail: "failed: This provider's sign-in was still changing after 15 minutes.",
+          reply: "",
+          signInChanging: true,
+          neverStarted: true,
+        });
+      }
       const ended = failure !== undefined ? "failed" : stopped.has(step) ? "stopped" : "completed";
       return yield* Effect.succeed({
         ending: ended as "completed" | "failed" | "stopped",

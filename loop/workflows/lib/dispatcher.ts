@@ -524,11 +524,14 @@ export const dispatcherWorkflow = (
        */
       const freshThread = Effect.fn("freshThread")(function* (stepName: string) {
         const tried = yield* agent.try(stepName, fresh);
+        unread = tried.outcome !== "done" && tried.neverStarted === true;
         return tried.outcome === "done" ? tried.thread.threadId : tried.thread?.threadId;
       });
 
       // Every message into the thread, the first brief too, waits for the hourly cap and counts.
       let opened: string | undefined;
+      /** Whether the brief is in the thread, but its turn never started, so no agent read it. */
+      let unread = false;
       if (earlier.thread === null) {
         yield* underCap("thread");
         const now = yield* stillHere("thread/still");
@@ -554,6 +557,7 @@ export const dispatcherWorkflow = (
           // A turn that started took the thread, even one that then failed or was stopped.
           if (tried.outcome === "done" || tried.thread !== undefined) {
             went = tried.thread?.threadId;
+            unread = tried.outcome !== "done" && tried.neverStarted === true;
             break;
           }
           if (!BUSY.test(tried.reason)) break;
@@ -588,6 +592,12 @@ export const dispatcherWorkflow = (
           })),
         ),
       );
+
+      // The next run goes on in the kept thread, and sends the brief again.
+      if (unread) {
+        yield* sleep("thread/rest", "1 hour");
+        return { threadId, ended: "not taken" as const };
+      }
 
       // Whether the last batch left events queued: the next takes them without a nudge.
       let more = false;
@@ -687,16 +697,17 @@ export const dispatcherWorkflow = (
             label: { title: "Waking the dispatcher", ...kept },
           });
           // A turn that started, then failed or was stopped, left the message in the thread: it
-          // isn't sent again, whatever its failure says.
+          // isn't sent again, whatever its failure says. One that never started told it to no one.
           if (tried.outcome === "done") reply = tried.value;
+          if (tried.outcome !== "done" && tried.neverStarted === true) break;
           if (tried.outcome === "done" || tried.thread !== undefined) delivered = true;
           else if (BUSY.test(tried.reason)) yield* sleep(`wake/${n}/${k}/busy`, "1 minute");
           else break;
         }
         if (dropped) continue;
-        // A thread that took no wake (busy all day, archived, deleted) ends the run after an
-        // hour's rest. Its events stay queued: the next run goes on in the thread, or starts a
-        // new one, and tells them there. Nothing pauses here: a paused wake whose turn was then
+        // A thread that took no wake (busy all day, archived, deleted, or whose turn never
+        // started) ends the run after an hour's rest. Its events stay queued: the next run goes on
+        // in the thread, or starts a new one, and tells them there. Nothing pauses here: a paused wake whose turn was then
         // stopped could be sent again by the run that replaces it.
         if (!delivered) {
           yield* sleep(`wake/${n}/rest`, "1 hour");

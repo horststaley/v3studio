@@ -11,6 +11,7 @@ import * as Scope from "effect/Scope";
 import * as ModelManifest from "../provider/ModelManifest.ts";
 import { brokenRuntimeError } from "../provider/providerCompatibility.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import { isSignInChanging, sharingSignIn } from "../provider/sharedSignIn.ts";
 import { ProviderAdapterDriverCreateError } from "@t3tools/provider-core/server/adapterDriver";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -105,25 +106,13 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
                     if (refused) return yield* refused;
                   }
                   if (!auth) return yield* adapter.openSession(input);
-                  const binding = auth.credentialBinding;
-                  const related = binding
-                    ? (yield* instances.listInstances).filter(
-                        (instance) =>
-                          instance.auth?.credentialBinding?.key === binding.key &&
-                          instance.auth.credentialBinding.owner === binding.owner,
-                      )
-                    : [instance];
-                  for (const instance of related) {
-                    if (
-                      instance.auth?.isChangingCredentials &&
-                      (yield* instance.auth.isChangingCredentials)
-                    )
-                      return yield* new ProviderSetupError({
-                        instanceId,
-                        operation: "session",
-                        detail: "This provider's sign-in is changing. Try again after it finishes.",
-                      });
-                  }
+                  const related = sharingSignIn(instance, yield* instances.listInstances);
+                  if (yield* isSignInChanging(related))
+                    return yield* new ProviderSetupError({
+                      instanceId,
+                      operation: "session",
+                      detail: "This provider's sign-in is changing. Try again after it finishes.",
+                    });
                   let admitted: Effect.Effect<
                     ProviderAdapter.ProviderAdapterSessionRuntime,
                     ProviderAdapter.ProviderAdapterError | ProviderSetupError,

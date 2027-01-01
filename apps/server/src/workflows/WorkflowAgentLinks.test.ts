@@ -1,3 +1,4 @@
+import { SIGN_IN_CHANGING_ERROR_MESSAGE } from "@t3tools/contracts/orchestrationV2";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
@@ -661,10 +662,14 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
   }),
 );
 
-it.effect("a turn that failed there reports the turn's error, not only its status", () =>
+it.effect.each([
+  { error: "Codex exited with code 1: connection reset", signInChanging: undefined },
+  // Waited out there already, so the step isn't tried again at once.
+  { error: SIGN_IN_CHANGING_ERROR_MESSAGE, signInChanging: true },
+])("a turn that failed there reports the turn's error: $error", ({ error, signInChanging }) =>
   Effect.gen(function* () {
     const failure = {
-      ...assistant(2, "turn-1", "Codex exited with code 1: connection reset"),
+      ...assistant(2, "turn-1", error),
       itemId: "item-error",
       creationSource: "server",
       type: "error",
@@ -682,7 +687,9 @@ it.effect("a turn that failed there reports the turn's error, not only its statu
       there.layer,
     );
     assert.equal(result.ending, "failed");
-    assert.match(result.detail, /^failed: .*Codex exited with code 1: connection reset/);
+    assert.match(result.detail, /^failed: /);
+    assert.include(result.detail, error);
+    assert.equal(result.signInChanging, signInChanging);
 
     // The error comes with the status read: ending the step costs no extra call.
     assert.equal(there.calls.filter((call) => call.tool === "t3_thread_read").length, 1);
