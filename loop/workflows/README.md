@@ -206,6 +206,10 @@ maintainer could get wrong:
   server's environment reaches the CLI's arguments, a step's result or a box.
 - Files and text shaped like a secret or a credential are refused by name before anything goes
   out, and the CLI's dry run must list exactly the files the run fetched at the reviewed head.
+- A listed file that is only of a kind Aristotle doesn't take, such as a Markdown file, is left out
+  and the rest goes. The card, the run's page and the prompt name it. Anything else wrong with one
+  file still refuses the whole list, and where the ticket asked for the proof, the merge question
+  says why.
 - The loop never stops, resumes or continues an Aristotle run on its own. Each run takes the
   owner's yes; going on past the wait leaves the run going.
 - For files whose folder names no Aristotle project (below), a later proof of the run continues the
