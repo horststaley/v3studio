@@ -12,6 +12,8 @@ project's dispatcher look at what it found ("Each night", in the [loop's guide](
   A start by hand can name a commit to review from; its pass doesn't count as a night that passed.
 - **It is red for more than one reason.** Exit code 1: Aristotle refuted a property, or stopped with a question. Any
   other code: the review didn't finish. "No new commits since … failed": nothing ran, and what that night found stands.
+- **Code 8 is its time limit.** GitHub's log then counts nothing as refuted. V3 Studio reads from Aristotle what it had
+  refuted by then, and says that Aristotle hadn't checked it.
 - **After a fault, every later night with new commits reviews the same code again,** until one passes. Before any night
   has passed, each one starts where the first did. A night run again that fails takes back the passes at its commit and
   after it.

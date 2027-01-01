@@ -186,6 +186,7 @@ describe("a digest's facts", () => {
     );
     for (const one of [
       night("completed", "1 new fault. Changed code: …"),
+      night("completed", "2 new possible faults. Changed code: …"),
       night("stopped", "The night didn't finish. …"),
     ]) {
       expect(factsOf({ ...quiet, nights: [one] })).toContain("**Aristotle's nights**");

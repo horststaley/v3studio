@@ -368,7 +368,7 @@ describe("what a night's job shows", () => {
   it.each([
     [6, { state: "short", code: 6 }],
     [3, { state: "short", code: 3 }],
-    [8, { state: "unfinished", why: "it ran out of time" }],
+    [8, { state: "short", code: 8 }],
     [5, { state: "unfinished", why: "its Aristotle key is missing or was refused" }],
   ] as const)("is the exit code %i alone when it didn't finish", (code, end) => {
     const ran = review(code, undefined, "An organization admin can buy credits at");
@@ -706,6 +706,36 @@ describe("reading Aristotle's nights", () => {
     for (let at = 0; at < 12; at++) expect(prompt).toContain(`"Ring.n${at}"`);
   });
 
+  it("tells all that a night out of time refuted in one message, as claims to check", async () => {
+    const s = await studio();
+    await s.w
+      .run(
+        Effect.gen(function* () {
+          yield* begun(s);
+          yield* s.w.serve(
+            Effect.gen(function* () {
+              // Two places in turn, as Aristotle lists them.
+              const found = Array.from({ length: 50 }, (_, at) =>
+                property(`Ring.n${at}`, "refuted", at % 2 === 0 ? "src/ring.rs" : "src/other.rs"),
+              );
+              yield* s.night(1, { how: 8, found, ended: "CANCELED" });
+              expect((yield* s.w.nights)[0]?.detail).toMatch(/^50 new possible faults\./);
+              yield* s.w.watch;
+            }),
+          );
+        }),
+      )
+      .finally(s.close);
+    expect(told(s)).toHaveLength(1);
+    const prompt = told(s)[0]?.prompt ?? "";
+    for (let at = 0; at < 50; at++) expect(prompt).toContain(`"Ring.n${at}"`);
+    expect(prompt).toContain("each is only a claim, which may be wrong. Here are 41 to 50. (41) ");
+    expect(prompt.lastIndexOf("loop/src/other.rs")).toBeLessThan(
+      prompt.indexOf("loop/src/ring.rs"),
+    );
+    expect(prompt.match(/propose one ticket for each cause/g)).toHaveLength(1);
+  });
+
   const standing = Effect.gen(function* () {
     const [kept] = yield* (yield* Workflows.Workflows).stored(keys.nightFaults("example"));
     return Object.keys((kept!.value as unknown as { readonly faults: object }).faults);
@@ -847,7 +877,7 @@ describe("reading Aristotle's nights", () => {
               const busy = { budget_failure_reason_name: "TRIAL_CREDIT_CONCURRENCY_LIMIT" };
               yield* s.night(10, { how: 3, found: [], ended: "OUT_OF_BUDGET", task: busy });
               yield* s.night(3, { how: 6 });
-              yield* s.night(4, { how: 8 });
+              yield* s.night(4, { how: 8, found: PROVED, ended: "CANCELED" });
               yield* s.night(5, { how: 0, found: PROVED, named: 2 });
               yield* s.night(6, { how: 1 });
               // Aristotle ended well, and stated nothing of the code.
@@ -912,6 +942,15 @@ describe("reading Aristotle's nights", () => {
               yield* s.night(5, { how: 1, found: set, ended: "FAILED" });
               expect(yield* last).toBe(
                 "stopped: 1 new fault. Changed code: 1 refuted, and the rest not checked, as its run failed on Aristotle",
+              );
+              // A night that the time budget cut: the job cancelled its run, and nothing in it was checked.
+              const cut = {
+                found: [property("Cut.a", "refuted", "src/cut.rs")],
+                ended: "CANCELED",
+              };
+              yield* s.night(7, { how: 8, ...cut });
+              expect(yield* last).toBe(
+                "stopped: 1 new possible fault. Changed code: 1 refuted, which Aristotle didn't confirm, and the rest not checked, as it ran out of time",
               );
               // Nor is a proxy's refusal Aristotle's word that it has none.
               s.change((state) => void (state.lookupBlocked = true));

@@ -34,8 +34,8 @@ export const Ended = Schema.Union([
   Schema.Struct({ state: Schema.Literal("stands") }),
   Schema.Struct({ state: Schema.Literal("unfinished"), why: Schema.String }),
   /**
-   * It failed, with an exit code that leaves open why, or null where its log can't be read: Aristotle
-   * may say.
+   * It failed, with an exit code after which Aristotle may hold more, as why it did or what it refuted
+   * by then; null where its log can't be read.
    */
   Schema.Struct({ state: Schema.Literal("short"), code: Schema.NullOr(Schema.Number) }),
   Schema.Struct({
@@ -56,8 +56,9 @@ const EXITS: Readonly<Record<number, string>> = {
   4: "something between GitHub and Aristotle refused it",
   5: "its Aristotle key is missing or was refused",
   7: "GitHub's job lost track of its run on Aristotle",
-  8: "it ran out of time",
 };
+/** What it exits with once its time budget is used up, having cancelled its run on Aristotle. */
+export const OUT_OF_TIME = 8;
 /** Why a job that ended otherwise didn't finish, by what GitHub calls it. */
 const ENDS: Readonly<Record<string, string>> = {
   cancelled: "its job was stopped on GitHub",

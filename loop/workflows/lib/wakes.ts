@@ -127,6 +127,11 @@ export const WakeEvent = Schema.Struct({
   /** For `night`: the faults Aristotle's nightly review found that no earlier message told of. */
   night: Schema.optional(
     Schema.Struct({
+      /** How many the night has to tell, over all its events, and which of them is this one's first. */
+      all: Schema.Number,
+      first: Schema.Number,
+      /** Whether Aristotle didn't check what it refuted, as its run was cut short. */
+      unsure: Schema.Boolean,
       faults: Schema.Array(
         Schema.Struct({
           name: Schema.String,
@@ -629,15 +634,21 @@ const reported = (lines: ReadonlyArray<string>) =>
     ? ""
     : ` Its report, as the project's own program wrote it: ${lines.map(quote).join(", ")}.`;
 
-const nightly = ({ faults }: NonNullable<WakeEvent["night"]>) =>
+const nightly = ({ faults, all, first, unsure }: NonNullable<WakeEvent["night"]>) =>
   [
-    ` refuted ${faults.length === 1 ? "a property" : `${faults.length} properties`} of the code on the base branch that you weren't told of.`,
+    ` refuted ${all === 1 ? "a property" : `${all} properties`} of the code on the base branch that you weren't told of.`,
+    unsure
+      ? " It was cut short before Aristotle checked them, so each is only a claim, which may be wrong."
+      : "",
+    faults.length === all ? "" : ` Here are ${first} to ${first + faults.length - 1}.`,
     ...faults.map(
       ({ name, at, states, why, before, near }, index) =>
-        ` (${index + 1}) ${quote(name)}${at === null ? "" : `, at ${quote(at)}`}${states === "" ? "" : `, says: ${quote(states)}`}.${why === "" ? "" : ` It doesn't hold: ${quote(why)}.`}${before.length === 0 ? "" : ` Found in that ${near === "file" ? "file before, maybe in another function" : "function before"}: ${before.map(quote).join(", ")}.`}`,
+        ` (${first + index}) ${quote(name)}${at === null ? "" : `, at ${quote(at)}`}${states === "" ? "" : `, says: ${quote(states)}`}.${why === "" ? "" : ` It doesn't hold: ${quote(why)}.`}${before.length === 0 ? "" : ` Found in that ${near === "file" ? "file before, maybe in another function" : "function before"}: ${before.map(quote).join(", ")}.`}`,
     ),
-    " Until a night passes, each one reviews the same code again and words what it finds anew, so first look at the project's open tickets and your own open proposals: where one covers a fault, or it is one found before in other words, propose nothing for it. Then read the code; the run's steps have more of each. For each other fault that is real, propose a ticket, one for each cause. The card only the owner sees, but a ticket and its pull request may be public: in the ticket say what is wrong and where, and that it is a fault Aristotle's nightly review found, but not how to set it off, and put there no link to Aristotle, no id of its projects and no account's name. Once its run is going, send its builder how to set the fault off as a message, which stays here.",
   ].join("");
+/** What the dispatcher does about a night's faults: once in a message, however many events tell them. */
+const NIGHTLY =
+  "What to do about what a nightly review refuted: until a night passes, each one reviews the same code again and words what it finds anew, so first look at the project's open tickets and your own open proposals: where one covers a fault, or it is one found before in other words, propose nothing for it. Then read the code, and judge by it whether each is real; the run's steps say more of the first few. Several often have one cause: propose one ticket for each cause that is real, not one for each property. The card only the owner sees, but a ticket and its pull request may be public: in the ticket say what is wrong and where, and that it is a fault Aristotle's nightly review found, but not how to set it off, and put there no link to Aristotle, no id of its projects and no account's name. Once its run is going, send its builder how to set the fault off as a message, which stays here.";
 
 const WROTE: Record<Waiting["from"]["kind"], string> = {
   thread: "The agent of another thread",
@@ -733,6 +744,7 @@ export const wakeText = (
     "",
     ...events.map((event, index) => `${index + 1}. ${line(event)}`),
     "",
+    ...(events.some(({ kind }) => kind === "night") ? [NIGHTLY, ""] : []),
     `Runs going: ${now.going} of ${now.number}.`,
     "",
     WHEN_TO_WRITE,

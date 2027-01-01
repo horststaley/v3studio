@@ -4,7 +4,7 @@
 import type { Elsewhere } from "./aristotle.ts";
 import type { ListedRun } from "./github.ts";
 import { functionAt } from "./functionAt.ts";
-import { type Ended, type Part, PARTS } from "./nightFile.ts";
+import { type Ended, OUT_OF_TIME, type Part, PARTS } from "./nightFile.ts";
 import { listing } from "./proof.ts";
 
 /** A property Aristotle refuted, and where the code it is about stands in the repository. */
@@ -34,6 +34,8 @@ export const Came = Schema.Union([
     asks: Schema.Boolean,
     /** Why it broke off after what it refuted, if it did: then nothing else of it counts. */
     cut: Schema.NullOr(Schema.String),
+    /** Whether that was before Aristotle checked what it refuted, so that any of it may be wrong. */
+    unsure: Schema.Boolean,
     /** Aristotle's own words on the run. */
     summary: Schema.String,
   }),
@@ -50,13 +52,17 @@ const SHORT = {
   cancelled: "its run was cancelled on Aristotle",
   paused: "its run is paused on Aristotle until you resume or cancel it",
 } as const;
+const RAN_OUT = "it ran out of time";
 /** Why a check whose program exited `code` didn't finish, as far as Aristotle says of its run. */
 export const shortWhy = (found: Elsewhere | undefined, code?: number | null) =>
-  found?.state === "short" && found.why !== null
-    ? SHORT[found.why]
-    : code === null
-      ? "its job failed, and its log can't be read"
-      : `it didn't finish${code === undefined ? "" : ` (exit code ${code})`}`;
+  // Aristotle only knows that its run was cancelled, which the job did.
+  code === OUT_OF_TIME
+    ? RAN_OUT
+    : found?.state === "short" && found.why !== null
+      ? SHORT[found.why]
+      : code === null
+        ? "its job failed, and its log can't be read"
+        : `it didn't finish${code === undefined ? "" : ` (exit code ${code})`}`;
 
 /** A path of Aristotle's, which starts from the folder it got, as the repository has it. */
 export const inFolder = (folder: string, file: string) =>
@@ -71,19 +77,20 @@ const lineOf = (text: string, anchor: string) => {
 };
 
 /**
- * What a check that finished came to, by what Aristotle holds of its run. `textOf` gives a file as it
- * was checked, and `folder` is the one the job sent.
+ * What a check came to that finished, or stopped short with something refuted, by what Aristotle holds
+ * of its run. `textOf` gives a file as it was checked, and `folder` is the one the job sent.
  */
 export const cameOf = (
-  ended: Ended & { readonly state: "finished" },
+  ended: Ended & { readonly state: "finished" | "short" },
   found: Exclude<Elsewhere, { readonly state: "unread" }>,
   textOf: (file: string) => string | undefined,
   folder: string,
 ): Came => {
   const unfinished = (why: string) => ({ state: "unfinished", why }) as const;
+  const { passed, counted } = ended.state === "finished" ? ended : { passed: false, counted: null };
   // A change with no code in it starts no run, and its job passes. So does one whose run stated no
   // property and didn't get its name, which GitHub's job doesn't tell apart.
-  if (found.state === "none" && ended.passed && ended.counted?.all === 0) {
+  if (found.state === "none" && passed && counted?.all === 0) {
     return { state: "no run" };
   }
   if (found.state === "none") {
@@ -112,10 +119,16 @@ export const cameOf = (
         states,
         why,
       };
+    })
+    // Those of one place together, as they often have one cause.
+    .toSorted((a, b) => {
+      const [one, other] = [placeOf(a), placeOf(b)];
+      return one < other ? -1 : one > other ? 1 : (a.line ?? 0) - (b.line ?? 0);
     });
-  if (faults.length < (ended.counted?.refuted ?? 0)) {
+  if (faults.length < (counted?.refuted ?? 0)) {
     return unfinished("Aristotle no longer holds all that the night refuted");
   }
+  const ranOut = ended.state === "short" && ended.code === OUT_OF_TIME;
   return {
     state: "checked",
     total: found.properties.length,
@@ -123,8 +136,12 @@ export const cameOf = (
     faults,
     asks:
       found.cut === null &&
-      (found.asks || (ended.counted?.errors ?? 0) > 0 || (!ended.passed && faults.length === 0)),
-    cut: found.cut === null ? null : SHORT[found.cut],
+      (found.asks || (counted?.errors ?? 0) > 0 || (!passed && faults.length === 0)),
+    cut: found.cut === null ? null : ranOut ? RAN_OUT : SHORT[found.cut],
+    // As the CLI has it, what a run refuted counts if it failed or someone cancelled it, but not if the
+    // job cancelled it, out of time. Without that exit code or 1, no one can say which of them did.
+    unsure:
+      found.cut !== null && (ranOut || (ended.state === "short" && found.cut === "cancelled")),
     summary: found.summary,
   };
 };
@@ -247,7 +264,7 @@ export const partText = (part: Part, came: Came) => {
       return `${name}: not checked, as ${came.why}`;
     case "checked": {
       if (came.cut !== null) {
-        return `${name}: ${came.faults.length} refuted, and the rest not checked, as ${came.cut}`;
+        return `${name}: ${came.faults.length} refuted${came.unsure ? ", which Aristotle didn't confirm" : ""}, and the rest not checked, as ${came.cut}`;
       }
       const open = came.total - came.proved - came.faults.length;
       const counts = listing([
@@ -270,12 +287,18 @@ export const isWhole = (night: Night) =>
     );
   });
 
+/** Whether what a night refuted may be wrong, as Aristotle didn't check it. */
+export const isUnsure = (night: Night) =>
+  PARTS.some((part) => {
+    const came = night[part];
+    return came.state === "checked" && came.unsure;
+  });
+
 const headOf = (night: Night, faults: number, fresh: number, late: boolean) => {
-  if (faults > 0 && late) {
-    return `${faults} fault${faults === 1 ? "" : "s"} in code that a newer night reviewed`;
-  }
+  const named = `${isUnsure(night) ? "possible " : ""}fault${faults === 1 ? "" : "s"}`;
+  if (faults > 0 && late) return `${faults} ${named} in code that a newer night reviewed`;
   if (faults > 0) {
-    const all = `${faults} ${fresh === faults ? "new " : ""}fault${faults === 1 ? "" : "s"}`;
+    const all = `${faults} ${fresh === faults ? "new " : ""}${named}`;
     if (fresh === faults) return all;
     const where = faults === 1 ? "at a place known before" : "all at places known before";
     return fresh === 0 ? `${all}, ${where}` : `${all}, ${fresh} of them new`;
@@ -298,7 +321,8 @@ export const nightText = (night: Night, faults: number, fresh: number, late = fa
 
 /** Whether an ended night is news by itself: it found a fault, or didn't finish or get read. */
 export const isNews = (run: { readonly status: string; readonly detail: string | null }) =>
-  ["stopped", "cancelled"].includes(run.status) || /^\d+ (?:new )?fault/.test(run.detail ?? "");
+  ["stopped", "cancelled"].includes(run.status) ||
+  /^\d+ (?:new )?(?:possible )?fault/.test(run.detail ?? "");
 
 /** Where a fault is, as `push in src/ring.rs:12`. */
 export const whereText = ({ file, line, within }: Omit<Fault, "name" | "states" | "why">) =>

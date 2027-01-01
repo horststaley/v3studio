@@ -39,7 +39,7 @@ describe("a dispatcher's run, in words", () => {
       "GEN-249's reviews are in",
     );
     const fault = { name: "a", at: null, states: "", why: "", before: [], near: "file" } as const;
-    expect(why("night", { night: { faults: [fault] } })).toBe(
+    expect(why("night", { night: { all: 1, first: 1, unsure: false, faults: [fault] } })).toBe(
       "Aristotle's nightly review found something",
     );
     expect(why("edited")).toBe("GEN-249 was edited without your Yes");

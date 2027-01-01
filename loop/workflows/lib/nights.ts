@@ -15,6 +15,7 @@ import {
   faultPoint,
   inFolder,
   isOlder,
+  isUnsure,
   isWhole,
   Known,
   lookedAt,
@@ -153,10 +154,6 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
     if (ended.state === "short" && !tells) {
       return { state: "unfinished", why: shortWhy(found, ended.code) } as const;
     }
-    const finished =
-      ended.state === "finished"
-        ? ended
-        : ({ state: "finished", passed: false, counted: null } as const);
     const places =
       "properties" in found
         ? found.properties.flatMap(({ outcome, file }) =>
@@ -168,11 +165,11 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
         github.filesAt(p.github, p.repo, night.head, paths),
         ({ read }) => new Map(read.map(({ path, content }) => [path, content])),
       );
-    if (places.length === 0) return cameOf(finished, found, () => undefined, ".");
+    if (places.length === 0) return cameOf(ended, found, () => undefined, ".");
     const file = `.github/workflows/${FILE}`;
     const folder = folderIn((yield* textsOf([file])).get(file) ?? "");
     const texts = yield* textsOf([...new Set(places.map((one) => inFolder(folder, one)))]);
-    return cameOf(finished, found, (path) => texts.get(path), folder);
+    return cameOf(ended, found, (path) => texts.get(path), folder);
   });
 
   const oneNight = workflow(
@@ -378,6 +375,9 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
                   status: null,
                   pauses: 0,
                   night: {
+                    first: at + 1,
+                    all: untold.length,
+                    unsure: isUnsure(came),
                     faults: untold.slice(at, at + TOLD_AT_ONCE).map((fault) => ({
                       name: nameless(fault.name),
                       at: whereText(fault),
