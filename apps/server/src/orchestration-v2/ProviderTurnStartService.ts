@@ -113,7 +113,10 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { joinWaitingSteers, restartSteerPrompt } from "./restartSteerPrompt.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import {
+  isSentAgain,
+  unsentManualContinuationSource,
+} from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
   ContextHandoffBackgroundWorkError,
@@ -123,7 +126,6 @@ import {
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
-import { isSentAgain } from "../workflows/WorkflowAgents.ts";
 import {
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,

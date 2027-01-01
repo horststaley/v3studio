@@ -75,6 +75,42 @@ describe("Spec: Provider turn startup", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("doesn't resume a dispatcher's wake that its workflow sends again", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-turn-start-wake-moved-" });
+      const thread = Thread.ref("missing-workspace-wake");
+      yield* story(
+        Story.when(
+          Thread.create(thread, {
+            worktreePath: `${cwd}/removed`,
+            workflowRun: {
+              environmentId: EnvironmentId.make("story"),
+              runId: "run",
+              workflow: "dispatcher",
+              step: "wake/1",
+              role: "dispatcher",
+            },
+          }),
+        ),
+        Story.when(
+          Thread.send(thread, "2 runs ended", {
+            messageId: MessageId.make(agentMessageId("wake/1")),
+            createdBy: "system",
+            creationSource: "server",
+          }),
+        ),
+        Story.runs(thread, ["failed"]),
+
+        Story.when(Thread.updateMetadata(thread, { worktreePath: cwd })),
+        Story.when(Thread.continue(thread)),
+        Story.rejected("OrchestratorDispatchError", /can no longer be resumed/),
+        Story.when(Thread.send(thread, "How is it going?")),
+        Story.turnStarts(thread, /^(?![\s\S]*2 runs ended)[\s\S]*How is it going\?$/),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("gives actionable guidance when native resume needs a new message", () => {
     const thread = Thread.ref("resume-unsupported");
     return Story.make({ name: "resume-unsupported" })(
