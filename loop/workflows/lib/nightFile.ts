@@ -38,8 +38,11 @@ export const Ended = Schema.Union([
   /** Nothing ran, as nothing changed since a night that failed. */
   Schema.Struct({ state: Schema.Literal("stands") }),
   Schema.Struct({ state: Schema.Literal("unfinished"), why: Schema.String }),
-  /** It didn't finish, with an exit code that leaves open why: Aristotle may say. */
-  Schema.Struct({ state: Schema.Literal("short"), code: Schema.Number }),
+  /**
+   * It failed, with an exit code that leaves open why, or null where its log can't be read: Aristotle
+   * may say.
+   */
+  Schema.Struct({ state: Schema.Literal("short"), code: Schema.NullOr(Schema.Number) }),
   Schema.Struct({
     state: Schema.Literal("finished"),
     /** Whether it refuted nothing and had no question. */
@@ -100,9 +103,12 @@ const endOf = (part: Part, jobs: ReadonlyArray<Job>): Ended => {
   if (other !== undefined) return unfinished(other);
   if (ended(finds) === "failure") {
     // With the run's address: GitHub prints the step's script too, which has the words.
-    return /No new commits since https?:\S+ failed/.test(log)
-      ? { state: "stands" }
-      : unfinished("its job couldn't tell what had changed");
+    if (/No new commits since https?:\S+ failed/.test(log)) return { state: "stands" };
+    // Its own words for why, which GitHub marks so as it shows them, and its script doesn't.
+    const said = [...log.matchAll(/^##\[error\](?!Process completed)(.{1,200})/gm)].at(-1)?.[1];
+    return unfinished(
+      `its job couldn't tell what had changed${said === undefined ? "" : `: “${said.replace(/\.$/, "")}”`}`,
+    );
   }
   // Only the check's own exit code says anything of it: a download that failed exits with 1 too.
   if (ended(checks) !== "failure") return unfinished("its job failed before the check began");
@@ -111,7 +117,7 @@ const endOf = (part: Part, jobs: ReadonlyArray<Job>): Ended => {
   if (code === 1) return { state: "finished", passed: false, counted };
   // Words an older file adds.
   if (/ for want of credits\)/.test(log)) return unfinished(NO_CREDITS);
-  if (Number.isNaN(code)) return unfinished("its job failed, and its log can't be read");
+  if (Number.isNaN(code)) return { state: "short", code: null };
   const why = EXITS[code];
   return why === undefined ? { state: "short", code } : unfinished(why);
 };

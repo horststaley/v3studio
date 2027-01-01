@@ -497,8 +497,17 @@ export const runsOf = (
     LOG_PERMISSIONS,
   );
 
-/** One try of a workflow's run, with each of its jobs and the end of that job's log. */
-export const runWithJobs = (config: GitHubConfig, repo: string, id: number, attempt: number) =>
+/**
+ * One try of a workflow's run, with each of its jobs and the end of that job's log. It fails where
+ * the log of a job that ended can't be read, unless `bare`: then it gives the job without one.
+ */
+export const runWithJobs = (
+  config: GitHubConfig,
+  repo: string,
+  id: number,
+  attempt: number,
+  bare = false,
+) =>
   withRepo(
     config,
     repo,
@@ -519,11 +528,15 @@ export const runWithJobs = (config: GitHubConfig, repo: string, id: number, atte
       const signal = AbortSignal.timeout(LOGS_MS);
       const read = [];
       for (const { id: job, name, conclusion, steps = [] } of jobs) {
-        // A job that never ran has no log.
+        // One that was stopped or never ran says nothing in its log that GitHub doesn't.
+        const says = conclusion === "success" || conclusion === "failure";
         const log =
-          conclusion === "skipped"
-            ? { why: "it didn't run" }
+          bare || !says
+            ? { why: "not read" }
             : await jobLog(config, token, repo, job, logShare(jobs.length), signal);
+        if (!bare && says && "why" in log) {
+          throw new Error(`The log of the job ${name} can't be read: ${log.why}`);
+        }
         read.push({ name, conclusion, steps, ...("why" in log ? {} : { log: log.end }) });
       }
       return {

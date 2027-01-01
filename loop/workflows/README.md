@@ -284,6 +284,8 @@ What a maintainer could get wrong:
   download that failed exits with 1 too. `endsOf` in `lib/nightFile.ts` goes by the step that failed.
 - The login the server reads with must be of the same Aristotle account as the key GitHub has.
 - The function of a fault is a best effort, from the lines above the one Aristotle names.
+- A night can be read late, when GitHub or Aristotle didn't answer at first. One made before the newest night
+  compared changes nothing of what is known, and tells nothing: the newer one reviewed that code too.
 - A pass of a review from a chosen commit clears nothing, as it says nothing of the code before that commit.
 - With the project's dispatcher off, faults are on the night's page alone. Turned on later, it is told of those
   found again.

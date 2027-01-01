@@ -61,10 +61,12 @@ const SHORT = {
   cancelled: "its run was cancelled on Aristotle",
 } as const;
 /** Why a check whose program exited `code` didn't finish, as far as Aristotle says of its run. */
-export const shortWhy = (found: Elsewhere, code?: number) =>
-  found.state === "short" && found.why !== null
+export const shortWhy = (found: Elsewhere | undefined, code?: number | null) =>
+  found?.state === "short" && found.why !== null
     ? SHORT[found.why]
-    : `it didn't finish${code === undefined ? "" : ` (exit code ${code})`}`;
+    : code === null
+      ? "its job failed, and its log can't be read"
+      : `it didn't finish${code === undefined ? "" : ` (exit code ${code})`}`;
 
 /** A path of Aristotle's, which starts from the folder it got, as the repository has it. */
 export const inFolder = (folder: string, file: string) =>
@@ -121,19 +123,25 @@ export const cameOf = (
   };
 };
 
+const KnownFault = Schema.Struct({
+  name: Schema.String,
+  place: Schema.String,
+  /** The night's run that found it first. */
+  first: Schema.String,
+  /** The one that told the dispatcher of it; null while none did. */
+  told: Schema.NullOr(Schema.String),
+});
 /** The faults found since the last night that passed, by where each is and its name. */
-export const Known = Schema.Record(
-  Schema.String,
-  Schema.Struct({
-    name: Schema.String,
-    place: Schema.String,
-    /** The night's run that found it first. */
-    first: Schema.String,
-    /** The one that told the dispatcher of it; null while none did. */
-    told: Schema.NullOr(Schema.String),
-  }),
-);
-export type Known = typeof Known.Type;
+type Faults = Readonly<Record<string, typeof KnownFault.Type>>;
+/** What a project's nights found so far. */
+export const Known = Schema.Struct({
+  /**
+   * When the newest night compared was made on GitHub, in epoch milliseconds. One made before, read
+   * late as its first reads failed, changes nothing: the newer one reviewed that code too.
+   */
+  upTo: Schema.Number,
+  faults: Schema.Record(Schema.String, KnownFault),
+});
 
 /** A fault to tell the dispatcher of, with those known before at its place. */
 export interface Untold extends Fault {
@@ -148,8 +156,8 @@ const placeOf = ({ file, within }: Fault) => `${file ?? ""}#${within ?? ""}`;
  * What the faults of night run `run` add to those `known`. A step run again compares with what its
  * first try stored, so one counts as new by the run that found it first.
  */
-export const compared = (known: Known, faults: ReadonlyArray<Fault>, run: string) => {
-  const next: Record<string, Known[string]> = { ...known };
+export const compared = (known: Faults, faults: ReadonlyArray<Fault>, run: string) => {
+  const next: Record<string, Faults[string]> = { ...known };
   const keyed = faults.map((fault) => {
     const place = placeOf(fault);
     const key = `${place} ${fault.name}`;
@@ -213,7 +221,10 @@ export const isWhole = (night: Night) =>
     return came.state !== "unfinished" && !(came.state === "checked" && came.asks);
   });
 
-const headOf = (night: Night, faults: number, fresh: number) => {
+const headOf = (night: Night, faults: number, fresh: number, late: boolean) => {
+  if (faults > 0 && late) {
+    return `${faults} fault${faults === 1 ? "" : "s"}, read after a newer night`;
+  }
   if (faults > 0) {
     const all = `${faults} ${fresh === faults ? "new " : ""}fault${faults === 1 ? "" : "s"}`;
     if (fresh === faults) return all;
@@ -225,8 +236,8 @@ const headOf = (night: Night, faults: number, fresh: number) => {
 };
 
 /** What a night came to. It never says that there are no faults, only what Aristotle refuted. */
-export const nightText = (night: Night, faults: number, fresh: number) => {
-  const head = headOf(night, faults, fresh);
+export const nightText = (night: Night, faults: number, fresh: number, late = false) => {
+  const head = headOf(night, faults, fresh, late);
   return [
     ...(head === undefined ? [] : [head]),
     ...PARTS.map((part) => partText(part, night[part])),
@@ -314,7 +325,7 @@ export const lookedAt = (
   const last = Math.max(
     was.last,
     // No one looked for a day, so no one can say that a night of then is missing.
-    now - was.looked > DAY ? now - DAY : 0,
+    now - was.looked > DAY ? now : 0,
     ...(runs ?? []).map(({ createdAt }) => createdAt),
   );
   const missing = now - last > LATE;

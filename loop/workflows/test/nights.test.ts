@@ -88,7 +88,7 @@ describe("how a night finds what changed", () => {
     readonly title?: string;
   }
   /** A repository of three commits, the first two days old, and the step's run on the last one. */
-  const find = (past: ReadonlyArray<Past>, event = "schedule", since = "") => {
+  const find = (past: ReadonlyArray<Past>, event = "schedule", since = "", young = false) => {
     const folder = scratch();
     const git = (...args: ReadonlyArray<string>) =>
       NodeChildProcess.execFileSync("git", args, { cwd: folder, encoding: "utf8" }).trim();
@@ -100,7 +100,8 @@ describe("how a night finds what changed", () => {
       ["second", "2026-01-02T00:00:00Z"],
       ["third", undefined],
     ] as const) {
-      const dates = date === undefined ? {} : { GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date };
+      const dates =
+        date === undefined || young ? {} : { GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date };
       NodeChildProcess.execFileSync(
         "git",
         [
@@ -118,6 +119,17 @@ describe("how a night finds what changed", () => {
       );
       commits[name] = git("rev-parse", "HEAD");
     }
+    // One that no branch has.
+    commits["aside"] = git(
+      "-c",
+      "user.name=A",
+      "-c",
+      "user.email=a@b.test",
+      "commit-tree",
+      "-m",
+      "aside",
+      "HEAD^{tree}",
+    );
     const listed = past.map(({ at, conclusion, title = "Aristotle nightly" }, index) => ({
       conclusion,
       headSha: commits[at],
@@ -179,6 +191,21 @@ done
     expect(again.public).toMatch(/No new commits since \S+ failed\./);
     expect(find([failed("third"), passed("first")], "workflow_dispatch").found).toBe("base=first");
     expect(find([passed("third")], "workflow_dispatch", "second").found).toBe("base=second");
+  });
+
+  it.each([
+    ["a commit that isn't in main's history", "aside", false, "isn't in the history of main."],
+    ["no pass and no commit older than a day", "", true, "No commit is older than a day"],
+  ])("is red, and says so, with %s", (_, since, young, says) => {
+    const ran = find([], "workflow_dispatch", since, young);
+    expect([ran.code, ran.found]).toEqual([1, null]);
+    expect(ran.public).toContain(says);
+    // As GitHub shows it, after the step's own script.
+    const shown = ran.public.replaceAll("::error::", "##[error]");
+    const log = `${scriptOf(FINDS)}\n${shown}##[error]Process completed with exit code 1.\n`;
+    const steps = [{ name: FINDS, conclusion: "failure" }];
+    const end = endsOf([{ name: "review", conclusion: "failure", steps, log }]).changed;
+    expect(end.state === "unfinished" && end.why).toContain(says.replace(/\.$/, ""));
   });
 });
 
@@ -345,6 +372,8 @@ interface Past {
   /** How its run ended on Aristotle; COMPLETE by default. */
   readonly ended?: string;
   readonly task?: FakeProject["task"];
+  /** GitHub doesn't give its log. */
+  readonly mute?: true;
 }
 
 /** V3 Studio with a project reviewed each night, its GitHub and its Aristotle. */
@@ -367,25 +396,27 @@ const studio = async () => {
   /** A night that ended on GitHub just now. */
   const night = Effect.fn("test.night")(function* (id: number, past: Past) {
     const { how, found, named = 1, title, words = "", ended = "COMPLETE", task } = past;
+    const { mute } = past;
     const all = github.state.workflows.get(FILE) ?? { state: "active", runs: [] };
     github.state.workflows.set(FILE, all);
     const refuted = found?.filter(({ outcome }) => outcome === "refuted").length ?? 0;
     const ran = typeof how === "number";
     const green = how === 0 || how === "no new commits";
-    github.state.logs.set(
-      id,
-      [
-        ...(how === "red before"
-          ? ["##[error]No new commits since https://github.test/runs/1 failed. Run it by hand."]
-          : []),
-        ...(ran && how < 2
-          ? [`Properties: ${found?.length ?? 0}. Refuted: ${refuted}. Errors: 0. No result: 0.`]
-          : []),
-        ...(words === "" ? [] : [words]),
-        ...(green ? [] : [`##[error]Process completed with exit code ${ran ? how : 1}.`]),
-        "",
-      ].join("\n"),
-    );
+    if (mute !== true)
+      github.state.logs.set(
+        id,
+        [
+          ...(how === "red before"
+            ? ["##[error]No new commits since https://github.test/runs/1 failed. Run it by hand."]
+            : []),
+          ...(ran && how < 2
+            ? [`Properties: ${found?.length ?? 0}. Refuted: ${refuted}. Errors: 0. No result: 0.`]
+            : []),
+          ...(words === "" ? [] : [words]),
+          ...(green ? [] : [`##[error]Process completed with exit code ${ran ? how : 1}.`]),
+          "",
+        ].join("\n"),
+      );
     change(({ projects }) => {
       for (let n = 0; found !== undefined && n < named; n++) {
         projects.push({
@@ -480,14 +511,18 @@ describe("reading Aristotle's nights", () => {
   });
 
   /** As the night before left it: the fault in `push`, told. */
-  const KNOWN = JSON.stringify({
-    "loop/src/ring.rs#push Ring.push_in_bounds": {
-      name: "Ring.push_in_bounds",
-      place: "loop/src/ring.rs#push",
-      first: "a-run",
-      told: "a-run",
-    },
-  });
+  const known = (upTo: number) =>
+    JSON.stringify({
+      upTo,
+      faults: {
+        "loop/src/ring.rs#push Ring.push_in_bounds": {
+          name: "Ring.push_in_bounds",
+          place: "loop/src/ring.rs#push",
+          first: "a-run",
+          told: "a-run",
+        },
+      },
+    });
 
   it("marks a fault in other words at a known function, for the dispatcher to judge", async () => {
     const s = await studio();
@@ -495,7 +530,7 @@ describe("reading Aristotle's nights", () => {
       .run(
         Effect.gen(function* () {
           yield* begun(s);
-          yield* s.w.store(keys.nightFaults("example"), KNOWN);
+          yield* s.w.store(keys.nightFaults("example"), known(0));
           yield* s.w.serve(
             Effect.gen(function* () {
               yield* s.night(1, { how: 1, found: [property("Ring.no_overflow", "refuted")] });
@@ -511,16 +546,18 @@ describe("reading Aristotle's nights", () => {
     expect(told(s)[0]?.prompt).toContain('Found in that function before: "Ring.push_in_bounds".');
   });
 
+  const standing = Effect.gen(function* () {
+    const [kept] = yield* (yield* Workflows.Workflows).stored(keys.nightFaults("example"));
+    return Object.keys((kept!.value as unknown as { readonly faults: object }).faults);
+  });
+
   it("forgets the faults before a night that passed, but not for a pass from a chosen commit", async () => {
     const s = await studio();
-    const faults = Effect.gen(function* () {
-      return yield* (yield* Workflows.Workflows).stored(keys.nightFaults("example"));
-    });
     await s.w
       .run(
         Effect.gen(function* () {
           yield* begun(s);
-          yield* s.w.store(keys.nightFaults("example"), KNOWN);
+          yield* s.w.store(keys.nightFaults("example"), known(0));
           yield* s.w.serve(
             Effect.gen(function* () {
               const title = "Aristotle nightly from a chosen commit";
@@ -528,10 +565,34 @@ describe("reading Aristotle's nights", () => {
               expect(ends(yield* s.w.nights)[0]).toBe(
                 "completed: Nothing refuted. Changed code: 1 of 2 properties proved and 1 without a result",
               );
-              expect(yield* faults).toHaveLength(1);
+              expect(yield* standing).toHaveLength(1);
               yield* s.night(2, { how: 0, found: PROVED });
               yield* s.w.nights;
-              expect(yield* faults).toEqual([]);
+              expect(yield* standing).toEqual([]);
+              expect(told(s)).toEqual([]);
+            }),
+          );
+        }),
+      )
+      .finally(s.close);
+  });
+
+  it("changes nothing for a night read late, after a newer one", async () => {
+    const s = await studio();
+    await s.w
+      .run(
+        Effect.gen(function* () {
+          yield* begun(s);
+          // The newer one passed, a moment from now.
+          const at = (yield* Clock.currentTimeMillis) + 60_000;
+          yield* s.w.store(keys.nightFaults("example"), JSON.stringify({ upTo: at, faults: {} }));
+          yield* s.w.serve(
+            Effect.gen(function* () {
+              yield* s.night(1, { how: 1, found: PUSH });
+              expect(ends(yield* s.w.nights)[0]).toBe(
+                "completed: 1 fault, read after a newer night. Changed code: 0 of 1 properties proved and 1 refuted",
+              );
+              expect(yield* standing).toEqual([]);
               expect(told(s)).toEqual([]);
             }),
           );
@@ -571,6 +632,28 @@ describe("reading Aristotle's nights", () => {
                   "Changed code: not checked, as it didn't finish (exit code 6)",
                   "Changed code: not checked, as it ran out of time",
                 ].map((why) => `stopped: The night didn't finish. ${why}`),
+              );
+            }),
+          );
+        }),
+      )
+      .finally(s.close);
+  });
+
+  it("goes by Aristotle where GitHub gives no log", async () => {
+    const s = await studio();
+    await s.w
+      .run(
+        Effect.gen(function* () {
+          yield* begun(s);
+          yield* s.w.serve(
+            Effect.gen(function* () {
+              yield* s.night(1, { how: 1, found: PUSH, mute: true });
+              yield* s.night(2, { how: 3, mute: true });
+              const [red, other] = ends(yield* s.w.nights).toSorted();
+              expect(red).toMatch(/^completed: 1 new fault\./);
+              expect(other).toBe(
+                "stopped: The night didn't finish. Changed code: not checked, as its job failed, and its log can't be read",
               );
             }),
           );
@@ -724,6 +807,10 @@ describe("the parts of reading a night", () => {
     const fourth = lookedAt(third.next, [night], at + 20 * hour, "off");
     expect(lookedAt(fourth.next, [night], at + 31 * hour, "off").missing).not.toBeNull();
     const away = { ...was, looked: then - 400 * hour, last: then - 400 * hour };
-    expect(lookedAt(away, [], then, "off").missing).toBeNull();
+    const back = lookedAt(away, [], then, "off");
+    expect(back.missing).toBeNull();
+    const day = lookedAt(back.next, [], then + 24 * hour, "off");
+    expect(day.missing).toBeNull();
+    expect(lookedAt(day.next, [], then + 31 * hour, "off").missing).not.toBeNull();
   });
 });

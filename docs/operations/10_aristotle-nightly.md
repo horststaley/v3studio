@@ -70,7 +70,7 @@ env:
   # The code to review, from that folder: a folder or a pattern a line. Leave tests out, as they cost the same. One that
   # matches no C, C++, Rust or Verilog file in git ends the night with exit code 2.
   CODE: |
-    src
+    src/
 
 jobs:
   review:
@@ -102,6 +102,11 @@ jobs:
           }
           if [ -n "$SINCE" ]; then
             base=$(git rev-parse --verify "$SINCE^{commit}")
+            # The review would start where the commit's branch left this one, not at the commit.
+            if ! git merge-base --is-ancestor "$base" HEAD; then
+              echo "::error::$SINCE isn't in the history of $GITHUB_REF_NAME."
+              exit 1
+            fi
           else
             finished=$(runs --status completed)
             read -r conclusion commit url <<< "$(grep -m1 -E '^(success|failure) ' <<< "$finished" || true)" || true
@@ -119,13 +124,17 @@ jobs:
             if [ -z "$base" ] || ! git merge-base --is-ancestor "$base" HEAD; then
               # No night has passed yet, or main was rewritten: review the past day.
               base=$(git rev-list -1 --before="24 hours ago" HEAD)
-              [ -n "$base" ] || base=$(git rev-list --max-parents=0 HEAD | tail -1)
+              # From the first commit, the review would leave out that commit's code, and pass.
+              if [ -z "$base" ]; then
+                echo "::error::No commit is older than a day, so the past day can't be reviewed."
+                exit 1
+              fi
             fi
           fi
           echo "::notice::Reviewing what changed from $base to $GITHUB_SHA."
           echo "base=$base" >> "$GITHUB_OUTPUT"
 
-      # Before the review: one stopped while it downloads has no container to stop yet, and would start all the same.
+      # Before the review, as a stop during the pull would find no container to stop, and the review would start.
       - name: Download the CLI
         if: steps.range.outputs.skip != 'true'
         run: docker pull --quiet "$IMAGE"
@@ -165,8 +174,9 @@ jobs:
             code=0
             wait "$review" || code=$?
           fi
+          # Its error would go to the log, and end the step before the exit code's message.
           if [ -s "$out/results.xml" ]; then
-            python3 - "$out/results.xml" 2> /dev/null <<'PY' || echo "::warning::The JUnit report couldn't be read."
+            python3 -I - "$out/results.xml" 2> /dev/null <<'PY' || echo "::warning::The JUnit report couldn't be read."
           import sys, xml.etree.ElementTree as ET
           cases = list(ET.parse(sys.argv[1]).getroot().iter("testcase"))
           n = lambda tag: sum(c.find(tag) is not None for c in cases)

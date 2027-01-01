@@ -421,7 +421,7 @@ export const builderBrief = (
         ]),
     ...(build.nightly === true
       ? [
-          "Aristotle, a proof checker, reviews the merged C, C++, Rust and Verilog code each night, and no proof is asked for here. If your change has something worth proving, such as bounds, overflow, a state machine or a parser, say in the pull request's description what must always hold and where, in plain English. Start no run of Aristotle.",
+          `Aristotle, a proof checker, reviews the merged C, C++, Rust and Verilog code each night${build.proves === undefined ? ", and no proof is asked for here" : ""}. If your change has something worth proving, such as bounds, overflow, a state machine or a parser, say in the pull request's description what must always hold and where, in plain English. Start no run of Aristotle.`,
           "If the ticket is about a fault Aristotle's nightly review found, keep how to set it off out of the pull request, its commits and comments, which may be public before the fix is merged: say what the code now does. A test may cover the fault, without a word on what it could be used for. Put no link to Aristotle and no id of its projects there.",
         ]
       : []),

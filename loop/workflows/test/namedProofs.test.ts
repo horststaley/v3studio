@@ -892,6 +892,7 @@ describe("a proof the ticket asks for", () => {
     expect(sends(ended.world)).toHaveLength(1);
     expect(comments(ended.world)[0]).toContain(`Aristotle checked src/ring.c at ${H1}.`);
     expect(prompt(ended, "build")).toContain("the run asks the owner whether Aristotle proves");
+    expect(prompt(ended, "build")).not.toContain("no proof is asked for");
   });
 
   const asking =
