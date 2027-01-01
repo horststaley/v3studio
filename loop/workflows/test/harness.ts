@@ -110,6 +110,9 @@ export interface ActionsRun {
   readonly head: string;
   readonly done?: boolean;
   readonly at: number;
+  /** When this try of it started, and when it last changed, where not with `at`. */
+  readonly started?: number | undefined;
+  readonly changed?: number;
   readonly title?: string;
   readonly jobs: ReadonlyArray<{
     readonly id: number;
@@ -633,7 +636,8 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
         display_title: run.title ?? "Aristotle nightly",
         html_url: `https://github.test/${REPO}/actions/runs/${run.id}`,
         created_at: new Date(run.at).toISOString(),
-        updated_at: new Date(run.at + 60_000).toISOString(),
+        run_started_at: new Date(run.started ?? run.at).toISOString(),
+        updated_at: new Date((run.changed ?? run.at) + 60_000).toISOString(),
         repository: { full_name: REPO },
       });
       const file = /^workflows\/([^/]+)(\/runs)?$/.exec(actions);

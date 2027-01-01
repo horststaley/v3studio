@@ -182,13 +182,13 @@ describe("a digest's facts", () => {
     const calm = [night("completed", "Nothing refuted. Changed code: 3 of 3 properties proved")];
     expect(factsOf({ ...quiet, nights: calm })).toBeUndefined();
     expect(factsOf({ ...held, nights: calm })).toContain(
-      '**Reviewed by Aristotle**\n- "shop: Aristotle\'s night": "Nothing refuted. Changed code: 3 of 3 properties proved" [Open the run]',
+      '**Aristotle\'s nights**\n- "shop: Aristotle\'s night": "Nothing refuted. Changed code: 3 of 3 properties proved" [Open the run]',
     );
     for (const one of [
       night("completed", "1 new fault. Changed code: …"),
       night("stopped", "The night didn't finish. …"),
     ]) {
-      expect(factsOf({ ...quiet, nights: [one] })).toContain("**Reviewed by Aristotle**");
+      expect(factsOf({ ...quiet, nights: [one] })).toContain("**Aristotle's nights**");
     }
     const cut = { ...night("cancelled", ""), detail: null };
     expect(factsOf({ ...quiet, nights: [cut] })).toContain("was cancelled before it was read");

@@ -392,6 +392,9 @@ interface Past {
   /** How its run ended on Aristotle; COMPLETE by default. */
   readonly ended?: string;
   readonly task?: FakeProject["task"];
+  /** When GitHub made it, and started this try of it; just now by default. */
+  readonly made?: number;
+  readonly started?: number;
   /** GitHub doesn't give its log. */
   readonly mute?: true;
 }
@@ -462,7 +465,9 @@ const studio = async () => {
       event: "schedule",
       branch: "main",
       head: sha(`night ${id}`),
-      at: yield* Clock.currentTimeMillis,
+      at: past.made ?? (yield* Clock.currentTimeMillis),
+      started: past.started,
+      changed: yield* Clock.currentTimeMillis,
       ...(title === undefined ? {} : { title }),
       jobs: [{ id, name: "review", conclusion: green ? "success" : "failure", steps }],
     });
@@ -643,20 +648,32 @@ describe("reading Aristotle's nights", () => {
       .finally(s.close);
   });
 
-  it("clears nothing for an older night that GitHub ran again and that passed", async () => {
+  it("lets an older night that GitHub ran again neither clear nor outrank a newer one", async () => {
     const s = await studio();
     await s.w
       .run(
         Effect.gen(function* () {
           yield* begun(s);
-          // A night made later found the fault, and started before this one's new try.
-          const at = (yield* Clock.currentTimeMillis) + 60_000;
-          yield* s.w.store(keys.nightFaults("example"), known(0, at));
+          const now = yield* Clock.currentTimeMillis;
+          const hour = 3_600_000;
+          yield* s.w.store(keys.nightFaults("example"), known(now - 3 * hour));
           yield* s.w.serve(
             Effect.gen(function* () {
-              yield* s.night(1, { how: 0, found: PROVED });
+              // Newer code, with a question left open.
+              const output_summary = "take fails.\n## Aristotle stopped before finishing\n";
+              const asked = { ended: "COMPLETE_WITH_ERRORS", task: { output_summary } };
+              const queue = [property("Queue.take", "refuted", "src/queue.rs")];
+              yield* s.night(1, { how: 1, found: queue, made: now - hour, ...asked });
+              expect(ends(yield* s.w.nights)[0]).toMatch(/^stopped: 1 new fault\./);
+              // Older code, run again just now.
+              yield* s.night(2, { how: 0, found: PROVED, made: now - 2 * hour, started: now });
               expect(ends(yield* s.w.nights)[0]).toMatch(/^completed: Nothing refuted\./);
-              expect(yield* standing).toHaveLength(1);
+              expect(yield* standing).toHaveLength(2);
+              // Newer code again, which started before that and is read after it.
+              const map = [property("Map.get", "refuted", "src/map.rs")];
+              yield* s.night(3, { how: 1, found: map, made: now - hour / 2 });
+              expect(ends(yield* s.w.nights)[0]).toMatch(/^completed: 1 new fault\./);
+              expect(yield* standing).toHaveLength(3);
             }),
           );
         }),

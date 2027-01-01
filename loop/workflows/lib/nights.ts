@@ -347,14 +347,16 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
                 const points = listed(faults);
                 return { ...none, count: faults.length, points, late: true };
               }
+              // One whose code is older, as GitHub ran it again, says nothing of a newer one's. Nor does
+              // one from a chosen commit. What one that broke off left out, an older one may have found.
+              const older = madeAt < before.made;
+              const at = {
+                made: night.whole && !older ? madeAt : before.made,
+                upTo: night.whole && !older && isWhole(came) ? startedAt : before.upTo,
+              };
               // A night that passed reviewed all since the last that did: what it found before is fixed.
               if (night.whole && clears(came)) {
-                const older = madeAt < before.made;
-                yield* known.set({
-                  upTo: startedAt,
-                  made: Math.max(madeAt, before.made),
-                  faults: older ? before.faults : {},
-                });
+                yield* known.set({ ...at, faults: older ? before.faults : {} });
                 return none;
               }
               if (faults.length === 0) return none;
@@ -389,12 +391,6 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
                     ]),
                   )
                 : next;
-              // One from a chosen commit says nothing of what an older night covers.
-              // Nor does one that broke off: the code it left out may be what an older night found.
-              const at =
-                night.whole && isWhole(came)
-                  ? { upTo: startedAt, made: Math.max(madeAt, before.made) }
-                  : { upTo: before.upTo, made: before.made };
               yield* known.set({ ...at, faults: marked });
               return {
                 count: faults.length,

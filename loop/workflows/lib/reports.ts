@@ -244,7 +244,7 @@ export const factsOf = (held: Held): string | undefined => {
     ...part("Ended without a merge", unmerged),
     ...part("Being built", building),
     ...part(
-      "Reviewed by Aristotle",
+      "Aristotle's nights",
       nights.map(
         (run) =>
           `${quote(run.title)}${run.status === "cancelled" ? " was cancelled before it was read" : ""}${run.detail === null ? "" : `: ${quote(run.detail)}`} ${linked(run)}`,

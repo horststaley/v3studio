@@ -275,7 +275,8 @@ which is the night's page under Workflows. That run finds the night on Aristotle
   before, and the dispatcher judges, with the open tickets and its own proposals. A night that passes clears
   what was known.
 - **A run that broke off**, or whose results never reached GitHub's job, still counts for what it refuted, though the
-  night shows as stopped if the rest wasn't checked.
+  night shows as stopped if the rest wasn't checked. Not one that ran out of time, as the CLI counts nothing of it,
+  nor one stopped on GitHub.
 - **Only refuted properties read from Aristotle** lead to a ticket, never a red job alone.
 - **How to set a fault off** stays on the night's page and in the dispatcher's chat. The ticket says what is
   wrong and where, and the builder keeps the rest out of the pull request, as both may be public.

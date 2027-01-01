@@ -141,11 +141,11 @@ type Faults = Readonly<Record<string, typeof KnownFault.Type>>;
 /** What a project's nights found so far. */
 export const Known = Schema.Struct({
   /**
-   * When the last whole night compared started, in epoch milliseconds, its latest try. One that started
-   * before, read late as its first reads failed, changes nothing: the later one reviewed that code too.
+   * When the night with the newest code that finished started, in epoch milliseconds, its latest try.
+   * One that started before, read late, changes nothing: that one reviewed its code too.
    */
   upTo: Schema.Number,
-  /** When the newest of them was first made: an older one tried again has older code, and clears nothing. */
+  /** When the night with the newest code compared was first made, which a later try keeps. */
   made: Schema.Number,
   faults: Schema.Record(Schema.String, KnownFault),
 });
