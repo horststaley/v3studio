@@ -10,9 +10,11 @@ import {
   cameOf,
   clears,
   compared,
+  compares,
   type Fault,
   faultPoint,
   inFolder,
+  isOlder,
   isWhole,
   Known,
   lookedAt,
@@ -333,34 +335,27 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
           const on = yield* dispatcherOn(loop, name, p.project);
           const known = store.entry(keys.nightFaults(name), Known);
           const faults = came.changed.state === "checked" ? came.changed.faults : [];
-          const madeAt = Date.parse(night.createdAt);
-          const startedAt = Date.parse(night.startedAt);
+          const own = { made: Date.parse(night.createdAt), started: Date.parse(night.startedAt) };
           const none = { count: 0, fresh: 0, points: [], told: 0, left: 0, on, late: false };
           const done = yield* store.transaction(
             Effect.gen(function* () {
               const before = Option.getOrElse(yield* known.get, () => ({
-                upTo: 0,
-                made: 0,
+                newest: { made: 0, started: 0 },
                 faults: {},
               }));
-              if (startedAt < before.upTo) {
+              if (isOlder(own, before.newest)) {
                 const points = listed(faults);
                 return { ...none, count: faults.length, points, late: true };
               }
-              // One whose code is older, as GitHub ran it again, says nothing of a newer one's. Nor does
-              // one from a chosen commit. What one that broke off left out, an older one may have found.
-              const older = madeAt < before.made;
-              const at = {
-                made: night.whole && !older ? madeAt : before.made,
-                upTo: night.whole && !older && isWhole(came) ? startedAt : before.upTo,
-              };
+              // One from a chosen commit says nothing of the code before that commit.
+              const newest = night.whole && compares(came) ? own : before.newest;
               // A night that passed reviewed all since the last that did: what it found before is fixed.
-              if (night.whole && clears(came)) {
-                yield* known.set({ ...at, faults: older ? before.faults : {} });
+              const kept = night.whole && clears(came) ? {} : before.faults;
+              if (faults.length === 0) {
+                yield* known.set({ newest, faults: kept });
                 return none;
               }
-              if (faults.length === 0) return none;
-              const { next, fresh, untold } = compared(before.faults, faults, run.id);
+              const { next, fresh, untold } = compared(kept, faults, run.id);
               let reached = false;
               for (let at = 0; on && at < untold.length; at += TOLD_AT_ONCE) {
                 const { queued, waits } = yield* queue(name, p.project, {
@@ -391,7 +386,7 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
                     ]),
                   )
                 : next;
-              yield* known.set({ ...at, faults: marked });
+              yield* known.set({ newest, faults: marked });
               return {
                 count: faults.length,
                 fresh,

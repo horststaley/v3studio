@@ -95,9 +95,12 @@ const endOf = (part: Part, jobs: ReadonlyArray<Job>): Ended => {
   const counted = countedIn(log);
   const ended = (step: string) => job.steps.find((one) => one.name === step)?.conclusion;
   if (job.conclusion === "success") {
+    // GitHub names a step that was left out. Without it, this isn't the file the names here are from.
     return ended(checks) === "success"
       ? { state: "finished", passed: true, counted }
-      : { state: "nothing" };
+      : ended(checks) === "skipped"
+        ? { state: "nothing" }
+        : unfinished("its job passed without the step that reviews the code");
   }
   const other = ENDS[job.conclusion ?? ""];
   if (other !== undefined) return unfinished(other);

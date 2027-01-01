@@ -539,10 +539,9 @@ describe("reading Aristotle's nights", () => {
   });
 
   /** As the night before left it: the fault in `push`, told. */
-  const known = (upTo: number, made = upTo) =>
+  const known = (made: number) =>
     JSON.stringify({
-      upTo,
-      made,
+      newest: { made, started: made },
       faults: {
         "loop/src/ring.rs#push Ring.push_in_bounds": {
           name: "Ring.push_in_bounds",
@@ -578,7 +577,7 @@ describe("reading Aristotle's nights", () => {
               const [kept] = yield* (yield* Workflows.Workflows).stored(
                 keys.nightFaults("example"),
               );
-              expect(kept!.value).toMatchObject({ upTo: 0 });
+              expect(kept!.value).toMatchObject({ newest: { made: 0 } });
               yield* s.w.restsAt("events/3");
             }),
           );
@@ -629,15 +628,13 @@ describe("reading Aristotle's nights", () => {
           yield* begun(s);
           // The newer one passed, a moment from now.
           const at = (yield* Clock.currentTimeMillis) + 60_000;
-          yield* s.w.store(
-            keys.nightFaults("example"),
-            JSON.stringify({ upTo: at, made: at, faults: {} }),
-          );
+          const newest = { made: at, started: at };
+          yield* s.w.store(keys.nightFaults("example"), JSON.stringify({ newest, faults: {} }));
           yield* s.w.serve(
             Effect.gen(function* () {
               yield* s.night(1, { how: 1, found: PUSH });
               expect(ends(yield* s.w.nights)[0]).toBe(
-                "completed: 1 fault, read after a newer night. Changed code: 0 of 1 properties proved and 1 refuted",
+                "completed: 1 fault in code that a newer night reviewed. Changed code: 0 of 1 properties proved and 1 refuted",
               );
               expect(yield* standing).toEqual([]);
               expect(told(s)).toEqual([]);
@@ -659,21 +656,20 @@ describe("reading Aristotle's nights", () => {
           yield* s.w.store(keys.nightFaults("example"), known(now - 3 * hour));
           yield* s.w.serve(
             Effect.gen(function* () {
-              // Newer code, with a question left open.
-              const output_summary = "take fails.\n## Aristotle stopped before finishing\n";
-              const asked = { ended: "COMPLETE_WITH_ERRORS", task: { output_summary } };
-              const queue = [property("Queue.take", "refuted", "src/queue.rs")];
-              yield* s.night(1, { how: 1, found: queue, made: now - hour, ...asked });
-              expect(ends(yield* s.w.nights)[0]).toMatch(/^stopped: 1 new fault\./);
+              // Newer code, with a question left open and nothing refuted.
+              yield* s.night(1, { how: 1, found: PROVED, made: now - hour });
+              expect(ends(yield* s.w.nights)[0]).toMatch(/^stopped: The night didn't finish\./);
               // Older code, run again just now.
               yield* s.night(2, { how: 0, found: PROVED, made: now - 2 * hour, started: now });
               expect(ends(yield* s.w.nights)[0]).toMatch(/^completed: Nothing refuted\./);
-              expect(yield* standing).toHaveLength(2);
-              // Newer code again, which started before that and is read after it.
+              expect(yield* standing).toHaveLength(1);
+              // The newest, run again just now, then newer code that started before that.
+              yield* s.night(3, { how: 1, found: PROVED, made: now - hour, started: now });
+              yield* s.w.nights;
               const map = [property("Map.get", "refuted", "src/map.rs")];
-              yield* s.night(3, { how: 1, found: map, made: now - hour / 2 });
+              yield* s.night(4, { how: 1, found: map, made: now - hour / 2 });
               expect(ends(yield* s.w.nights)[0]).toMatch(/^completed: 1 new fault\./);
-              expect(yield* standing).toHaveLength(3);
+              expect(yield* standing).toHaveLength(2);
             }),
           );
         }),
@@ -700,6 +696,8 @@ describe("reading Aristotle's nights", () => {
               yield* s.night(4, { how: 8 });
               yield* s.night(5, { how: 0, found: PROVED, named: 2 });
               yield* s.night(6, { how: 1 });
+              // Aristotle ended well, and stated nothing of the code.
+              yield* s.night(8, { how: 0, found: [] });
               // With a question alone, and nothing refuted: the count leaves out what it reached.
               const counts = "Properties: 0. Refuted: 0. Errors: 1. No result: 0.";
               yield* s.night(7, { how: 1, found: PROVED, counts });
@@ -712,7 +710,13 @@ describe("reading Aristotle's nights", () => {
                   "Changed code: not checked, as Aristotle shows V3 Studio no run by the name the night gave it",
                   "Changed code: not checked, as it didn't finish (exit code 6)",
                   "Changed code: not checked, as it ran out of time",
-                ].map((why) => `stopped: The night didn't finish. ${why}`),
+                ]
+                  .map((why) => `stopped: The night didn't finish. ${why}`)
+                  .toSpliced(
+                    0,
+                    0,
+                    "stopped: Nothing was checked. Changed code: Aristotle stated nothing about it",
+                  ),
               );
             }),
           );
@@ -891,6 +895,10 @@ describe("the parts of reading a night", () => {
     expect(endsOf([job(REVIEWS)]).changed.state).toBe("finished");
     expect(endsOf([job(DOWNLOADS)]).changed.state).toBe("unfinished");
     expect(endsOf([job(FINDS)]).changed.state).toBe("unfinished");
+    const green = { ...job(""), conclusion: "success", log: "" };
+    const other = { ...green, steps: [{ name: "Another name", conclusion: "success" }] };
+    expect(endsOf([green]).changed.state).toBe("nothing");
+    expect(endsOf([other]).changed.state).toBe("unfinished");
     const none = "##[error]No new commits since https://github.test/runs/1 failed. Run it by hand.";
     expect(endsOf([{ ...job(FINDS), log: none }]).changed.state).toBe("stands");
   });

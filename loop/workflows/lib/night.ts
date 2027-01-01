@@ -140,13 +140,8 @@ const KnownFault = Schema.Struct({
 type Faults = Readonly<Record<string, typeof KnownFault.Type>>;
 /** What a project's nights found so far. */
 export const Known = Schema.Struct({
-  /**
-   * When the night with the newest code that finished started, in epoch milliseconds, its latest try.
-   * One that started before, read late, changes nothing: that one reviewed its code too.
-   */
-  upTo: Schema.Number,
-  /** When the night with the newest code compared was first made, which a later try keeps. */
-  made: Schema.Number,
+  /** The night with the newest code compared: when GitHub made it, and started its latest try. */
+  newest: Schema.Struct({ made: Schema.Number, started: Schema.Number }),
   faults: Schema.Record(Schema.String, KnownFault),
 });
 
@@ -190,13 +185,30 @@ export const compared = (known: Faults, faults: ReadonlyArray<Fault>, run: strin
   };
 };
 
+interface Made {
+  readonly made: number;
+  readonly started: number;
+}
+/**
+ * Whether `night` is older than `newest`, by its code and then its try, as one read late is, or one that
+ * GitHub ran again: the newer one reviewed that code too, so it tells nothing and clears nothing.
+ */
+export const isOlder = (night: Made, newest: Made) =>
+  night.made < newest.made || (night.made === newest.made && night.started < newest.started);
+
+/** Whether a check looked at code at all: Aristotle can end well with no property stated. */
+const looked = (came: Came) => came.state === "checked" && came.total > 0;
+/** Whether a night compares with others: it reviewed some code, or there was none to. */
+export const compares = (night: Night) =>
+  PARTS.every((part) => night[part].state === "nothing" || looked(night[part]));
+
 /** Whether a night leaves no fault of before standing: it checked all there was, and passed. */
 export const clears = (night: Night) =>
   PARTS.every((part) => {
     const came = night[part];
     return (
       came.state === "nothing" ||
-      (came.state === "checked" && came.faults.length === 0 && !came.asks)
+      (came.state === "checked" && came.total > 0 && came.faults.length === 0 && !came.asks)
     );
   });
 
@@ -227,24 +239,28 @@ export const partText = (part: Part, came: Came) => {
   }
 };
 
-/** Whether every check ran to its end and could be read. */
+/** Whether every check ran to its end, on some code if there was any, and could be read. */
 export const isWhole = (night: Night) =>
   PARTS.every((part) => {
     const came = night[part];
     return (
-      came.state !== "unfinished" && !(came.state === "checked" && (came.asks || came.cut !== null))
+      came.state !== "unfinished" &&
+      (came.state !== "checked" || (looked(came) && !came.asks && came.cut === null))
     );
   });
 
 const headOf = (night: Night, faults: number, fresh: number, late: boolean) => {
   if (faults > 0 && late) {
-    return `${faults} fault${faults === 1 ? "" : "s"}, read after a newer night`;
+    return `${faults} fault${faults === 1 ? "" : "s"} in code that a newer night reviewed`;
   }
   if (faults > 0) {
     const all = `${faults} ${fresh === faults ? "new " : ""}fault${faults === 1 ? "" : "s"}`;
     if (fresh === faults) return all;
     const where = faults === 1 ? "at a place known before" : "all at places known before";
     return fresh === 0 ? `${all}, ${where}` : `${all}, ${fresh} of them new`;
+  }
+  if (PARTS.every((part) => night[part].state === "checked" && !looked(night[part]))) {
+    return "Nothing was checked";
   }
   if (!isWhole(night)) return "The night didn't finish";
   return PARTS.some((part) => night[part].state === "checked") ? "Nothing refuted" : undefined;
