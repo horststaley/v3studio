@@ -596,16 +596,19 @@ describe("Spec: Provider turn startup", () => {
 
     it.effect("a turn stopped while it waits never starts", () => {
       const thread = Thread.ref("stopped-waiting");
-      return signIn(5)(
+      return signIn(40)(
         Story.when(stepThread(thread, "reviewer")),
         Story.when(Thread.send(thread, "Review it", sentByStep("review"))),
-        Story.advance("1 minute"),
+        Story.advance("10 minutes"),
         Story.when(Thread.interrupt(thread)),
         Story.runs(thread, ["interrupted"]),
         Story.projection(thread, ({ runs }) => assert.isUndefined(runs[0]?.promptNeverSent)),
-        // A call to the provider now would fail the story.
+        // The stop ended the wait too: a turn sent now waits its own 15 minutes at once, not after
+        // the 5 the stopped one had left. A call to the provider would fail the story.
+        Story.when(Thread.send(thread, "Review it again", sentByStep("review/again"))),
+        Story.advance("5 minutes"),
         Story.advance("10 minutes"),
-        Story.runs(thread, ["interrupted"]),
+        Story.runs(thread, ["interrupted", "failed"]),
       );
     });
   });

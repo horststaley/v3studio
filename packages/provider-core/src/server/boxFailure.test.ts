@@ -38,6 +38,10 @@ it.each([
     "the system image it runs on couldn't be loaded",
   ],
   [
+    "loop-box: can't get the image proxy-tools@sha256:0a1b: podman pull failed: exit status: 125",
+    "the system image it runs on couldn't be loaded",
+  ],
+  [
     "loop-box: /work/warden isn't a worktree of a project the config names",
     "the loop isn't set up to run this kind of agent here",
   ],
@@ -78,6 +82,22 @@ it("keeps a reason it doesn't know, or podman's own, in the log alone", () => {
       boxStartFailure(line, 125),
       "This agent's box didn't start. The server's log says why.",
     );
+  }
+});
+
+it("says so when the agent's program couldn't be started in its box", () => {
+  const relay = "loop-box-relay: can't start the program: No such file or directory (os error 2)";
+  const podman = "Error: crun: executable file not found in $PATH: OCI runtime attempted to run it";
+  for (const exitCode of [126, 127]) {
+    assert.equal(
+      boxStartFailure(relay, exitCode),
+      "This agent's box didn't start: the agent's program couldn't be started in it. The server's log has the details.",
+    );
+    assert.equal(
+      boxStartFailure(podman, exitCode),
+      "This agent's box didn't start. The server's log says why.",
+    );
+    assert.isUndefined(boxStartFailure("Error: command not found", exitCode));
   }
 });
 

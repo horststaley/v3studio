@@ -191,6 +191,17 @@ describe("Codex App Server stderr excerpt", () => {
         "loop-box: can't get the image registry.test/box:1: podman pull failed: exit status: 125",
     },
     {
+      name: "a box's launcher says why it started none, with git's own lines after it",
+      stderr: [
+        "Error: an earlier warning",
+        "loop-box: git can't read where /work/shop starts: fatal: detected dubious ownership",
+        "To add an exception for this directory, call:",
+        "error: exit status 128",
+      ].join("\n"),
+      excerpt:
+        "loop-box: git can't read where /work/shop starts: fatal: detected dubious ownership",
+    },
+    {
       name: "ANSI color, carriage returns and repeated whitespace",
       stderr: "\u001b[31m  Error:\t  config.toml   is invalid \u001b[0m\r\n",
       excerpt: "Error: config.toml is invalid",
