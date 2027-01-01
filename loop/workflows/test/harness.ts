@@ -297,6 +297,8 @@ export interface Scenario {
     /** A lookup by name is rate limited (exit 6), or refused by a proxy (exit 4). */
     readonly lookupLimited?: boolean;
     readonly lookupBlocked?: boolean;
+    /** ...only once this many were answered. */
+    readonly blockedAfterLookups?: number;
     /** A project shows by its name only from this lookup on. */
     readonly showsAtLookup?: number;
     /** So many first submits never arrive, and their replies are lost (exit 7). */
@@ -343,8 +345,11 @@ export interface Scenario {
     readonly pageSize?: number;
     /** The archive of a whole project isn't given (exit 1). */
     readonly archives?: "refused";
-    /** Every look at a task that waits for nothing is rate limited, or can't read its properties. */
-    readonly looks?: "limited" | "unread";
+    /**
+     * Every look at a task that waits for nothing is rate limited, or can't read its properties; or
+     * only the one at its questions is rate limited.
+     */
+    readonly looks?: "limited" | "unread" | "unasked";
   };
 }
 

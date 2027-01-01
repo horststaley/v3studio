@@ -562,7 +562,9 @@ credits are left. Each ticket's run keeps where its proofs went (`lib/proofRecor
 project, and keeps that once it ended. The server starts a `loop-dispatcher-proofs` run for the calling
 thread's project, which reads those records and asks Aristotle with the loop's login, on the server. So
 the key reaches no box, the dispatcher names no project, and nothing there is started, answered or
-stopped. A proof that ended before runs kept this isn't listed.
+stopped. A proof that ended before runs kept this isn't listed. What a run took as a proof's result
+stands, and isn't asked about again, but for a paused one and a conversation project's that left a
+question: either may have gone on since.
 
 In `t3_workflow` it also lists, reads, resumes and cancels its own project's runs, and lists their open
 questions: the runs about the project's tickets, and those it started for itself, such as a card, a

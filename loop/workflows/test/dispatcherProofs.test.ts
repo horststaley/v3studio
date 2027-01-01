@@ -287,6 +287,71 @@ describe("a dispatcher's look at its project's proofs", () => {
     ]);
   });
 
+  it("asks again of a proof an answer may have set going, until a later one has its task", async () => {
+    const left = {
+      status: "COMPLETE",
+      updated: null,
+      summary: "",
+      url: null,
+      properties: [],
+      left: ["May head start at 8?"],
+    };
+    const script: ReadonlyArray<FakeTask> = [{ hold: true, result: RESULT }];
+    const ended = (on: ProofRecord["on"]) => record({ state: "ended", on: on!, result: left });
+    const [answered] = await look(
+      ([on]) => ({ "project-1": { "run-1": { "proof/1": ended(on) } } }),
+      [{ runId: "run-1" }],
+      script,
+      { conversation: "new" },
+    );
+    expect(given(answered).proofs).toMatchObject([{ state: "going", questions: [] }]);
+    const [both] = await look(
+      ([on]) => ({
+        "project-1": {
+          "run-1": { "proof/1": ended(on), "proof/2": record({ on: on! }) },
+          "run-2": { "proof/1": record({ on: on!, at: "2026-12-20T11:00:00.000Z" }) },
+        },
+      }),
+      [{ runId: "run-1" }],
+      script,
+      { conversation: "new" },
+    );
+    expect(given(both).proofs).toMatchObject([
+      { state: "ended", questions: ["May head start at 8?"] },
+      { state: "not known", why: "a later proof went into its Aristotle project since" },
+    ]);
+  });
+
+  it("doesn't say that nothing is asked when that can't be told", async () => {
+    const script: ReadonlyArray<FakeTask> = [
+      { questions: [{ id: "q-1", content: "May head start at 8?" }] },
+    ];
+    const why = "Aristotle didn't say just now whether it has open questions";
+    const [unlisted] = await look(
+      ([on]) => ({ "project-1": { "run-1": { "proof/1": record({ on: on! }) } } }),
+      [{ runId: "run-1" }],
+      script,
+      { looks: "unasked" },
+    );
+    // Nor whose a question is, where what an earlier proof had open isn't known.
+    const [mixed] = await look(
+      ([on]) => ({
+        "project-1": {
+          "run-1": {
+            "proof/1": record({ on: { ...on!, before: { properties: [], questions: null } } }),
+          },
+        },
+      }),
+      [{ runId: "run-1" }],
+      script,
+      { conversation: "new" },
+    );
+    for (const run of [unlisted, mixed]) {
+      expect(given(run).proofs).toMatchObject([{ state: "going", why }]);
+      expect(given(run).proofs[0]).not.toHaveProperty("questions");
+    }
+  });
+
   it("gives the open questions, and says so when Aristotle doesn't answer", async () => {
     const script: ReadonlyArray<FakeTask> = [
       { questions: [{ id: "q-1", content: "May head start at 8?" }] },

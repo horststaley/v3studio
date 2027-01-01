@@ -982,6 +982,8 @@ export interface Live {
   readonly paused: Short | "check-in" | null;
   /** As it is now: its own properties, past `before`, and in `left` its open questions. */
   readonly result: Result;
+  /** Whether its open questions can't be told: not listed, or maybe an earlier proof's. */
+  readonly unlisted: boolean;
 }
 
 /** Why a paused task is paused: the CLI gives whose credits ran out, and the rest in words. */
@@ -1004,9 +1006,12 @@ export const liveNow = (
     const reply = await look(config, project, task, signal, before === undefined ? 0 : EVENTS);
     if (reply === undefined) return null;
     const listed = field(reply, "properties");
-    const open = (await openQuestions(config, project, task, signal))?.filter(
-      ({ id }) => before?.questions?.includes(id) !== true,
-    );
+    const asked = await openQuestions(config, project, task, signal);
+    // A conversation project lists every prompt's questions under its one task.
+    const open =
+      before?.questions === null && task === project && asked?.length !== 0
+        ? undefined
+        : asked?.filter(({ id }) => before?.questions?.includes(id) !== true);
     const stands = standOf(reply, before, open?.length !== 0);
     const paused = text(field(field(reply, "task"), "status")) === "PAUSED";
     const all = Array.isArray(listed) ? listed : [];
@@ -1018,6 +1023,7 @@ export const liveNow = (
         before === undefined ? all : changedSince(before, all, field(reply, "events")),
         (open ?? []).map(({ content }) => content),
       ),
+      unlisted: open === undefined,
     };
   }).pipe(Effect.orElseSucceed(() => null));
 

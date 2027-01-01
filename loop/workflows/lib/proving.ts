@@ -482,7 +482,12 @@ const noteStart = (
       return settled ? never : Effect.void;
     case "unknown":
       return started.said === undefined
-        ? Effect.void
+        ? Effect.flatMap(recordsOf(ctx.p.project, ctx.runId).get, (all) =>
+            // The look before this one said it never started, which no longer holds.
+            Option.getOrUndefined(all)?.[job.at]?.state === "never"
+              ? note(ctx, job, offer, { state: "sending" })
+              : Effect.void,
+          )
         : note(ctx, job, offer, {
             state: "sending",
             why: `the send failed with: ${proof.nameless(started.said)}`,

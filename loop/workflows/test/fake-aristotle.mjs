@@ -405,7 +405,7 @@ if (command === "tasks") {
 if (command === "show" && args[1] === "--json" && args[2] === "--") {
   // Rate limited, with nothing on stdout.
   if (state.lookupLimited === true) process.exit(6);
-  if (state.lookupBlocked === true) {
+  if (state.lookupBlocked === true || state.lookups >= (state.blockedAfterLookups ?? Infinity)) {
     process.stderr.write("Error: request blocked by a proxy (403 Forbidden, via proxy.test)\n");
     process.exit(4);
   }
@@ -569,7 +569,7 @@ if (command === "show") {
   }
 }
 if (command === "questions" && !args.includes("--answer")) {
-  if (state.looks === "limited") process.exit(6);
+  if (["limited", "unasked"].includes(state.looks)) process.exit(6);
   const project = state.projects.find((each) => each.id === args[1]);
   const task =
     option("--task") === undefined ? project.tasks.at(-1) : taskById(state, option("--task"));

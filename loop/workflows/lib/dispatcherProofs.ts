@@ -46,6 +46,7 @@ const Shown = Schema.Struct({
       }),
     ),
   ),
+  /** Left out when they can't be told. */
   questions: Schema.optional(Schema.Array(Schema.String)),
 });
 type Shown = typeof Shown.Type;
@@ -63,11 +64,27 @@ const PAUSED = {
   "check-in": "Aristotle waits at a credit check-in for the owner",
 } as const;
 const UNSAID = "Aristotle didn't say how it stands just now";
+const UNLISTED = "Aristotle didn't say just now whether it has open questions";
+const OVERTAKEN = "a later proof went into its Aristotle project since";
+
+type Kept = ProofRecord & { readonly runId: string };
+const sentAt = (record: ProofRecord) => record.sent?.at ?? record.at;
+/** Whether a later proof has the task of this one, as in a conversation project: it shows that one. */
+const overtaken = ({ on, ...record }: Kept, all: ReadonlyArray<Kept>) =>
+  on !== undefined &&
+  on.task !== null &&
+  all.some(
+    (other) =>
+      other.on?.project === on.project &&
+      other.on.task === on.task &&
+      sentAt(other) > sentAt(record),
+  );
 
 /** How a proof stands, by its record and, where that leaves it open, by Aristotle now. */
 const standing = (
   record: ProofRecord,
   live: aristotle.Live | null,
+  later: boolean,
 ): Pick<Shown, "state" | "why"> => {
   switch (record.state) {
     case "never":
@@ -87,7 +104,7 @@ const standing = (
     case "ended": {
       const uncounted = record.result?.uncounted;
       if (live === null || live.stands === "ended" || live.stands === "unknown") {
-        return record.result?.status === "PAUSED" && live?.stands !== "ended"
+        return record.result?.status === "PAUSED" && live?.stands !== "ended" && !later
           ? { state: "paused", why: UNSAID }
           : {
               state: "ended",
@@ -100,31 +117,37 @@ const standing = (
     // falls through
     case "started":
       return live === null || live.stands === "unknown"
-        ? { state: "not known", why: UNSAID }
+        ? { state: "not known", why: later ? OVERTAKEN : UNSAID }
         : live.stands === "paused"
           ? {
               state: "paused",
               why: live.paused === null ? "Aristotle didn't say why" : PAUSED[live.paused],
             }
-          : { state: live.stands };
+          : { state: live.stands, ...(live.unlisted ? { why: UNLISTED } : {}) };
   }
 };
 
 /** One proof as the dispatcher reads it, with all Aristotle says of it when it is `whole`. */
 const shown = Effect.fn("shown")(function* (
   config: aristotle.AristotleConfig | undefined,
-  record: ProofRecord & { readonly runId: string },
+  record: Kept,
   whole: boolean,
+  later: boolean,
 ) {
   const { on } = record;
-  // What a run took as its result stands, but for one that only paused: that may have gone on.
+  // What a run took as its result stands, but for one that may have gone on since: one that only
+  // paused, or a conversation project's that left a question, which an answer sets going again.
   const open =
-    record.state === "started" || (record.state === "ended" && record.result?.status === "PAUSED");
+    !later &&
+    (record.state === "started" ||
+      (record.state === "ended" &&
+        (record.result?.status === "PAUSED" ||
+          (on?.task === on?.project && (record.result?.left?.length ?? 0) > 0))));
   const live =
     config === undefined || on === undefined || !open
       ? null
       : yield* aristotle.liveNow(config, on.project, on.task, on.before);
-  const now = standing(record, live);
+  const now = standing(record, live, later);
   const result = live !== null && live.stands !== "unknown" ? live.result : record.result;
   const stated =
     config === undefined || on === undefined || result === undefined || !whole
@@ -165,7 +188,10 @@ const shown = Effect.fn("shown")(function* (
               ...(property.why === "" ? {} : { why: property.why }),
             };
           }),
-          questions: result.left ?? [],
+          // A run's own result has none both when it asked nothing and when that can't be told.
+          ...(result.left === undefined && (live === null || live.unlisted)
+            ? {}
+            : { questions: result.left ?? [] }),
         }),
   } satisfies Shown;
 });
@@ -210,12 +236,13 @@ export const dispatcherProofs = (
         },
         Effect.gen(function* () {
           const config = loadMachine()?.aristotle;
-          const records = (yield* allRecords(who.project)).filter(
+          const all = yield* allRecords(who.project);
+          const records = all.filter(
             ({ runId }) => asked.runId === undefined || runId === asked.runId,
           );
           const proofs = yield* Effect.forEach(
             records.slice(0, SHOWN),
-            (record) => shown(config, record, asked.runId !== undefined),
+            (record) => shown(config, record, asked.runId !== undefined, overtaken(record, all)),
             { concurrency: AT_ONCE },
           );
           const credits = config === undefined ? "unknown" : yield* aristotle.credits(config);

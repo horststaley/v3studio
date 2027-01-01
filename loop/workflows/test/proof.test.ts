@@ -1623,6 +1623,20 @@ describe("proving a PR with Aristotle", () => {
       ]);
     });
 
+    it("is no longer on record once a look after it can't tell", async () => {
+      // The send's own look and the three after it are answered, the one after the card isn't.
+      const ended = await start(
+        { dropSubmits: 1, credits: "none", blockedAfterLookups: 4 },
+        { "proof/1/absent": "Try again", "proof/1/lost": "Go on without it" },
+      );
+      expect(ended.run.status).toBe("completed");
+      expect(steps(ended)).toContain("proof/1/lost");
+      expect(ended.proofs).toEqual([
+        { "proof/1": expect.objectContaining({ state: "sending", sent: expect.anything() }) },
+      ]);
+      expect(JSON.stringify(ended.proofs)).not.toContain('"why"');
+    });
+
     it("isn't said where a second send is refused after a first that may have started", async () => {
       // The first was made, but cut off before it got the name it is looked for by.
       const ended = await start(
