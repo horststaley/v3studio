@@ -37,12 +37,13 @@ type Written = Pick<Dispatched, "createdBy"> & Partial<Dispatched>;
 /**
  * Whether a message is another's: not the owner's from a signed-in app, the loop's own (`system`),
  * or the server's own work. A client's message is always `user`, and can't pass for the server's by
- * the fields it sets.
+ * the fields it sets. A schedule says itself who saved it, so its message is always another's.
  */
 export const isFromAnother = (message: Written) =>
-  message.fromSignedInApp !== true &&
-  message.createdBy !== "system" &&
-  (message.createdBy === "user" || !isServerWork(message));
+  message.scheduledTaskId !== undefined ||
+  (message.fromSignedInApp !== true &&
+    message.createdBy !== "system" &&
+    (message.createdBy === "user" || !isServerWork(message)));
 
 /** Whether a message waits for the dispatcher's next wake. */
 export const waitsForWake = (

@@ -231,6 +231,24 @@ describe("a message in a dispatcher's chat", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("keeps a schedule's message for the next wake, whoever it says saved it", () =>
+    Effect.gen(function* () {
+      yield* turnOn;
+      const threadId = ThreadId.make("thread-system-schedule");
+      yield* createThread(threadId, "dispatcher");
+      yield* write("nightly", {
+        threadId,
+        createdBy: "system",
+        creationSource: "server",
+        scheduledTaskId: "task-1" as never,
+      });
+      expect(yield* chat(threadId)).toMatchObject({
+        messages: [{ id: "nightly", turn: false }],
+        runs: [],
+      });
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("starts a turn as ever when the owner's app or the loop sends it", () =>
     Effect.gen(function* () {
       yield* turnOn;

@@ -738,6 +738,7 @@ it.effect("the Studio chat is listed, takes only its owner's words and stays in 
     for (const [id, by] of [
       ["client", { createdBy: "user" }],
       ["schedule", { createdBy: "user", scheduledTaskId: ScheduledTaskId.make("nightly") }],
+      ["system", { createdBy: "system", scheduledTaskId: ScheduledTaskId.make("nightly") }],
       ["agent", { createdBy: "agent" }],
     ] as const) {
       const error = yield* Effect.flip(send(`message:studio-${id}`, [], by));

@@ -5,7 +5,7 @@ import {
   isAtomCommandInterrupted,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -21,6 +21,7 @@ export function useStudioChat() {
   const gt = useGT();
   const m = useMessages();
   const navigate = useNavigate();
+  const router = useRouter();
   const environmentIds = useAtomValue(
     serverEnvironment.studioEnvironmentsAcross(JSON.stringify(useWorkflowEnvironmentIds())),
   );
@@ -31,6 +32,7 @@ export function useStudioChat() {
   // The first time, the server starts the chat's agent, which takes a few seconds.
   const [opening, setOpening] = useState<EnvironmentId | null>(null);
   const open = async (environmentId: EnvironmentId) => {
+    const from = router.state.location.pathname;
     setOpening(environmentId);
     const result = await openStudio({ environmentId, input: {} });
     if (result._tag === "Success") {
@@ -38,6 +40,8 @@ export function useStudioChat() {
       // A thread made just now would open as one that isn't there.
       await waitForThreadShell(thread);
       setOpening(null);
+      // Someone who went elsewhere meanwhile stays there.
+      if (router.state.location.pathname !== from) return;
       void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(thread) });
       return;
     }

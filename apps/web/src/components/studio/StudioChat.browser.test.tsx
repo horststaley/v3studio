@@ -268,6 +268,27 @@ it("opens from Workflows, with the card that waits for the owner", async () => {
   await expect.element(cards.getByRole("button", { name: "Yes" })).toBeVisible();
 });
 
+it("leaves someone who went elsewhere while it opened where they are", async () => {
+  await page.viewport(1280, 800);
+  using studio = server(only(STUDIO_WORKFLOW));
+  let ready = () => {};
+  const started = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  studio.opened.mockReturnValueOnce(
+    Effect.promise(() => started).pipe(Effect.as({ threadId: chat.id })),
+  );
+  await using app = await openApp("/settings/general");
+  const button = page.getByRole("button", { name: "Studio", exact: true });
+  await button.click();
+  await vi.waitFor(() => expect(studio.opened).toHaveBeenCalledOnce());
+  await expect.element(button).toBeDisabled();
+  await app.router.navigate({ to: "/settings/labs" });
+  ready();
+  await expect.element(button).toBeEnabled();
+  expect(app.router.state.location.pathname).toBe("/settings/labs");
+});
+
 it("says why it couldn't be opened, and isn't there on a server without it", async () => {
   await page.viewport(1280, 800);
   {
