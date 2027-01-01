@@ -631,7 +631,7 @@ export const ticket = workflow(
       plan: dispatch.value.plan,
       screens: p.pictures?.paths,
       spec,
-      proves: proofs === undefined ? undefined : asksProof?.files.map(proof.scrub),
+      proves: proofs === undefined ? undefined : asksProof && proof.toldFiles(asksProof.files),
     };
     const built = yield* agent("build", {
       ...builderOf(p),

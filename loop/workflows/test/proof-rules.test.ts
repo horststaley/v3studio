@@ -13,6 +13,7 @@ import {
   nameless,
   ownerOutcome,
   pathProblems,
+  plainly,
   offerOutcome,
   progressOf,
   provable,
@@ -33,6 +34,8 @@ import {
   turnSent,
   turnTaken,
   turnUnsent,
+  toldFiles,
+  withoutOthers,
 } from "../lib/proof.ts";
 
 // Every fake credential here is built from parts, so no whole one is in the source.
@@ -120,6 +123,78 @@ describe("what goes to Aristotle", () => {
     ]);
     const many = Array.from({ length: 101 }, (_, index) => `src/f${index}.c`);
     expect(pathProblems(many, [], many)).toEqual(["101 files, more than 100"]);
+    // A document left out still counts.
+    const docs = Array.from({ length: 100 }, (_, index) => `docs/d${index}.md`);
+    const { files, context, left } = withoutOthers({
+      files: ["src/ring.c"],
+      context: docs,
+      properties: [],
+      why: "",
+    });
+    expect(pathProblems(files, context, null, [], left)).toEqual(["101 files, more than 100"]);
+    expect(pathProblems(files, context, null, [], left?.slice(1))).toEqual([]);
+  });
+
+  it("leaves out only files of a kind Aristotle doesn't take", () => {
+    const offer = {
+      files: ["src/ring.c", "docs/spec.md", "deploy/.env"],
+      context: ["Makefile", "docs/spec.md", "../notes.md", "tools/gen.py", "keys/a.pem"],
+      properties: [],
+      why: "",
+    };
+    expect(withoutOthers(offer)).toEqual({
+      ...offer,
+      files: ["src/ring.c", "deploy/.env"],
+      context: ["Makefile", "../notes.md", "keys/a.pem"],
+      left: ["docs/spec.md", "tools/gen.py"],
+    });
+    const code = { ...offer, files: ["src/ring.c"], context: ["src/ring.h"] };
+    expect(withoutOthers(code)).toBe(code);
+    expect(toldFiles(["docs/spec.md", "src/ring.c"])).toEqual(["src/ring.c"]);
+    expect(toldFiles(["docs/spec.md"])).toEqual(["docs/spec.md"]);
+  });
+
+  it("refuses a list with nothing left to prove, even beside code it needs", () => {
+    for (const changed of [null, ["docs/spec.md"]]) {
+      expect(pathProblems([], ["src/ring.c"], changed)).toEqual([
+        "none of the files to prove is code Aristotle takes",
+      ]);
+    }
+  });
+
+  it("says why it refuses in plain words that name no file, each once", () => {
+    const many = Array.from({ length: 101 }, (_, index) => `src/f${index}.c`);
+    const said = (problems: ReadonlyArray<string>) => plainly(problems);
+    expect(said(pathProblems([], [], null))).toBe(
+      "none of the files to prove is code Aristotle takes",
+    );
+    expect(said(pathProblems(["src/ring.c"], [".env", "a.pem"], null))).toBe(
+      "a file looks like it holds a key",
+    );
+    // Also where a name holds the key itself, of a file that would else go or be left out.
+    for (const name of [`src/ghp_${"x".repeat(36)}.c`, `docs/ghp_${"x".repeat(36)}.md`]) {
+      const offer = { files: ["src/ring.c", name], context: [], properties: [], why: "" };
+      expect(withoutOthers(offer)).toBe(offer);
+      const problems = pathProblems(offer.files, [], null);
+      expect(said(problems)).toBe("a file looks like it holds a key");
+      expect(problems.join()).not.toContain("x".repeat(36));
+    }
+    expect(said(contentProblems("src/a.c", `ghp_${"x".repeat(36)}`))).toBe(
+      "a file looks like it holds a key",
+    );
+    expect(said(pathProblems(["../a.c", "src/`a.c", "src/b.c", "src/b.c"], [], null))).toBe(
+      "a file isn't in the repository, a file's name can't be shown as written and a file is named twice",
+    );
+    expect(said(pathProblems(["src/ring.h"], [], null))).toBe("there is no source file among them");
+    expect(said(pathProblems(many, [], null))).toBe("there are too many files");
+    expect(said([`src/a.c: no such file at ${"a".repeat(7)}`])).toBe(
+      "a file isn't in the repository",
+    );
+    expect(said(["5242881 bytes in all, more than 5242880"])).toBe("the files are too big");
+    expect(said(["the prompt: holds text shaped like a GitHub token"])).toBe(
+      "what it asks looks like it holds a key",
+    );
+    expect(said(["something new"])).toBe("some files couldn't go to Aristotle");
   });
 
   it("names the kind of secret a file holds, never its text", () => {
