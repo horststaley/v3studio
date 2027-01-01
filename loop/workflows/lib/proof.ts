@@ -155,7 +155,9 @@ const nameProblem = (path: string) => {
   if (path.includes("`") || spelled(path) !== path) {
     return `${JSON.stringify(path)}: a name the cards can't show as written`;
   }
-  if (CREDENTIAL_NAMES.test(path)) return `${path}: named like a file that holds a credential`;
+  if (CREDENTIAL_NAMES.test(path) || secretsIn(path).length > 0) {
+    return `${scrub(path)}: named like a file that holds a credential`;
+  }
   return undefined;
 };
 
@@ -184,15 +186,18 @@ export const toldFiles = (files: ReadonlyArray<string>) => {
 /**
  * Why each path can't be sent, by name: one outside the repo, of a kind Aristotle doesn't take, or
  * named like a credential. Also, none of `files` the PR changes, no source at all, or too many.
- * `changed` is null where the ticket names the files, whatever the PR changes.
+ * `changed` is null where the ticket names the files, whatever the PR changes. Those `left` out
+ * still count towards the most a list may name.
  */
 export const pathProblems = (
   files: ReadonlyArray<string>,
   context: ReadonlyArray<string>,
   changed: ReadonlyArray<string> | null,
   older: ReadonlyArray<string> = [],
+  left: ReadonlyArray<string> = [],
 ): ReadonlyArray<string> => {
   const all = [...files, ...context, ...older];
+  const named = all.length + left.length;
   const problems = all.flatMap((path) => {
     const problem = nameProblem(path);
     if (problem !== undefined) return [problem];
@@ -212,7 +217,7 @@ export const pathProblems = (
             ? []
             : ["no C, C++, Rust or Verilog source among them"]),
         ]),
-    ...(all.length > LIMITS.files ? [`${all.length} files, more than ${LIMITS.files}`] : []),
+    ...(named > LIMITS.files ? [`${named} files, more than ${LIMITS.files}`] : []),
   ];
 };
 

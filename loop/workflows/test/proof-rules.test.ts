@@ -123,6 +123,16 @@ describe("what goes to Aristotle", () => {
     ]);
     const many = Array.from({ length: 101 }, (_, index) => `src/f${index}.c`);
     expect(pathProblems(many, [], many)).toEqual(["101 files, more than 100"]);
+    // A document left out still counts.
+    const docs = Array.from({ length: 100 }, (_, index) => `docs/d${index}.md`);
+    const { files, context, left } = withoutOthers({
+      files: ["src/ring.c"],
+      context: docs,
+      properties: [],
+      why: "",
+    });
+    expect(pathProblems(files, context, null, [], left)).toEqual(["101 files, more than 100"]);
+    expect(pathProblems(files, context, null, [], left?.slice(1))).toEqual([]);
   });
 
   it("leaves out only files of a kind Aristotle doesn't take", () => {
@@ -161,6 +171,14 @@ describe("what goes to Aristotle", () => {
     expect(said(pathProblems(["src/ring.c"], [".env", "a.pem"], null))).toBe(
       "a file looks like it holds a key",
     );
+    // Also where a name holds the key itself, of a file that would else go or be left out.
+    for (const name of [`src/ghp_${"x".repeat(36)}.c`, `docs/ghp_${"x".repeat(36)}.md`]) {
+      const offer = { files: ["src/ring.c", name], context: [], properties: [], why: "" };
+      expect(withoutOthers(offer)).toBe(offer);
+      const problems = pathProblems(offer.files, [], null);
+      expect(said(problems)).toBe("a file looks like it holds a key");
+      expect(problems.join()).not.toContain("x".repeat(36));
+    }
     expect(said(contentProblems("src/a.c", `ghp_${"x".repeat(36)}`))).toBe(
       "a file looks like it holds a key",
     );

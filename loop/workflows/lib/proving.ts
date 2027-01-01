@@ -358,7 +358,7 @@ const gather = Effect.fn("gather")(function* (
     // The ticket named the files itself, whatever the pull request changes.
     ...(changed === null ? { why: proof.plainly(problems) } : {}),
   });
-  const wrong = proof.pathProblems(offer.files, offer.context, changed, older);
+  const wrong = proof.pathProblems(offer.files, offer.context, changed, older, offer.left);
   if (wrong.length > 0) return refused(wrong);
   const { read, problems } = yield* github.filesAt(ctx.p.github, ctx.p.repo, job.head, [
     ...offer.files,
