@@ -1483,6 +1483,9 @@
   "9d1b5fc49478c312": "첫 실행에서 시작됨",
   "d4b2f7ee5a355f8b": "작업 영역",
   "af9c8e3ea9b92d8c": "작업 영역 선택",
+  "2a1f08fa7a4662a3": "추가 항목",
+  "fbf746da59da508c": "Ubuntu에서",
+  "147790947998f83e": [["file"], " (사용 중)"],
   "60905071ee02f159": "도구",
   "02a71092f364ea98": "플래너",
   "1c218380789bcb33": "빌더",
@@ -2919,6 +2922,9 @@
   "7fbc2e5eaea20d5f": ["GitHub 티켓, ", ["repository"]],
   "b324f90a75e421d3": ["V3 Studio, ", ["prefix"], " (신규)"],
   "8e0f41c8e3535bbf": ["V3 Studio, ", ["prefix"]],
+  "106d04f9e8921b46": "Ubuntu의 도구이며 아래에서 선택합니다.",
+  "372ed0d527de2e10": ["현재 사용 중인 버전의 ", ["file"], "(으)로 빌드합니다."],
+  "362669c3ebdf67c6": [["file"], "(으)로, 브랜치의 최신 커밋에 있는 파일을 사용해 빌드합니다."],
   "a4656c0da1840e7b": [["names"], "을(를) 사용하려면 ", ["providerName"], " ", ["version"], " 이상이 필요하지만 Homebrew claude-code cask에는 ", ["latestVersion"], "까지만 있습니다. claude-code@latest cask로 전환하세요: ", ["command"]],
   "20538d70a2b66a9f": [
     [

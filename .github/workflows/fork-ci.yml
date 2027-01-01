@@ -843,7 +843,7 @@ jobs:
           cargo build --locked
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked --no-fail-fast
-          shellcheck -x setup.sh home.sh proxy/log-room.sh image/git-credential-loop tests/browser-vm.sh tests/log-room.sh tests/home.sh
+          shellcheck -x setup.sh home.sh proxy/log-room.sh image/git-credential-loop tests/browser-vm.sh tests/log-room.sh tests/home.sh tests/image-file.sh
           bash setup.sh --dry-run "$USER" > /dev/null
 
       - name: Check the commands that add a project and run one command as root, in a container with systemd

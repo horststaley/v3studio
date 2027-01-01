@@ -1483,6 +1483,9 @@
   "9d1b5fc49478c312": "Started by the first run",
   "d4b2f7ee5a355f8b": "Workspace",
   "af9c8e3ea9b92d8c": "Choose a workspace",
+  "2a1f08fa7a4662a3": "Added to it",
+  "fbf746da59da508c": "From Ubuntu",
+  "147790947998f83e": [["file"], " (in use)"],
   "60905071ee02f159": "Tools",
   "02a71092f364ea98": "Planner",
   "1c218380789bcb33": "Builder",
@@ -2919,6 +2922,9 @@
   "7fbc2e5eaea20d5f": ["GitHub issues, ", ["repository"]],
   "b324f90a75e421d3": ["V3 Studio, ", ["prefix"], " (new)"],
   "8e0f41c8e3535bbf": ["V3 Studio, ", ["prefix"]],
+  "106d04f9e8921b46": "Tools from Ubuntu, picked below.",
+  "372ed0d527de2e10": ["Built from ", ["file"], ", as it is in use now."],
+  "362669c3ebdf67c6": ["Built from ", ["file"], ", with the files of the branch's newest commit."],
   "a4656c0da1840e7b": ["Using ", ["names"], " requires ", ["providerName"], " ", ["version"], " or newer, but the claude-code Homebrew cask only has ", ["latestVersion"], ". Switch to the claude-code@latest cask: ", ["command"]],
   "20538d70a2b66a9f": [
     [

@@ -1051,6 +1051,11 @@ its folder.
 - What its workspace lacks: rules read what the CI, the README and the build files install with apt, the
   model names what else the project needs, and code keeps what Ubuntu 24.04 has and the picked workspace
   doesn't (`v3studio-project packages`). What the CI gets from elsewhere is named as left out.
+- **The project's own image file** can take the place of those tools: if the newest commit of the base has
+  `loop/Containerfile`, it proposes that, and other files named like image files are there to pick. For a
+  project that is built from one already, it proposes the newer commit only if the file's text is another
+  there. Without such a file nothing is said of it. In a repository so large that GitHub doesn't list all
+  its files, some others may be missing from the list.
 - A repository without checks is proposed one named `Test`, builders that may change the checks, and a
   first ticket that adds it. The check is required from the start, so nothing merges before that ticket.
 - **Where its tickets live** is a pick from a list: V3 Studio's own list with each start of a number it has,
@@ -1062,10 +1067,13 @@ its folder.
 
 `loop-project-setup` checks every choice again and asks once, on a card that holds all of it. After the Yes:
 
-1. **Its workspace,** if you picked packages for it: root's `v3studio-project build` has it built and tried
-   (`loop/boxes/README.md`, "A project's own packages"). If only Ubuntu's archive doesn't answer, it waits
-   five minutes and builds again by itself, three times at most, on the same Yes. If it fails, nothing
-   changes, and the part says why, with the package if it was one.
+1. **Its workspace,** if you picked packages or an image file for it: root's `v3studio-project build` has
+   it built and tried (`loop/boxes/README.md`, "A project's own packages" and "A project's own image
+   file"). An image file is taken from the base's newest commit, also when the form offered an older one.
+   Only the one in use stays at its commit, while the base has that. Code reads the file's text there for
+   the card, which names the commit, and has the project's folder fetch it. If only Ubuntu's archive
+   doesn't answer, it waits five minutes and builds again by itself, three times at most, on the same Yes.
+   If it fails, nothing changes, and the part says why, with the package or the file's part if it was one.
 2. **The server's settings:** root's `v3studio-project add` reads the Yes itself, by the warden's rules, and
    adds the project's own entries. Until it has, nothing else changes. It waits for a moment in which no
    agent is at work, for a day or so if it has to.
@@ -1087,8 +1095,8 @@ its folder.
 Then it reads all of it back. It ends "Set up.", or says what is missing and what to do. Started again with
 the same choices, and a new Yes, it goes on from there: each part looks first and adds only what isn't
 there. It never changes what is set already, so a choice that differs is refused before the card. The one
-exception is the packages: another proposal and setup of the same project change them. Two setups of one project
-take turns on all that comes after GitHub access, so nothing is added twice.
+exception is the packages or the image file: another proposal and setup of the same project change them.
+Two setups of one project take turns on all that comes after GitHub access, so nothing is added twice.
 
 Two more runs belong to it. `loop-package-search` looks in Ubuntu's list for the page: each search is a run
 that ends as skipped, with its answer in the step `search`, so the server keeps the newest 500 and deletes
@@ -1109,7 +1117,11 @@ Known limits:
   project is bound to it already; connecting one is in the project's settings.
 - The page offers the choice once the warden is as new as V3 Studio, which an ordinary update of the server
   sees to. Until then, and for an app that doesn't know the choice, a project keeps the list it has.
-- Packages come from Ubuntu's `main` and `universe` alone.
+- Packages come from Ubuntu's `main` and `universe` alone. What else a project needs takes an image file.
+- A card shows an image file whole, so it holds plain English letters and signs, without backticks, `**` or
+  `__`, and 16000 characters at most. What needs those goes in a script beside it, which the card doesn't show.
+- The page offers an image file once the warden is as new as V3 Studio, and the owner has run
+  `sudo loop/update/setup.sh` again, which brings the server the command that builds one.
 - A GitHub repository with issue statuses of its own tells them only once it has an issue. Until then you
   are offered GitHub's usual ones. If the setup files a first ticket, its end says to pick others in the
   settings; without one, look at them there yourself once there is an issue.
