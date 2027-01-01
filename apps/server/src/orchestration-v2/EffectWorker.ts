@@ -465,6 +465,9 @@ export const layerExecutor: Layer.Layer<
                         dispatchMode: { type: "queue_after_active" },
                         createdBy: message.createdBy,
                         creationSource: message.creationSource,
+                        ...(message.fromSignedInApp === true
+                          ? { fromSignedInApp: true as const }
+                          : {}),
                         ...(message.delegatedCompletion === undefined
                           ? {}
                           : { delegatedCompletion: message.delegatedCompletion }),

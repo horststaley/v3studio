@@ -138,6 +138,7 @@ import {
   type PullRequestWatchWake,
 } from "./pullRequestWatch.ts";
 import { outputRequestProblem, wasCutOwingOutput } from "./runOutput.ts";
+import * as DispatcherMessages from "./dispatcherMessages.ts";
 import { BACKGROUND_WORK_REFUSALS, userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { ServerActivation, withoutParentSpan } from "../serverActivation.ts";
@@ -477,6 +478,21 @@ export class OrchestratorSteerBlockedByQuestionError extends Schema.TaggedError<
   }
 }
 
+/** What commits with a message that waits for a dispatcher's wake. */
+type WaitingMessageCommit = Required<
+  Pick<Parameters<EventSinkV2["Service"]["commitCommand"]>[0], "newsTurnItemId" | "alongside">
+>;
+
+/** A message only a wake can bring to a project's dispatcher, which has none while it is off. */
+export class OrchestratorDispatcherOffError extends Schema.TaggedError<OrchestratorDispatcherOffError>()(
+  "OrchestratorDispatcherOffError",
+  { commandId: CommandId, threadId: ThreadId },
+) {
+  override get message(): string {
+    return "This project's dispatcher is off, so your message was not sent and nothing waits for it. If the server has just started, the dispatcher may be back in a minute: send it again then.";
+  }
+}
+
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 
 /** The ceiling refusal under however many dispatch errors wrapped it on the way out. */
@@ -545,6 +561,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorProviderSelectionBusyError,
   OrchestratorRuntimeModeAboveCeilingError,
   OrchestratorSteerBlockedByQuestionError,
+  OrchestratorDispatcherOffError,
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
@@ -2181,6 +2198,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providerSessions = yield* ProviderSessionManagerV2;
   const backgroundCompactions = yield* BackgroundCompactions;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
+  const dispatcherMessages = yield* DispatcherMessages.DispatcherMessages;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimePolicy = yield* RuntimePolicyV2;
   // Dispatch records the checkpoint root. ProviderTurnStartService discovers the live folders after commit.
@@ -9140,6 +9158,118 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const latest = latestRestartContinuation(recentRuns, run);
       return latest.status === "queued" || isActiveRun(latest);
     });
+  });
+
+  /**
+   * Puts a message in a dispatcher's chat with no turn, which its box would refuse to start for, and
+   * returns what commits with it: its place, and the write that has the loop's next wake tell it.
+   */
+  const keepForDispatcher = Effect.fn("Orchestrator.keepForDispatcher")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    thread: OrchestrationV2AppThread,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    yield* ensureWithinTurnInputLimit(command, command.text);
+    const problem =
+      thread.deletedAt !== null
+        ? `Thread ${thread.id} is deleted.`
+        : thread.archivedAt !== null
+          ? `Thread ${thread.id} is archived.`
+          : command.freshContext === true || command.outputSchema !== undefined
+            ? "A project's dispatcher reads messages when it next wakes, so it can't start a fresh conversation or return a result for one. Send the message without asking for either."
+            : (yield* projectionStore
+                  .getMessagesById(command.threadId, [command.messageId])
+                  .pipe(mapDispatchError(command))).has(command.messageId)
+              ? `Message ${command.messageId} is already in this thread.`
+              : undefined;
+    if (problem !== undefined) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: problem,
+      });
+    }
+    if (!(yield* dispatcherMessages.on(thread.projectId))) {
+      return yield* new OrchestratorDispatcherOffError({
+        commandId: command.commandId,
+        threadId: command.threadId,
+      });
+    }
+    const sender =
+      command.senderThreadId === undefined
+        ? null
+        : yield* projectionStore
+            .getThreadShell(command.senderThreadId)
+            .pipe(mapDispatchError(command));
+    const now = yield* DateTime.now;
+    const shared = {
+      createdBy: command.createdBy,
+      creationSource: command.creationSource,
+      ...(command.scheduledTaskId === undefined
+        ? {}
+        : { scheduledTaskId: command.scheduledTaskId }),
+      ...(command.senderThreadId === undefined ? {} : { senderThreadId: command.senderThreadId }),
+      ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
+      ...(command.headline === undefined ? {} : { headline: command.headline }),
+      threadId: command.threadId,
+      runId: null,
+      nodeId: null,
+      text: command.text,
+      attachments: command.attachments,
+      ...(command.context ? { context: command.context } : {}),
+      updatedAt: now,
+    };
+    const turnItemId = idAllocator.derive.userTurnItem({ messageId: command.messageId });
+    const emitEvent = emit(events, command);
+    yield* emitEvent({
+      type: "message.updated",
+      threadId: command.threadId,
+      occurredAt: now,
+      payload: {
+        ...shared,
+        id: command.messageId,
+        role: "user",
+        streaming: false,
+        createdAt: now,
+      },
+    });
+    yield* emitEvent({
+      type: "turn-item.updated",
+      threadId: command.threadId,
+      occurredAt: now,
+      payload: {
+        ...shared,
+        id: turnItemId,
+        type: "user_message",
+        messageId: command.messageId,
+        inputIntent: "turn_start",
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: yield* nextTurnItemOrdinal({ thread }),
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+      },
+    });
+    const guest = command.context?.guest;
+    const keep = dispatcherMessages.keep(thread.projectId, command.messageId, {
+      at: DateTime.formatIso(now),
+      from:
+        guest !== undefined
+          ? { kind: "guest", title: guest.name }
+          : command.scheduledTaskId !== undefined
+            ? { kind: "schedule", title: null }
+            : command.senderThreadId !== undefined || command.linkedSender !== undefined
+              ? { kind: "thread", title: sender?.title ?? command.linkedSender?.title ?? null }
+              : { kind: "program", title: null },
+      // The chat's text of a guest's message says it comes from the owner, which the wake must not.
+      text: guest?.text ?? command.text,
+      files: command.attachments.length,
+    });
+    return { newsTurnItemId: turnItemId, alongside: keep };
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
@@ -19921,6 +20051,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       };
       readonly updateDelegatedCompletionOnlyRunId?: RunId;
       readonly startsQueuedRun?: boolean;
+      readonly waiting?: WaitingMessageCommit;
     },
     OrchestratorV2Error
   > {
@@ -19941,6 +20072,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       | undefined;
     let updateDelegatedCompletionOnlyRunId: RunId | undefined;
     const startsQueuedRun = yield* Ref.make(false);
+    let waiting: WaitingMessageCommit | undefined;
     switch (command.type) {
       case "thread.create": {
         yield* dispatchThreadCreate(command, events);
@@ -20319,6 +20451,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 text: guestSend.text,
                 context: { version: 1 as const, records: [], guest: guestSend.guest },
               };
+        if (DispatcherMessages.waitsForWake(thread, dispatched)) {
+          waiting = yield* keepForDispatcher(dispatched, thread, events);
+          break;
+        }
         cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects);
         yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
         break;
@@ -20575,6 +20711,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { updateDelegatedCompletionOnlyRunId }),
       startsQueuedRun: yield* Ref.get(startsQueuedRun),
+      ...(waiting === undefined ? {} : { waiting }),
     };
   });
 
@@ -20776,6 +20913,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
             cause._tag === "OrchestratorSteerBlockedByQuestionError" ||
+            cause._tag === "OrchestratorDispatcherOffError" ||
             // A step's continuation is refused for what ends (a turn, a question, background
             // work), and each try has an id of its own, so a rejection would only be a dead row.
             (cause._tag === "OrchestratorCommandRejectedError" &&
@@ -20917,6 +21055,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(plan.updateDelegatedCompletionOnlyRunId === undefined
           ? {}
           : { updateDelegatedCompletionOnlyRunId: plan.updateDelegatedCompletionOnlyRunId }),
+        ...plan.waiting,
       })
       .pipe(
         Effect.mapError(
@@ -22533,6 +22672,7 @@ export const layer: Layer.Layer<
   | ServerSettings.ServerSettingsService
   | TaskFolderStore.TaskFolderStore
   | ThreadForkServiceV2
+  | DispatcherMessages.DispatcherMessages
 > = Layer.effect(OrchestratorV2, makeOrchestrator()).pipe(
   // Layers memoize by reference, so this is the tracker ThreadLaunchService holds workspaces in.
   Layer.provide(Layer.merge(ThreadCommandExecutor.layer, WorktreeSetupTracker.layer)),

@@ -1,6 +1,9 @@
 import { MessageId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import {
+  ORCHESTRATOR_MCP_WAITING_SEND_NEXT,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts/orchestratorMcp";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -181,8 +184,9 @@ export const layer = McpToolAccess.toLayer(
             return {
               threadId: projection.thread.id,
               messageId,
-              runId: result.run.id,
-              status: result.run.status,
+              ...(result.run === null
+                ? { status: "queued" as const, next: ORCHESTRATOR_MCP_WAITING_SEND_NEXT }
+                : { runId: result.run.id, status: result.run.status }),
             };
           }),
       ),

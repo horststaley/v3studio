@@ -89,7 +89,10 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
 import { makeThreadFind } from "./ThreadFind.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
-import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import {
+  DISPATCHER_WORKFLOW,
+  unsentManualContinuationSource,
+} from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
 import {
   latestRootProviderFailure,
@@ -8824,12 +8827,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }
         if (runIds?.length === 0) return;
         const eligible = sql`type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)}`;
+        // What others wrote in a dispatcher's chat reaches its agent only as a wake quotes it.
+        const waitsForWake = sql`run_id IS NULL AND type = 'user_message' AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_threads t
+          WHERE t.thread_id = ${threadId}
+            AND json_extract(t.payload_json, '$.workflowRun.role') = 'dispatcher'
+            AND json_extract(t.payload_json, '$.workflowRun.workflow') = ${DISPATCHER_WORKFLOW}
+        )`;
         if (!("leaveOut" in options)) {
           const keys = yield* sql<{ readonly rowid: number; readonly bytes: number }>`
             SELECT rowid, octet_length(payload_json) AS bytes
             FROM orchestration_v2_projection_turn_items
               ${mode === "turn-start" && runIds !== undefined ? sql`INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx` : sql``}
             WHERE thread_id = ${threadId}
+              AND NOT (${waitsForWake})
               ${mode === "turn-start" ? sql`AND ${eligible}` : sql``}
               ${runIds === undefined ? sql`` : turnItemRunIdsMatch(threadId, runIds)}
             ORDER BY ${runIds === undefined ? sql`ordinal` : sql`+ordinal`} ASC, turn_item_id ASC
@@ -8856,7 +8867,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ${mode === "switch" ? eligible : sql`1`} AS eligible
           FROM orchestration_v2_projection_turn_items
             ${seeksRuns ? sql`INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx` : sql`INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx`}
-          WHERE thread_id = ${threadId} AND inline_work_output >= 0
+          WHERE thread_id = ${threadId} AND inline_work_output >= 0 AND NOT (${waitsForWake})
             ${runIds === undefined ? sql`` : sql`AND ${runIdsMatchOnIndex(runIds)}`}
           ORDER BY ordinal ASC, turn_item_id ASC
         `;

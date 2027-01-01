@@ -128,6 +128,8 @@ export const world = (
     readonly keeps?: (body: string) => string;
     /** Steps whose turn someone stops once it has started. */
     readonly stopped?: ReadonlySet<string>;
+    /** Steps whose turn goes on until it is stopped. */
+    readonly endless?: ReadonlySet<string>;
     /** Steps whose turn fails once it has started, with this detail. */
     readonly failed?: ReadonlyMap<string, string>;
     /** Steps whose turn fails before it starts, as after a sign-in that outlasted its wait. */
@@ -214,6 +216,7 @@ export const world = (
   /** Every turn started, by step, a turn started again included. */
   const starts: Array<string> = [];
   const stepOfTurn = new Map<string, string>();
+  const interrupted = Promise.withResolvers<void>();
   const agents = WorkflowAgents.of({
     start: Effect.fn("test.agents.start")(function* (input) {
       // A step in `busy` finds the thread still at another step's turn, as the server refuses it.
@@ -259,6 +262,10 @@ export const world = (
           neverStarted: true,
         });
       }
+      if (options.endless?.has(step)) {
+        yield* Effect.promise(() => interrupted.promise);
+        return { ending: "stopped" as const, detail: "interrupted", reply: "" };
+      }
       const ended = failure !== undefined ? "failed" : stopped.has(step) ? "stopped" : "completed";
       return yield* Effect.succeed({
         ending: ended as "completed" | "failed" | "stopped",
@@ -269,6 +276,7 @@ export const world = (
       });
     }),
     interrupt: Effect.fn("test.agents.interrupt")(function* () {
+      interrupted.resolve();
       return yield* Effect.succeed("ended" as const);
     }),
   });
@@ -588,6 +596,8 @@ export const world = (
     ticket,
     run,
     write,
+    /** The database's file, for a test that runs more of the server on it. */
+    database: state,
     migrate: Effect.provide(MIGRATIONS, database),
   };
 };

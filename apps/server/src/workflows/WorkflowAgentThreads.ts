@@ -274,11 +274,22 @@ const make = Effect.gen(function* () {
                 createdBy: "system",
                 creationSource: "server",
               })
-              .pipe(Effect.mapError(failed("Could not send to the thread")));
+              .pipe(
+                Effect.mapError(failed("Could not send to the thread")),
+                Effect.flatMap(({ run }) =>
+                  run === null
+                    ? Effect.fail(
+                        new WorkflowAgentError({
+                          reason: `Thread ${input.thread} started no turn for the step's message.`,
+                        }),
+                      )
+                    : Effect.succeed(run),
+                ),
+              );
           }),
         );
         yield* showIssue(input.issue, threadId);
-        return { threadId, turnId: sent.run.id };
+        return { threadId, turnId: sent.id };
       }
 
       if (input.project === undefined) {

@@ -69,6 +69,7 @@ import {
   type OrchestratorMcpThreadTimelineItem,
   type OrchestratorMcpThreadWaitInput,
   type OrchestratorMcpThreadWaitResult,
+  ORCHESTRATOR_MCP_WAITING_SEND_NEXT,
   orchestratorMcpQueueSendNext,
 } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -4749,7 +4750,8 @@ const make = Effect.gen(function* () {
             isThreadManagementError(error)
               ? threadManagementFailure(error)
               : error._tag === "OrchestratorSteerBlockedByQuestionError" ||
-                  error._tag === "OrchestratorSubagentThreadReadOnlyError"
+                  error._tag === "OrchestratorSubagentThreadReadOnlyError" ||
+                  error._tag === "OrchestratorDispatcherOffError"
                 ? failure("thread_not_sendable", error.message)
                 : failure(
                     "orchestration_error",
@@ -4777,13 +4779,17 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
         link: threadLinkFor(scope, input.threadId, target.thread.title),
         messageId,
-        runId: result.run.id,
-        ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),
-        status: result.run.status,
+        ...(result.run === null
+          ? { status: "queued" as const, next: ORCHESTRATOR_MCP_WAITING_SEND_NEXT }
+          : { runId: result.run.id, status: result.run.status }),
+        ...(result.run?.delegatedTaskId === undefined
+          ? {}
+          : { taskId: result.run.delegatedTaskId }),
         delivery: result.delivery,
         ...(result.read === undefined ? {} : { read: result.read }),
         // Fresh and result-asking sends always wait for their own turn, so nothing can deliver them sooner.
-        ...(input.mode === "queue" &&
+        ...(result.run !== null &&
+        input.mode === "queue" &&
         !input.freshContext &&
         input.outputSchema === undefined &&
         input.threadId !== parent?.thread.id
