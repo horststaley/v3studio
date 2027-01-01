@@ -1,3 +1,5 @@
+import { SIDEBAR_ROW_ITEM_NAMES } from "@t3tools/shared/sidebarRowLayout";
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -17,6 +19,12 @@ import {
 const ids = (tokens: ReadonlyArray<{ id: string }> | null) => tokens?.map((token) => token.id);
 const LINES = ["top", "middle", "bottom", "hidden"] as const;
 const VISIBLE_LINES = ["top", "middle", "bottom"] as const;
+
+it("calls each item what the server calls it", () => {
+  expect(
+    Object.fromEntries(SIDEBAR_ROW_ITEMS.map(({ id, label }) => [id, mSource(label)])),
+  ).toEqual(SIDEBAR_ROW_ITEM_NAMES);
+});
 
 describe("stored thread row layouts", () => {
   it.each([

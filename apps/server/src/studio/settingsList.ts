@@ -136,7 +136,7 @@ export const APP_SETTINGS: Readonly<Record<keyof ServerSettings, AppSetting | nu
   speechModelId: linked("voice", "Transcription model"),
   speechAcceleration: linked("voice", "Transcription hardware"),
   speechModelUnloadTimeout: linked("voice", "Unload model"),
-  speechProjectCustomWords: linked("voice", "Project dictionary"),
+  speechProjectCustomWords: linked("voice", "Shared dictionary"),
   speechPostProcessingModelSelection: linked("voice", "Cleanup model"),
 
   workflowsEnabled: linked("labs", "Workflows"),
@@ -162,6 +162,12 @@ export const APP_SETTINGS: Readonly<Record<keyof ServerSettings, AppSetting | nu
   defaultAppearanceSetAt: null,
   defaultSidebarRowLayoutSetAt: null,
 };
+
+/** Those of them that hold a value for each of some projects, by the projects' ids. */
+export const BY_PROJECT: ReadonlySet<string> = new Set<keyof ServerSettings>([
+  "projectAutoPullOverrides",
+  "projectAgentBrowserAccessOverrides",
+]);
 
 /** The app setting `key` names, or undefined for none the chat knows. */
 export const appSetting = (key: string): AppSetting | undefined =>

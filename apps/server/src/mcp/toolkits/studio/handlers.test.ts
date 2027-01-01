@@ -152,6 +152,34 @@ it.effect("puts a project's change on one card about its own thread, five at mos
   );
 });
 
+it.effect("puts up no more than five cards when they are asked for together", () => {
+  let open = 4;
+  const ask = { action: "ask", project: "garden", changes: [{ setting: "rounds", value: 5 }] };
+  return Effect.gen(function* () {
+    const both = yield* Effect.all([call(ask), call(ask)], { concurrency: 2 });
+    expect(both).toMatchObject([
+      { text: expect.stringContaining("on a card") },
+      { message: expect.stringContaining("5 of your cards") },
+    ]);
+    expect(open).toBe(5);
+  }).pipe(
+    Effect.provide(
+      handlersWith({
+        start: () => Effect.as(Effect.yieldNow, { runId: "run-new" } as never),
+        waitFor: () =>
+          Effect.sync(() => {
+            open += 1;
+            return card(open);
+          }),
+        list: () => Effect.sync(() => Array.from({ length: open }, (_, n) => card(n))),
+        questions: Effect.sync(() =>
+          Array.from({ length: open }, (_, n) => ({ runId: `run-${n}` }) as never),
+        ),
+      }),
+    ),
+  );
+});
+
 it.effect("promises no card or message while a change is still getting ready", () =>
   Effect.gen(function* () {
     const asking = yield* call({

@@ -104,8 +104,10 @@ export const startDemo = Effect.fn("startDemo")(
       ),
       Effect.scoped,
     );
-    const { garden, workshop, attic, greenhouse } = yield* placeLoop(baseDir, dbPath, (...args) =>
-      run("node", cli(...args)).pipe(Effect.map(({ stdout }) => stdout)),
+    const { environmentId, garden, workshop, attic, greenhouse } = yield* placeLoop(
+      baseDir,
+      dbPath,
+      (...args) => run("node", cli(...args)).pipe(Effect.map(({ stdout }) => stdout)),
     );
     const ask = (kind: string, key: string, ticket?: object) =>
       start("demo-ticket", { kind, project: kind === "naming" ? greenhouse : garden, ticket }, key);
@@ -124,7 +126,7 @@ export const startDemo = Effect.fn("startDemo")(
     for (const kind of ["done", "going", "card"]) {
       yield* start("demo-paid", { kind, project: garden }, `paid-${kind}`);
     }
-    yield* giveStudio(dbPath);
+    yield* giveStudio(dbPath, environmentId);
     yield* start("loop-studio-change", { threadId: STUDIO_CHAT }, "studio-card");
     // "Set up a project" as it stands for each: done, under way, unfinished, and asking.
     for (const [kind, name, project] of [

@@ -46,6 +46,7 @@ import { redactServerSettingsForClient, ServerSettingsService } from "../serverS
 import type { ModelName } from "../workflows/settings.ts";
 import * as WorkflowSettings from "../workflows/WorkflowSettings.ts";
 import {
+  BY_PROJECT,
   APP_SETTINGS,
   appSetting,
   DEVICE_SETTINGS,
@@ -53,7 +54,13 @@ import {
   type StudioWay,
   workflowWay,
 } from "./settingsList.ts";
-import { appWords, fieldWords, modelProblem, sameMeaning } from "./settingsWords.ts";
+import {
+  appWords,
+  byProjectWords,
+  fieldWords,
+  modelProblem,
+  sameMeaning,
+} from "./settingsWords.ts";
 
 /** As many rows as a client is given: a chat's older ones still show what its agent said. */
 const CHANGES_SHOWN = 300;
@@ -247,18 +254,13 @@ const make = Effect.gen(function* () {
             `There is no project "${project}". There are: ${Object.keys(group.values.entries).join(", ") || "none"}.`,
           ),
         );
+  const projectTitles = projects.listShells().pipe(
+    Effect.orElseSucceed(() => []),
+    Effect.map((shells) => (id: string) => shells.find((shell) => shell.id === id)?.title),
+  );
   /** What the app calls a project, which the settings name by their own key, and an id in a value. */
   const namesIn = (group: WorkflowSettingsGroup) =>
-    projects.listShells().pipe(
-      Effect.orElseSucceed(() => []),
-      Effect.map((shells) =>
-        settingsNames(
-          group,
-          group.values.entries,
-          (id) => shells.find((shell) => shell.id === id)?.title,
-        ),
-      ),
-    );
+    Effect.map(projectTitles, (titleOf) => settingsNames(group, group.values.entries, titleOf));
   const fieldIn = (group: WorkflowSettingsGroup, key: string) => {
     const field = group.declaration.fields.find((one) => one.key === key);
     return field === undefined
@@ -511,6 +513,7 @@ const make = Effect.gen(function* () {
     app: Effect.gen(function* () {
       const current = redactServerSettingsForClient(yield* appNow, { secretReferences: true });
       const known = yield* providers;
+      const titleOf = yield* projectTitles;
       const { groups } = yield* workflowSettings.list;
       const pages = new Map<StudioPage | null, Array<Schema.Json>>();
       for (const [key, setting] of Object.entries(APP_SETTINGS)) {
@@ -522,7 +525,11 @@ const make = Effect.gen(function* () {
           title: setting.title,
           ...(setting.hidden
             ? { value: "Not shown to this chat" }
-            : { value: appWords(known, key, value) }),
+            : {
+                value: BY_PROJECT.has(key)
+                  ? byProjectWords(value as object, titleOf)
+                  : appWords(known, key, value),
+              }),
           ...(setting.way === "now"
             ? { setting: key, changes: "at once", now: value as Schema.Json }
             : {}),

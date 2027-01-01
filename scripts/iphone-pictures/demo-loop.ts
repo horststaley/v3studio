@@ -194,6 +194,10 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
   yield* fs.makeDirectory(scratch);
   const noProject = yield* addProject("No project", scratch);
 
+  // The server wrote it on its first start.
+  const environmentId = (yield* fs.readFileString(
+    path.join(baseDir, "userdata", "environment-id"),
+  )).trim();
   const minutesAgo = yield* clock;
   // Two projects with tickets of the server's own tracker, and one that has none yet.
   const projects = [
@@ -216,7 +220,7 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
           project,
         );
         addChat(db, project, checkout, minutesAgo);
-        addStudio(db, noProject, minutesAgo);
+        addStudio(db, noProject, minutesAgo, environmentId);
       } finally {
         db.close();
       }
@@ -234,6 +238,7 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
   const glass = path.join(baseDir, "workspace", "greenhouse");
   yield* fs.makeDirectory(glass);
   return {
+    environmentId,
     garden: project,
     workshop,
     attic,

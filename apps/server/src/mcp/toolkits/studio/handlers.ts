@@ -5,6 +5,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as StudioSettings from "../../../studio/StudioSettings.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
@@ -31,7 +32,7 @@ const studioThread = Effect.gen(function* () {
     : yield* invalid("Only the Studio chat can use this tool.");
 });
 
-/** The cards of this chat that wait for the owner. An answered one's run still waits to tell it. */
+/** The cards of this chat that wait for the owner: not the runs that only wait to tell it an answer. */
 const openCards = (workflows: Workflows.Workflows["Service"], threadId: string) =>
   Effect.all([workflows.list({ subject: threadId, status: "waiting" }), workflows.questions]).pipe(
     Effect.map(([runs, questions]) =>
@@ -42,6 +43,9 @@ const openCards = (workflows: Workflows.Workflows["Service"], threadId: string) 
     ),
     Effect.mapError(refused),
   );
+
+/** One at a time, each until its card is up: cards asked for together are then counted too. */
+const askInTurn = Semaphore.makeUnsafe(1).withPermits(1);
 
 const ask = Effect.fn("studio.ask")(function* (
   threadId: string,
@@ -89,7 +93,7 @@ const ask = Effect.fn("studio.ask")(function* (
     : yield* invalid(
         `Not asked: ${(Option.isSome(run) ? run.value.detail : null) ?? "it ended first"}`,
       );
-});
+}, askInTurn);
 
 export const layer = McpToolAccess.toLayer(StudioToolkit, {
   t3_studio: McpToolAccess.writes((input) =>

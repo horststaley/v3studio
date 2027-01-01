@@ -4,7 +4,12 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import type { WorkflowSettingsField } from "@t3tools/contracts/workflowSettings";
 import { isProviderAvailable } from "@t3tools/contracts/server";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { SIDEBAR_ROW_LINES } from "@t3tools/shared/sidebarRowLayout";
+import {
+  SIDEBAR_ROW_ITEM_FORMS,
+  SIDEBAR_ROW_ITEM_NAMES,
+  SIDEBAR_ROW_LINES,
+  type SidebarRowItemId,
+} from "@t3tools/shared/sidebarRowLayout";
 import * as Duration from "effect/Duration";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -43,7 +48,18 @@ const modelWords = (providers: Providers, value: unknown): string => {
   return [alone ? name : `${name} on ${called}`, ...chosen].join(", ");
 };
 
-/** The row layout, line by line: "Top: projectIcon, projectName. Middle: title." */
+/** An item of the row layout without a form that is its usual one anyway. */
+const plainItem = (item: unknown) => {
+  const [id, form] = String(item).split(":");
+  return form === SIDEBAR_ROW_ITEM_FORMS[id as SidebarRowItemId]?.[0] ? id! : String(item);
+};
+const itemWords = (item: string) => {
+  const [id, form] = plainItem(item).split(":");
+  const name = SIDEBAR_ROW_ITEM_NAMES[id as SidebarRowItemId] ?? id;
+  return form === undefined ? name : `${name} (${form === "compact" ? "icon only" : "two lines"})`;
+};
+
+/** The row layout, line by line: "Top: Project icon, Project name. Middle: Thread title." */
 const layoutWords = (value: unknown): string => {
   const layout = value as Readonly<Record<string, ReadonlyArray<string>>>;
   if (Object.keys(layout).length === 0) return "The standard layout";
@@ -51,7 +67,7 @@ const layoutWords = (value: unknown): string => {
     const items = layout[line] ?? [];
     return items.length === 0
       ? []
-      : [`${line[0]!.toUpperCase()}${line.slice(1)}: ${items.join(", ")}`];
+      : [`${line[0]!.toUpperCase()}${line.slice(1)}: ${items.map(itemWords).join(", ")}`];
   });
   return [...lines, ...(layout["keep"]?.length ? ["Every row has the same height"] : [])].join(
     ". ",
@@ -62,13 +78,13 @@ const layoutWords = (value: unknown): string => {
 export const sameMeaning = (key: string, one: unknown, other: unknown): boolean => {
   if (isModel(one) && isModel(other)) return modelSelectionsEqual(one, other);
   const plain = (value: unknown): unknown => {
-    // A line of the layout that holds nothing is as good as left out.
+    // A line of the layout that holds nothing is as good as left out, and so is a usual form.
     if (key === "defaultSidebarRowLayout" && Predicate.isObject(value)) {
       return Object.fromEntries(
         Object.entries(value).flatMap(([line, items]) =>
           !Array.isArray(items) || items.length === 0
             ? []
-            : [[line, line === "keep" ? items.toSorted() : items]],
+            : [[line, line === "keep" ? items.toSorted() : items.map(plainItem)]],
         ),
       );
     }
@@ -88,6 +104,15 @@ export const appWords = (providers: Providers, key: string, value: unknown): str
   if (Array.isArray(value)) return list(value.map(text));
   return text(value) || "None";
 };
+
+/** An app setting that holds a value for each of some projects, by the projects' names. */
+export const byProjectWords = (value: object, titleOf: (id: string) => string | undefined) =>
+  list(
+    Object.entries(value).map(
+      ([id, held]) =>
+        `${titleOf(id) ?? "A project that is gone"}: ${held === true ? "On" : held === false ? "Off" : text(held)}`,
+    ),
+  );
 
 /** A workflow setting's value, as its field says it. */
 export const fieldWords = (

@@ -18,6 +18,22 @@ const SIDEBAR_ROW_ITEM_IDS = [
   "spacer",
 ] as const;
 export type SidebarRowItemId = (typeof SIDEBAR_ROW_ITEM_IDS)[number];
+
+/** What the apps call each item, in English, for words the server writes. */
+export const SIDEBAR_ROW_ITEM_NAMES: Readonly<Record<SidebarRowItemId, string>> = {
+  title: "Thread title",
+  projectIcon: "Project icon",
+  projectName: "Project name",
+  environment: "Environment",
+  branch: "Branch and worktree",
+  terminals: "Running terminals",
+  pullRequest: "Pull request",
+  issues: "Linked issues",
+  agents: "Provider",
+  subagents: "Running subagents",
+  time: "Time and status",
+  spacer: "Spacer",
+};
 export type SidebarRowItemForm = "wide" | "compact" | "truncate" | "wrap";
 
 /**

@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { ServerSettings } from "@t3tools/contracts/settings";
@@ -180,7 +180,7 @@ const AT_ONCE: ReadonlyArray<readonly [keyof ServerSettings, Schema.Json, Schema
     "defaultSidebarRowLayout",
     DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
     { ...DEFAULT_STORED_SIDEBAR_ROW_LAYOUT, keep: ["middle", "bottom"] },
-    "Top: projectIcon, projectName, spacer, time. Middle: title. Bottom: environment:wide, spacer, terminals, subagents, pullRequest, issues, agents. Hidden: branch:wide",
+    "Top: Project icon, Project name, Spacer, Time and status. Middle: Thread title. Bottom: Environment, Spacer, Running terminals, Running subagents, Pull request, Linked issues, Provider. Hidden: Branch and worktree",
   ],
   ["hideTaggedThreads", true, false, "On"],
   ["hiddenThreadTags", ["old"], ["older"], "old"],
@@ -252,6 +252,16 @@ describe("the app's settings", () => {
       const ways: ReadonlyArray<readonly [string, Schema.Json, Schema.Json]> = [
         ["defaultModelSelection", model("opus"), { ...model("opus"), options: [] }],
         ["defaultSidebarRowLayout", layout, { ...layout, keep: [] }],
+        [
+          "defaultSidebarRowLayout",
+          { ...layout, top: [...layout.top, "branch:compact"], hidden: [] },
+          {
+            ...layout,
+            top: [...layout.top, "branch:compact"],
+            middle: ["title:truncate"],
+            hidden: [],
+          },
+        ],
         ["hiddenThreadTags", ["old", "later"], ["later", "old", "old"]],
       ];
       for (const [setting, one, other] of ways) {
@@ -274,6 +284,25 @@ describe("the app's settings", () => {
       assert.isNull((yield* settingsNow)[setting]);
     }).pipe(Effect.provide(layer)),
   );
+
+  it.effect("names the projects that have a value of their own", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      yield* (yield* ServerSettingsService).updateSettings({
+        projectSettingsOverrides: { [ProjectId.make("project-1")]: { defaultAutoPull: true } },
+      });
+      const read = JSON.stringify(yield* studio.app);
+      assert.include(read, '"Automatically pull, by project","value":"Tailspin [Toys]: On"');
+      assert.notInclude(read, "project-1");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it("says a layout's items as the app does, with a form that isn't the usual", () => {
+    assert.equal(
+      appWords([], "defaultSidebarRowLayout", { top: ["title:wrap", "environment:compact"] }),
+      "Top: Thread title (two lines), Environment (icon only)",
+    );
+  });
 
   it("names the account of a model that two accounts have", () => {
     const work = { ...provider, instanceId: ProviderInstanceId.make("work"), displayName: "Work" };

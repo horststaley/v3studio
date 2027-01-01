@@ -12,7 +12,12 @@ const TITLE = "Hide threads with certain tags";
 const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 /** The Studio chat, which the server reads on its next start, as it does the demo threads. */
-export const addStudio = (db: NodeSqlite.DatabaseSync, project: string, minutesAgo: MinutesAgo) => {
+export const addStudio = (
+  db: NodeSqlite.DatabaseSync,
+  project: string,
+  minutesAgo: MinutesAgo,
+  environmentId: string,
+) => {
   const turn = `${STUDIO_CHAT}-turn`;
   db.prepare(
     `INSERT INTO projection_threads (
@@ -38,7 +43,7 @@ export const addStudio = (db: NodeSqlite.DatabaseSync, project: string, minutesA
       ["user", "Who reviews Garden?", 1475],
       [
         "assistant",
-        "Two reviewers, one after the other: Kimi K3.1 Pro, then DeepSeek V4.1 Flash. You can read them in [Reviewers](/settings/workflows?machine=demo&entry=garden).",
+        `Two reviewers, one after the other: Kimi K3.1 Pro, then DeepSeek V4.1 Flash. You can read them in [Reviewers](/settings/workflows?machine=${environmentId}&entry=garden).`,
         1474,
       ],
       [
@@ -59,7 +64,7 @@ export const addStudio = (db: NodeSqlite.DatabaseSync, project: string, minutesA
 };
 
 /** Gives that chat its role, which a thread from that table has none of, and a change it made. */
-export const giveStudio = (dbPath: string) =>
+export const giveStudio = (dbPath: string, environmentId: string) =>
   Effect.flatMap(clock, (minutesAgo) =>
     Effect.try({
       try: () => {
@@ -76,7 +81,7 @@ export const giveStudio = (dbPath: string) =>
             )
             .run(
               json({
-                environmentId: "demo",
+                environmentId,
                 runId: "demo-studio",
                 workflow: "loop-studio",
                 step: "chat",
