@@ -299,6 +299,15 @@ if (["submit", "continue"].includes(command) && state.proxiedAfter !== undefined
   write(state);
   process.exit(4);
 }
+/** A send that went in, whose reply the CLI then couldn't read, as behind a proxy. */
+const blockedAfter = (sent) => {
+  if (state.blockedAfter !== command) return;
+  delete state.blockedAfter;
+  write(state);
+  process.stderr.write(`${sent}\n`);
+  process.stderr.write("Error: request blocked by a proxy (403 Forbidden, via proxy.test)\n");
+  process.exit(4);
+};
 const wanting = state.outOfCredits;
 if (
   ["submit", "continue"].includes(command) &&
@@ -352,6 +361,7 @@ if (command === "submit") {
     process.exit(7);
   }
   write(state);
+  blockedAfter(`Project created: ${project.id}`);
   print({
     project: { project_id: project.id },
     task: taskJson(task, "QUEUED"),
@@ -395,6 +405,7 @@ if (command === "continue") {
     process.exit(7);
   }
   write(state);
+  blockedAfter(`Prompt submitted to project ${project.id}, task ${task.id}`);
   print({
     project_id: project.id,
     task: taskJson(task, "QUEUED"),

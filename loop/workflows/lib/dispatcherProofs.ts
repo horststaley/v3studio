@@ -79,6 +79,7 @@ const UNWORDED = "Aristotle didn't say just now what its properties state";
 const UNREAD = "Aristotle didn't give its properties just now";
 const UNLISTED = "its open questions can't be told";
 const OVERTAKEN = "a later proof went into its Aristotle project since";
+const PASSED = `it was paused, and ${OVERTAKEN}`;
 const MIXED = `${OVERTAKEN}, so its own properties can't be told`;
 const RESTATED = `${OVERTAKEN}, so what its properties state is as they read now`;
 const REWORDED = "a property given without its words reads otherwise on Aristotle by now";
@@ -109,8 +110,10 @@ const standing = (
     case "ended": {
       const uncounted = record.result?.uncounted;
       if (live === null || live.stands === "ended" || live.stands === "unknown") {
-        return record.result?.status === "PAUSED" && live?.stands !== "ended" && !later
-          ? { state: "paused", why: UNSAID }
+        return record.result?.status === "PAUSED" && live?.stands !== "ended"
+          ? later
+            ? { state: "not known", why: PASSED }
+            : { state: "paused", why: UNSAID }
           : {
               state: "ended",
               ...(uncounted === undefined

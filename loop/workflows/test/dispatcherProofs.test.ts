@@ -374,6 +374,31 @@ describe("a dispatcher's look at its project's proofs", () => {
       { state: "ended", questions: ["May head start at 8?"] },
       { state: "not known", why: "a later proof went into its Aristotle project since" },
     ]);
+    // Nor is one that was paused said to have ended.
+    const [paused] = await look(
+      ([on]) => ({
+        "project-1": {
+          "run-1": {
+            "proof/1": record({
+              state: "ended",
+              on: on!,
+              result: { ...left, status: "PAUSED", left: [] },
+            }),
+          },
+          "run-2": { "proof/1": record({ on: on!, at: "2026-12-20T11:00:00.000Z" }) },
+        },
+      }),
+      [{ runId: "run-1" }],
+      script,
+      { conversation: "new" },
+    );
+    expect(given(paused).proofs).toMatchObject([
+      {
+        state: "not known",
+        why: "it was paused, and a later proof went into its Aristotle project since",
+      },
+    ]);
+    expect(given(paused).proofs[0]).not.toHaveProperty("ended");
   });
 
   it("gives no properties of a project another proof went into since, whosever it is", async () => {

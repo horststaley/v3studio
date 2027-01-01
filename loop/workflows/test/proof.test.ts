@@ -1745,6 +1745,14 @@ describe("proving a PR with Aristotle", () => {
       ]);
     });
 
+    it("isn't said of one that went in, where the CLI's read after it was refused", async () => {
+      const ended = await start({ blockedAfter: "submit", conversation: "new" }, {});
+      expect(ended.run.status).toBe("completed");
+      expect(commands(ended.world).filter((command) => command === "submit")).toHaveLength(1);
+      expect(merge(ended)).toContain("1 proved");
+      expect(ended.proofs).toEqual([{ "proof/1": expect.objectContaining({ state: "ended" }) }]);
+    });
+
     it("is never sent twice where it shows up late, even after the owner tries again", async () => {
       // The send's own look and the three after it find nothing.
       const late = await start(

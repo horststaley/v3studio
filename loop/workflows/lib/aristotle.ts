@@ -154,6 +154,8 @@ const NO_BUDGET = /\bYou reached your monthly credit budget\b/;
 const NO_PROJECT = /^(?:ERROR - )?No project (?:is named|has the id prefix or name) '/m;
 /** The CLI's warning as it repeats a request that may start something: not a read, nor an upload. */
 const SENT_AGAIN = /^Retrying in (?!\S+ s after \S+ on (?:GET |POST \/uploads\b))/m;
+/** What the CLI says once a send went in, before it reads how that stands, which can still fail. */
+const WENT_IN = /^(?:Project created: |Prompt submitted to project )/m;
 
 const cut = (text: string, max: number) =>
   text.length <= max ? text : `${startOf(text, max - 1)}…`;
@@ -474,14 +476,15 @@ const notStarted = (
       ...(short === undefined ? {} : { short }),
     };
   }
-  // Of a send the CLI repeated, the first try may have gone in, whatever came of the last.
-  const once = !SENT_AGAIN.test(exit.stderr);
+  // Of a send the CLI repeated, the first try may have gone in, whatever came of the last. Once it
+  // says that one went in, the exit is of a read after it.
+  const open = SENT_AGAIN.test(exit.stderr) || WENT_IN.test(exit.stderr);
   // A refusal for credits starts nothing, but exits as a rate limit does (6), and on an account of
   // conversation projects says so on stderr alone.
   const short = exit.code === 6 ? shortIn(exit.stderr) : undefined;
   // A usage error (2), a project the key can't see or an action Aristotle refused (4), or a
   // credential problem (5) sends nothing. Exit 7, or any answer that doesn't say, may have.
-  if (once && (short !== undefined || [2, 4, 5].includes(exit.code ?? 0))) {
+  if (!open && (short !== undefined || [2, 4, 5].includes(exit.code ?? 0))) {
     return {
       state: "refused",
       why: failure(what, exit).message,

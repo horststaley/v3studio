@@ -426,6 +426,28 @@ describe("Aristotle's CLI, as the client reads it", () => {
     }),
   );
 
+  it.live("takes no send for refused once it went in, whatever the read after it came to", () =>
+    Effect.gen(function* () {
+      const first = yield* sending([proved], { blockedAfter: "submit", conversation: "new" });
+      expect(first.sent).toMatchObject({
+        state: "unknown",
+        said: expect.stringContaining("blocked by a proxy"),
+      });
+      expect(yield* aristotle.findByName(first.config, "loop test")).toMatchObject({
+        state: "started",
+      });
+      const run = yield* started([proved, proved], { blockedAfter: "continue" });
+      expect(
+        yield* aristotle.continueProject(run.config, run.project, {
+          folder: run.upload,
+          prompt: "Prove it again.",
+          count: 1,
+        }),
+      ).toMatchObject({ state: "unknown" });
+      expect(run.read()!.projects[0]!.tasks).toHaveLength(2);
+    }),
+  );
+
   it.live("tells a project Aristotle doesn't have from a look that got no answer", () =>
     Effect.gen(function* () {
       const since = yield* nowIso;

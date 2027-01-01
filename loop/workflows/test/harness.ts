@@ -324,6 +324,8 @@ export interface Scenario {
     };
     /** The first send is refused by a proxy (exit 4), once the CLI repeated a request after this. */
     readonly proxiedAfter?: string;
+    /** The first send by this command goes in, and the CLI's read after it is refused (exit 4). */
+    readonly blockedAfter?: "submit" | "continue";
     /** What `balance` says: none left, as a number or to an account that may not see it, or nothing. */
     readonly credits?: "none" | "restricted" | "unread";
     /** The last proof's project is gone by the time of a continue (exit 4). */
