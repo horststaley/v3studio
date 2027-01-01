@@ -35,8 +35,11 @@ export const sentAt = (record: ProofRecord) => record.sent?.at ?? record.at;
 export const allSends = Effect.map(store.entries(keys.PROOF_RECORDS, Records), (entries) =>
   entries.flatMap(({ value }) =>
     Object.values(value).flatMap((record) => {
-      const into = record.on?.project ?? record.sent?.into;
-      return into === undefined || record.state === "never" ? [] : [{ into, at: sentAt(record) }];
+      const into = record.state === "never" ? undefined : (record.on?.project ?? record.sent?.into);
+      return [
+        ...(record.lost === undefined ? [] : [record.lost]),
+        ...(into === undefined ? [] : [{ into, at: sentAt(record) }]),
+      ];
     }),
   ),
 );

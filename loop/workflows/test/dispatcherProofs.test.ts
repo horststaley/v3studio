@@ -352,6 +352,8 @@ describe("a dispatcher's look at its project's proofs", () => {
       (on: ProofRecord["on"]) => record({ on: on!, sent }),
       // Nothing shows yet whether it started there.
       (on: ProofRecord["on"]) => record({ state: "sending", sent: { ...sent, into: on!.project } }),
+      // Its reply was lost, and it was sent again as a new project.
+      (on: ProofRecord["on"]) => record({ lost: { into: on!.project, at: sent.at } }),
     ]) {
       const [run] = await look(
         ([first, second]) => ({

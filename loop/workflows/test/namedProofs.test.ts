@@ -816,6 +816,15 @@ describe("a run the ticket asks for before the build", () => {
     expect(JSON.stringify(ended.steps.find(({ name }) => name === "spec/start")?.result)).toContain(
       why,
     );
+    // Nor does the dispatcher's look, which says where they are.
+    expect(ended.proofs).toEqual([
+      {
+        spec: expect.objectContaining({
+          state: "never",
+          why: "it was refused before it started, and its step says why",
+        }),
+      },
+    ]);
   });
 
   it("builds without it when the owner skips, and tells the builder why", async () => {

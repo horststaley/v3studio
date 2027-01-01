@@ -231,8 +231,8 @@ maintainer could get wrong:
   isn't that answer, as a proxy's refusal has it too, nor is exit 6 alone a refusal for credits, as
   a rate limit has it: `lib/aristotle.ts` goes by the CLI's words. An account of conversation
   projects names a project only after it makes it, so a new one there without the loop's name also
-  leaves it open. Whatever can't be told keeps the question whether to send again, as does a prompt
-  sent into an existing project.
+  leaves it open. Whatever can't be told keeps the question whether to send again. So does a prompt
+  whose send into an existing project got no clear answer, as no look by name settles that.
 - An answer to a question sets a finished proof of a conversation project going again, for more
   credits, on a copy of the code that reaches no pull request. So a finished proof counts as
   finished whatever it left unanswered, and each answer goes only after a look, in the same step,

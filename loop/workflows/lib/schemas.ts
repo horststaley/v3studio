@@ -413,6 +413,8 @@ export const ProofRecord = Schema.Struct({
       into: Schema.optional(Schema.String),
     }),
   ),
+  /** An earlier send of it into an Aristotle project, which may have gone in all the same. */
+  lost: Schema.optional(Schema.Struct({ into: Schema.String, at: Schema.String })),
   /** Where it is on Aristotle, and how the project it continues stood before it. */
   on: Schema.optional(
     Schema.Struct({

@@ -415,7 +415,7 @@ const projectName = (ctx: Proving, name: string) => `loop ${ctx.runId} ${name}`;
 
 /**
  * Keeps `change` of the job's proof for the project's dispatcher. A new send starts its record
- * over, as what an earlier one came to isn't its own.
+ * over, as what an earlier one came to isn't its own, but for where one went that may have gone in.
  */
 const note = Effect.fn("note")(function* (
   ctx: Proving,
@@ -426,11 +426,17 @@ const note = Effect.fn("note")(function* (
   const at = yield* nowIso;
   yield* recordsOf(ctx.p.project, ctx.runId).update((all) => {
     const records = Option.getOrElse(all, (): Readonly<Record<string, ProofRecord>> => ({}));
-    const { why: _, ...last } = (change.sent === undefined ? records[job.at] : undefined) ?? {};
+    const before = records[job.at];
+    const { why: _, ...last } = (change.sent === undefined ? before : undefined) ?? {};
+    const lost =
+      change.sent !== undefined && before?.state === "sending" && before.sent?.into !== undefined
+        ? { into: before.sent.into, at: before.sent.at }
+        : before?.lost;
     return {
       ...records,
       [job.at]: {
         ...last,
+        ...(lost === undefined ? {} : { lost }),
         purpose: job.purpose,
         ticket: ctx.ticket().displayKey,
         head: job.head,
@@ -455,7 +461,7 @@ const noteStart = (
   { settled, again }: { readonly settled: boolean; readonly again: boolean },
 ) => {
   const never = Effect.suspend(() => {
-    const why = whyNot(started) ?? NOT_STARTED;
+    const why = whyNot(started) ?? "it was refused before it started, and its step says why";
     return note(
       ctx,
       job,

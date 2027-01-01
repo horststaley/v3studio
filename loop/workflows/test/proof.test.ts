@@ -1491,6 +1491,15 @@ describe("proving a PR with Aristotle", () => {
     expect(ended.steps.find((step) => step.name === "proof/2/lost")?.outcome).toBe(
       "Sending it once more",
     );
+    // The project the lost one went into may hold what it did there.
+    expect(ended.proofs).toEqual([
+      expect.objectContaining({
+        "proof/2": expect.objectContaining({
+          state: "ended",
+          lost: { into: fake.projects[0]!.id, at: expect.any(String) },
+        }),
+      }),
+    ]);
     // A new project's result is all its own: nothing in it reads as a continued one's.
     const comment = prComments(ended.world).filter((body) =>
       body.startsWith("Aristotle checked"),
