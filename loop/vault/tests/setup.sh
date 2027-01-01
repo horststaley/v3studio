@@ -13,6 +13,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 setup=$here/../setup.sh
 store=/var/lib/loop-vault/logins.age
 key=/etc/loop-vault/server-key.cred
+unseen=/etc/loop-vault/server-key.unseen.cred
 uses=/var/lib/loop-vault/uses.json
 work=$(mktemp -d)
 # What the stand-in for V3 Studio reads, as a user of its own.
@@ -107,8 +108,23 @@ test_ "without a terminal the setup makes no store, as nobody would see the reco
 grep -q 'run it in a terminal' "$work/out" || fail "it stopped for another reason"
 [[ ! -e $store && ! -e $key ]] || fail "it made something"
 
+test_ "after a setup that ended before it showed the recovery key, the next one says so and what to do"
+# The setup shows the key with its first `cat`. This one kills the setup instead: it stands in for a
+# terminal that is closed, or a power cut, at that moment.
+install -D -m 0755 /dev/stdin "$work/bin/cat" <<<$'#!/bin/sh\nkill -KILL "$PPID"'
+! in_terminal '' env PATH="$work/bin:$PATH" "$setup" studio >"$work/out" || fail "it wasn't cut short"
+[[ -e $store && -e $unseen && ! -e $key ]] || fail "it wasn't cut short between the store and the key"
+before=$(sha256sum "$store" "$unseen")
+! in_terminal '' "$setup" studio >"$work/out" || fail "it went on with a store whose recovery key no one saw"
+grep -q 'ended before it had shown the recovery key' "$work/out" || fail "it stopped for another reason"
+[[ $(sha256sum "$store" "$unseen") == "$before" ]] || fail "it changed something"
+! systemctl is-active --quiet loop-vault || fail "it started the store"
+bash -c "$(grep -o 'sudo mv .*' "$work/out")" || fail "the step it gives"
+
 test_ "the setup shows the recovery key once and starts the store"
 in_terminal '' "$setup" studio >"$work/out" || fail "the setup"
+[[ $(grep -c 'AGE-SECRET-KEY' "$work/out") == 1 ]] || fail "it didn't show the key once"
+[[ -e $key && ! -e $unseen ]] || fail "the sealed key's name after it was shown"
 recovery=$(grep -o 'AGE-SECRET-KEY-PQ-1[A-Z0-9]*' "$work/out") || fail "it showed no recovery key"
 answers
 before=$(sha256sum "$store" "$key")
@@ -194,6 +210,28 @@ systemctl reset-failed loop-vault
 in_terminal "$recovery"$'\n' "$setup" --restore "$work/logins.age" studio >"$work/out" || fail "the restore"
 answers
 [[ $(names) == "1:Garden shop" ]] || fail "the list after the restore"
+
+test_ "a setup that starts while another is going changes nothing"
+mkfifo "$work/typed"
+script --quiet --return --command "$(printf '%q ' "$setup" --restore "$work/logins.age" studio)" /dev/null \
+  <"$work/typed" >"$work/first" &
+first=$!
+exec 8>"$work/typed"
+for _ in $(seq 50); do
+  ! grep -q 'Its recovery key' "$work/first" || break
+  sleep 0.2
+done
+grep -q 'Its recovery key' "$work/first" || fail "the first setup doesn't ask for the key"
+before=$(sha256sum "$store" "$key")
+! in_terminal '' "$setup" studio >"$work/out" || fail "two setups went on at once"
+grep -q 'another run of this setup is still going' "$work/out" || fail "it stopped for another reason"
+[[ $(sha256sum "$store" "$key") == "$before" ]] || fail "the second setup changed the store or its key"
+systemctl reset-failed loop-vault
+printf '%s\n' "$recovery" >&8
+exec 8>&-
+wait "$first" || fail "the first setup"
+answers
+[[ $(names) == "1:Garden shop" ]] || fail "the list after it"
 
 test_ "on a new machine, too: another sealed key, and no store"
 systemctl reset-failed loop-vault

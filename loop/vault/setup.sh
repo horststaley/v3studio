@@ -15,6 +15,8 @@ WARDEN=loop-warden
 BIN=/usr/local/bin/loop-vault
 KEYS=/etc/loop-vault
 KEY=$KEYS/server-key.cred
+# The key of a store that was made here, until its recovery key has been shown.
+UNSEEN=$KEYS/server-key.unseen.cred
 STORE=/var/lib/loop-vault/logins.age
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -85,6 +87,10 @@ if ((!dry)); then
   command -v systemd-creds >/dev/null || die "this needs systemd 250 or newer, for systemd-creds"
   [[ -x $built ]] || die "build $built first (README.md, \"Setup\")"
   [[ -z $backup || -f $backup ]] || die "no file $backup"
+  # Two runs at once would seal two keys, and a store opens with one of them.
+  exec 9>/run/loop-vault-setup.lock
+  flock --nonblock 9 ||
+    die "another run of this setup is still going. This one changed nothing. Wait until that one ends, then run this again."
 fi
 
 make=0
@@ -92,6 +98,16 @@ if [[ -n $backup ]]; then
   :
 elif ((dry)) || [[ ! -e $STORE ]]; then
   make=1
+elif [[ ! -e $KEY && -e $UNSEEN ]]; then
+  die "stopped. This run changed nothing.
+
+An earlier run made the store, but ended before it had shown the recovery key. Nothing can show
+that key now. The store was never started, so no login is in it. Make a new one:
+
+  1. Move the old store away:
+     sudo mv $STORE $STORE.unseen
+  2. Run this setup again. Write down the recovery key it shows: no earlier one opens the new store.
+"
 elif [[ ! -e $KEY ]]; then
   die "$STORE is there, but not the key that opens it, $KEY: put a downloaded file back with --restore"
 fi
@@ -142,27 +158,31 @@ if [[ -n $backup ]]; then
     unset recovery
   fi
   [[ $key == "$KEY" ]] || run mv -f "$key" "$KEY"
+  run rm -f "$UNSEEN"
 elif ((make)); then
-  # A key without a store opens nothing yet, so a setup cut short here starts over.
-  run rm -f "$KEY.new"
-  new_key "$KEY.new"
-  run mv -f "$KEY.new" "$KEY"
+  # A key without a store opens nothing yet, so a setup cut short here starts over. Cut short once the
+  # store is there, the key still has its first name, and the next run says what to do.
+  run rm -f "$KEY" "$UNSEEN"
+  new_key "$UNSEEN"
   if ((dry)); then
-    vault "$KEY" make --store "$STORE"
+    vault "$UNSEEN" make --store "$STORE"
   else
-    recovery=$(vault "$KEY" make --store "$STORE" </dev/null) || die "the store wasn't made"
+    recovery=$(vault "$UNSEEN" make --store "$STORE" </dev/null) ||
+      die "there is no new store that can be used. The line above says why. Once that is put right, run this again."
     cat >&3 <<END
 
 The store's recovery key, shown this once:
 
   $recovery
 
-Keep it somewhere other than this machine. With it and a file downloaded from the Logins page,
-the logins can be put back if this machine is lost. Without it they can't.
+Write it down now, somewhere other than this machine: the setup isn't done until you have. With it
+and a file downloaded from the Logins page, the logins can be put back if this machine is lost.
+Without it they can't.
 
 END
     unset recovery
   fi
+  run mv -f "$UNSEEN" "$KEY"
 fi
 
 run systemctl enable loop-vault

@@ -30,9 +30,12 @@ pub enum Step {
     Create,
     Write,
     Sync,
-    Rename,
+    Place,
     SyncFolder,
 }
+
+/// What a test does before each step: fail it, or stop there.
+type Before<'a> = &'a mut dyn FnMut(Step) -> io::Result<()>;
 
 /// Puts `bytes` at `path`, over what is there. Whenever it is cut short, by a kill or a power cut, the
 /// file there is the whole old one or the whole new one.
@@ -40,14 +43,26 @@ pub fn replace(path: &Path, bytes: &[u8]) -> Saved {
     replace_after(path, bytes, &mut |_| Ok(()))
 }
 
-/// `replace`, for tests to fail or stop before each step.
-fn replace_after(
+fn replace_after(path: &Path, bytes: &[u8], before: Before) -> Saved {
+    put(
+        path,
+        ".new",
+        bytes,
+        |second| fs::rename(second, path),
+        before,
+    )
+}
+
+/// Writes `bytes` to a second file, named `path` and then `suffix`, which `place` puts at `path`.
+fn put(
     path: &Path,
+    suffix: &str,
     bytes: &[u8],
-    before: &mut dyn FnMut(Step) -> io::Result<()>,
+    place: impl Fn(&Path) -> io::Result<()>,
+    before: Before,
 ) -> Saved {
     let mut second = OsString::from(path);
-    second.push(".new");
+    second.push(suffix);
     let second = PathBuf::from(second);
     let mut put = || {
         let folder = match path.parent() {
@@ -68,8 +83,8 @@ fn replace_after(
         file.write_all(bytes)?;
         before(Step::Sync)?;
         file.sync_all()?;
-        before(Step::Rename)?;
-        fs::rename(&second, path)?;
+        before(Step::Place)?;
+        place(&second)?;
         Ok::<_, io::Error>(folder)
     };
     let Ok(folder) = put() else {
@@ -146,17 +161,40 @@ pub fn open(file: &[u8], key: &Identity) -> Option<Book> {
 /// Makes an empty store at `path`, where nothing may be yet. Gives back its recovery key, which is
 /// kept nowhere, whenever the store is in place: also when that is `Saved::Unsure`.
 pub fn make(path: &Path, server: &Recipient) -> Result<(SecretString, Saved), String> {
-    match fs::symlink_metadata(path) {
-        Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Err(e) => return Err(format!("{}: {e}", path.display())),
-        Ok(_) => return Err(format!("{} is there already", path.display())),
-    }
+    make_after(path, server, &mut |_| Ok(()))
+}
+
+fn make_after(
+    path: &Path,
+    server: &Recipient,
+    before: Before,
+) -> Result<(SecretString, Saved), String> {
+    nothing_at(path)?;
     let recovery = Identity::generate();
     let book = Book::empty(recovery.to_public().to_string());
     let file = seal(&book, server).ok_or("the store couldn't be encrypted")?;
-    match replace(path, &file) {
-        Saved::NotSaved => Err(format!("{} couldn't be written", path.display())),
+    // Another make may run at once. The end of the new key gives the second file a name of its own,
+    // and a link, unlike a rename, never takes the place of a file that is there.
+    let suffix = format!(".new-{}", &book.recovery[book.recovery.len() - 20..]);
+    let link = |second: &Path| {
+        fs::hard_link(second, path)?;
+        let _ = fs::remove_file(second);
+        Ok(())
+    };
+    match put(path, &suffix, &file, link, before) {
+        Saved::NotSaved => {
+            nothing_at(path)?;
+            Err(format!("{} couldn't be written", path.display()))
+        }
         saved => Ok((recovery.to_string(), saved)),
+    }
+}
+
+fn nothing_at(path: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+        Ok(_) => Err(format!("{} is there already", path.display())),
     }
 }
 
@@ -192,7 +230,7 @@ mod tests {
         Step::Create,
         Step::Write,
         Step::Sync,
-        Step::Rename,
+        Step::Place,
         Step::SyncFolder,
     ];
 
@@ -263,6 +301,69 @@ mod tests {
             replace(&folder.join("none/logins.age"), b"new"),
             Saved::NotSaved
         );
+    }
+
+    #[test]
+    fn of_two_makes_at_once_one_makes_the_store_and_gives_the_key_that_opens_it() {
+        let server = Identity::generate();
+        for at in &STEPS[..4] {
+            let folder = folder("two-makes");
+            let path = folder.join("logins.age");
+            let mut other = None;
+            let late = make_after(&path, &server.to_public(), &mut |step| {
+                if step == *at {
+                    other = Some(make(&path, &server.to_public()).unwrap());
+                }
+                Ok(())
+            });
+            let said = late.map(|_| ()).unwrap_err();
+            assert!(said.ends_with("is there already"), "{at:?}: {said}");
+            let (recovery, saved) = other.unwrap();
+            assert_eq!(saved, Saved::Saved);
+            let key = recovery.expose_secret().parse().unwrap();
+            let file = fs::read(&path).unwrap();
+            assert!(open(&file, &key).is_some(), "{at:?}");
+            assert!(open(&file, &server).is_some(), "{at:?}");
+            assert_eq!(fs::read_dir(&folder).unwrap().count(), 1, "{at:?}");
+        }
+    }
+
+    #[test]
+    fn a_make_that_is_cut_short_or_fails_is_in_no_one_s_way() {
+        let server = Identity::generate().to_public();
+        for failing in STEPS {
+            let folder = folder("make-fails");
+            let path = folder.join("logins.age");
+            let made = make_after(&path, &server, &mut |step| {
+                if step == failing {
+                    return Err(io::Error::other("a full disk"));
+                }
+                Ok(())
+            });
+            // The key comes back whenever the store is in place.
+            let in_place = failing == Step::SyncFolder;
+            assert_eq!(made.is_ok(), in_place, "{failing:?}");
+            assert!(made.is_err() || made.is_ok_and(|(_, saved)| saved == Saved::Unsure));
+            assert_eq!(path.exists(), in_place, "{failing:?}");
+            assert_eq!(
+                fs::read_dir(&folder).unwrap().count(),
+                usize::from(in_place)
+            );
+
+            let _ = fs::remove_file(&path);
+            catch_unwind(AssertUnwindSafe(|| {
+                make_after(&path, &server, &mut |step| {
+                    if step == failing {
+                        panic_any("killed");
+                    }
+                    Ok(())
+                })
+            }))
+            .map(|_| ())
+            .unwrap_err();
+            assert_eq!(path.exists(), in_place, "{failing:?}");
+            assert_eq!(make(&path, &server).is_ok(), !in_place, "{failing:?}");
+        }
     }
 
     #[test]
