@@ -5,10 +5,13 @@ use std::sync::{Arc, Mutex};
 use age::pq::Identity;
 use age::secrecy::ExposeSecret;
 use loop_vault::book::{Book, Login};
-use loop_vault::request::{Fields, Secret};
+use loop_vault::request::{Code, Fields, Secret};
 use loop_vault::store::{self, Saved};
 use loop_vault::vault::{Outside, Vault};
 use serde_json::{Value, json};
+
+#[path = "vault/uses.rs"]
+mod uses;
 
 const CHANGE: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const ALLOW: &str = r#"{"ok":true,"decision":"allow","session":"phone-1"}"#;
@@ -20,13 +23,18 @@ const SETUP_KEY: &str = "GEZDGNBVGY3TQOJQ";
 enum Event {
     Asked(String),
     Saved,
+    SavedUses,
     Logged(String),
 }
 
 struct Fake {
     file: Mutex<Option<Vec<u8>>>,
     answer: Mutex<Option<Vec<u8>>>,
+    /// The warden's answer about the owner's Yes in a run.
+    yes: Mutex<Option<Vec<u8>>>,
     saved: Mutex<Saved>,
+    uses: Mutex<Result<Option<Vec<u8>>, Code>>,
+    now: Mutex<u64>,
     events: Mutex<Vec<Event>>,
 }
 
@@ -39,7 +47,13 @@ impl Outside for Handle {
 
     fn ask_warden(&self, line: &str) -> Option<Vec<u8>> {
         self.push(Event::Asked(line.to_owned()));
-        self.0.answer.lock().unwrap().clone()
+        let asks_yes = line.starts_with(r#"{"op":"login""#);
+        let answer = if asks_yes {
+            &self.0.yes
+        } else {
+            &self.0.answer
+        };
+        answer.lock().unwrap().clone()
     }
 
     fn save(&self, file: &[u8]) -> Saved {
@@ -49,6 +63,23 @@ impl Outside for Handle {
             *self.0.file.lock().unwrap() = Some(file.to_vec());
         }
         saved
+    }
+
+    fn read_uses(&self) -> Result<Option<Vec<u8>>, Code> {
+        self.0.uses.lock().unwrap().clone()
+    }
+
+    fn save_uses(&self, file: &[u8]) -> Saved {
+        self.push(Event::SavedUses);
+        let saved = *self.0.saved.lock().unwrap();
+        if saved != Saved::NotSaved {
+            *self.0.uses.lock().unwrap() = Ok(Some(file.to_vec()));
+        }
+        saved
+    }
+
+    fn now(&self) -> u64 {
+        *self.0.now.lock().unwrap()
     }
 
     fn log(&self, line: &str) {
@@ -86,7 +117,10 @@ impl Machine {
         let fake = Arc::new(Fake {
             file: Mutex::new(None),
             answer: Mutex::new(Some(ALLOW.into())),
+            yes: Mutex::new(None),
             saved: Mutex::new(Saved::Saved),
+            uses: Mutex::new(Ok(None)),
+            now: Mutex::new(uses::NOW),
             events: Mutex::default(),
         });
         let vault = Vault::new(again(&key), Handle(Arc::clone(&fake)));
@@ -188,7 +222,7 @@ fn a_list_shows_no_value() {
     };
     assert_eq!(
         machine.ask(&json!({ "op": "list" })),
-        json!({ "ok": true, "logins": [shown(1, "Garden shop"), shown(3, "Library")] })
+        json!({ "ok": true, "logins": [shown(1, "Garden shop"), shown(3, "Library")], "yeses": [] })
     );
     assert_eq!(machine.events(), []);
 }

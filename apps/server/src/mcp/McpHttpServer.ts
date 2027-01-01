@@ -74,6 +74,8 @@ import {
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
+import { LoginsToolkit } from "./toolkits/logins/tools.ts";
+import * as LoginsHandlers from "./toolkits/logins/handlers.ts";
 import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
@@ -1476,6 +1478,8 @@ const layerEnvironmentToolkit = servedToolkitRegistration(
   EnvironmentHandlers.layer,
 ).pipe(Layer.provide(ThreadCommandExecutor.layer));
 
+const layerLoginsToolkit = servedToolkitRegistration(LoginsToolkit, LoginsHandlers.layer);
+
 const layerThemeToolkit = servedToolkitRegistration(ThemeToolkit, ThemeHandlers.layer).pipe(
   Layer.provide(ThreadCommandExecutor.layer),
 );
@@ -1561,6 +1565,7 @@ export const layerTools = Layer.mergeAll(
   layerAttachmentToolkit,
   layerProjectRegistration,
   layerEnvironmentToolkit,
+  layerLoginsToolkit,
   layerThemeToolkit,
   layerHomeWidgetToolkit,
   layerPreviewControlsRegistration,

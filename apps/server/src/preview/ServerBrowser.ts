@@ -102,6 +102,7 @@ import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
 import { rawAsset } from "../rawAsset.ts";
 import * as LoginFill from "./LoginFill.ts";
+import { StoredLoginPages } from "./StoredLoginPages.ts";
 
 type ServerBrowserContextsLike = Pick<
   ServerBrowserContexts,
@@ -212,6 +213,13 @@ export class ServerBrowserTabNotFoundError extends Schema.TaggedError<ServerBrow
   }
 }
 
+/** Why a stored login can't be typed into a tab now, in words for the agent that asks. */
+export class LoginPageRefused extends Schema.TaggedError<LoginPageRefused>()("LoginPageRefused", {
+  message: Schema.String,
+  cause: Schema.optionalKey(Schema.Defect()),
+}) {}
+
+const isLoginPageRefused = Schema.is(LoginPageRefused);
 const isTabNotFound = Schema.is(ServerBrowserTabNotFoundError);
 const isHostSetupError = Schema.is(
   Schema.Union([
@@ -352,8 +360,31 @@ export class ServerBrowser extends Context.Service<
     readonly clearProfile: (profileId: string) => Effect.Effect<void, PreviewClearProfileError>;
 
     readonly profileReporter: Effect.Effect<ProfileReporter, never, Scope.Scope>;
+
+    /** A thread's open tabs, for its agent to name one to sign in on. */
+    readonly threadTabs: (
+      threadId: string,
+    ) => Effect.Effect<ReadonlyArray<{ readonly tabId: string; readonly url: string }>>;
+    /** The origin of a page a stored login could be typed into now. */
+    readonly loginPage: (tab: AgentTab) => Effect.Effect<string, LoginPageRefused>;
+    /**
+     * Types a stored login into the page, if it is still on `origin`, checked in the same call, and
+     * keeps the agent's scripts and copies away from that page from then on.
+     */
+    readonly fillStoredLogin: (
+      tab: AgentTab,
+      origin: string,
+      values: LoginFill.LoginValues,
+    ) => Effect.Effect<LoginFill.LoginFillResult, LoginPageRefused>;
   }
 >()("t3/preview/ServerBrowser") {}
+
+interface AgentTab {
+  readonly threadId: string;
+  readonly tabId: string;
+  /** Who acts, as `PreviewAutomationRequest` names them. */
+  readonly agentSessionId: string;
+}
 
 interface PageSize {
   readonly width: number;
@@ -531,6 +562,8 @@ interface ServerTab {
    * navigation until its document first paints, since the old page's pixels can stay up. */
   mainDocument: string | null;
   paintedDocument: string | null;
+  /** Shared with the popups that came of the tab, and with the tab it came of. */
+  readonly storedLogins: StoredLoginPages;
   /** Each viewer's call for a picture once a document paints: its paint's frame can come first. */
   readonly onPainted: Set<() => void>;
   /** The size viewers were last told, and when it last changed: a frame drawn before that maps
@@ -679,7 +712,12 @@ const make = Effect.gen(function* () {
   const closedPendingTabs = new Set<string>();
   const adoptedPages = new Map<
     string,
-    { readonly page: Page; readonly openerTabId: string; readonly desktopMissed: boolean }
+    {
+      readonly page: Page;
+      readonly openerTabId: string;
+      readonly desktopMissed: boolean;
+      readonly storedLogins: StoredLoginPages;
+    }
   >();
   const closedSessions = new Set<string>();
   let hostConnectionId: string | null = null;
@@ -765,13 +803,13 @@ const make = Effect.gen(function* () {
     await reopening.catch(Function.constVoid);
   };
 
-  const dialogStatus = (tab: ServerTab) =>
+  const dialogStatus = (tab: ServerTab, shown = (text: string) => text) =>
     tab.dialog
       ? {
           dialogId: tab.dialog.dialogId,
           type: tab.dialog.type,
-          message: graphemePrefix(tab.dialog.message, 4_000),
-          defaultValue: graphemePrefix(tab.dialog.defaultValue, 4_000),
+          message: graphemePrefix(shown(tab.dialog.message), 4_000),
+          defaultValue: graphemePrefix(shown(tab.dialog.defaultValue), 4_000),
           ...(tab.dialog.authChallengeId ? { authChallengeId: tab.dialog.authChallengeId } : {}),
         }
       : null;
@@ -930,7 +968,7 @@ const make = Effect.gen(function* () {
     // A navigation that starts and fails during the title read leaves the URL unchanged.
     const generation = tab.navigationGeneration;
     const loadError = tab.loadError;
-    const title = truncatePreviewTitle(await tab.page.title().catch(() => ""));
+    const title = await tab.page.title().catch(() => "");
     if (
       tab.navigationGeneration !== generation ||
       tab.loadError !== loadError ||
@@ -941,9 +979,10 @@ const make = Effect.gen(function* () {
     report(tab, {
       _tag: "Success",
       url: ServerBrowserPage.withoutDataPayload(url).slice(0, 2048),
-      title,
+      // Agents list the tabs too. Hidden before the cut, which could leave a value's start.
+      title: truncatePreviewTitle(tab.storedLogins.hide(title)),
     });
-    void watchTitle(tab, title);
+    void watchTitle(tab, truncatePreviewTitle(title));
   };
 
   // A title change fires no page event, so one watch per document reports the next one. It
@@ -1216,6 +1255,8 @@ const make = Effect.gen(function* () {
     if (tabs.get(key) !== tab) return;
     tabs.delete(key);
     tab.closing = true;
+    if (tab.page.isClosed()) tab.storedLogins.closed(tab);
+    else tab.page.once("close", () => tab.storedLogins.closed(tab));
     tab.onViewerActive?.();
     clearAbortedNavigation(tab);
     // A desktop page outlives the connection unless its session closed with it.
@@ -1427,6 +1468,7 @@ const make = Effect.gen(function* () {
       capturing: 0,
       mainDocument: null,
       paintedDocument: null,
+      storedLogins: adopted?.storedLogins ?? new StoredLoginPages(),
       onPainted: new Set(),
       reportedViewport: null,
       viewportChangedAt: 0,
@@ -1502,6 +1544,7 @@ const make = Effect.gen(function* () {
         if (tab.mainDocument !== null) return;
         tab.mainDocument = frameTree.frame.loaderId;
         tab.paintedDocument = frameTree.frame.loaderId;
+        tab.storedLogins.loaded(tab, frameTree.frame.loaderId);
         for (const painted of tab.onPainted) painted();
       })
       .catch(Function.constVoid);
@@ -1571,6 +1614,7 @@ const make = Effect.gen(function* () {
       if (frame.parentId) return;
       tab.mainDocument = frame.loaderId;
       tab.paintedDocument = null;
+      tab.storedLogins.loaded(tab, frame.loaderId);
       for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
     });
     page.on("framenavigated", (frame) => {
@@ -1589,8 +1633,8 @@ const make = Effect.gen(function* () {
     page.on("requestfailed", (request) => {
       const errorText = request.failure()?.errorText ?? "";
       pushBounded(tab.networkEntries, {
-        url: ServerBrowserPage.withoutDataPayload(request.url()),
-        method: request.method(),
+        url: tab.storedLogins.hide(ServerBrowserPage.withoutDataPayload(request.url())),
+        method: tab.storedLogins.hide(request.method()),
         status: null,
         failed: true,
         errorText,
@@ -1628,8 +1672,8 @@ const make = Effect.gen(function* () {
     });
     page.on("response", (response) => {
       pushBounded(tab.networkEntries, {
-        url: ServerBrowserPage.withoutDataPayload(response.url()),
-        method: response.request().method(),
+        url: tab.storedLogins.hide(ServerBrowserPage.withoutDataPayload(response.url())),
+        method: tab.storedLogins.hide(response.request().method()),
         status: response.status(),
         failed: false,
         timestamp: new Date().toISOString(),
@@ -1638,7 +1682,8 @@ const make = Effect.gen(function* () {
     page.on("console", (message) => {
       pushBounded(tab.consoleEntries, {
         level: message.type(),
-        text: ServerBrowserPage.consoleText(message).slice(0, 2_000),
+        // Hidden before the cut, which could leave a value's start.
+        text: tab.storedLogins.hideLine(ServerBrowserPage.consoleText(message)).slice(0, 2_000),
         timestamp: new Date().toISOString(),
       });
     });
@@ -1646,7 +1691,7 @@ const make = Effect.gen(function* () {
     page.on("pageerror", (error) => {
       pushBounded(tab.consoleEntries, {
         level: "error",
-        text: `Uncaught ${String(error)}`.slice(0, 2_000),
+        text: tab.storedLogins.hideLine(`Uncaught ${String(error)}`).slice(0, 2_000),
         timestamp: new Date().toISOString(),
         source: "exception",
       });
@@ -1769,7 +1814,8 @@ const make = Effect.gen(function* () {
   const saveDownload = async (tab: ServerTab, download: Download) => {
     const id = NodeCrypto.randomUUID();
     // Clients and asset previews pick a viewer from the path's extension.
-    const extension = NodePath.extname(download.suggestedFilename()).toLowerCase();
+    const suggested = tab.storedLogins.hide(download.suggestedFilename());
+    const extension = NodePath.extname(suggested).toLowerCase();
     const path = NodePath.join(
       downloadDir(tab),
       /^\.[a-z0-9]{1,10}$/.test(extension) ? `${id}${extension}` : id,
@@ -1793,7 +1839,7 @@ const make = Effect.gen(function* () {
       }
       const saved: ServerDownload = {
         id,
-        fileName: download.suggestedFilename().slice(0, 255) || "download",
+        fileName: suggested.slice(0, 255) || "download",
         path,
         sizeBytes: size,
         url: ServerBrowserPage.withoutDataPayload(download.url()).slice(0, 2048),
@@ -1859,7 +1905,7 @@ const make = Effect.gen(function* () {
     tab.fileChooser = {
       id: NodeCrypto.randomUUID(),
       chooser,
-      accept: accept.slice(0, 1024),
+      accept: tab.storedLogins.hide(accept).slice(0, 1024),
       offeredTo: null,
     };
     pushFileChooser(tab);
@@ -2039,6 +2085,7 @@ const make = Effect.gen(function* () {
             page: popup,
             openerTabId: opener.tabId,
             desktopMissed: opener.desktopMissed,
+            storedLogins: opener.storedLogins,
           }),
       }),
     ).then(
@@ -2486,6 +2533,7 @@ const make = Effect.gen(function* () {
     }
     const loadError = loadErrorOf(tab);
     const statusUrl = statusUrlOf(tab, loadError);
+    const shown = (text: string) => tab.storedLogins.hide(text);
     const [viewport, title] = await Promise.all([
       // A late measurement still lands in desktopViewport for the next status.
       tab.desktop
@@ -2496,7 +2544,7 @@ const make = Effect.gen(function* () {
         : withinStatusDeadline(
             tab.page.title().catch(() => ""),
             () => "",
-          ).then((title) => title || null),
+          ).then((title) => shown(title) || null),
     ]);
     tab.control.assertOpen();
     // Viewers and desktop reports can change during the title and viewport reads.
@@ -2516,7 +2564,7 @@ const make = Effect.gen(function* () {
         ownedByCaller: tab.control.agentId === agentSessionId,
         generation: tab.control.generation,
       },
-      dialog: dialogStatus(tab),
+      dialog: dialogStatus(tab, shown),
       fileChooser: tab.fileChooser
         ? { multiple: tab.fileChooser.chooser.isMultiple(), accept: tab.fileChooser.accept }
         : null,
@@ -3015,7 +3063,9 @@ const make = Effect.gen(function* () {
       (cause: unknown) => {
         event.status = "failed";
         event.completedAt = new Date().toISOString();
-        event.error = cause instanceof Error ? cause.message.split("\n")[0] : String(cause);
+        event.error = tab.storedLogins.hide(
+          (cause instanceof Error ? cause.message : String(cause)).split("\n")[0]!,
+        );
         throw cause;
       },
     );
@@ -3327,7 +3377,7 @@ const make = Effect.gen(function* () {
             message: "A browser dialog is pending. Read preview_status.",
             reason: "dialogPending",
           });
-        return executeTabOperation(tab, request, deadlineMs, signal);
+        return executeForAgent(tab, request, deadlineMs, signal);
       });
     }
     const acting = tab.control.agent(
@@ -3343,7 +3393,7 @@ const make = Effect.gen(function* () {
         tab.agentOperating = !READ_OPERATIONS.has(request.operation);
         updateFileChooserInterception(tab);
         try {
-          return await executeTabOperation(tab, request, deadlineMs, signal);
+          return await executeForAgent(tab, request, deadlineMs, signal);
         } finally {
           tab.agentOperating = false;
           updateFileChooserInterception(tab);
@@ -3359,6 +3409,19 @@ const make = Effect.gen(function* () {
     });
   };
 
+  /** `executeTabOperation`, with no login in what a failure says: the page can choose its words. */
+  const executeForAgent: typeof executeTabOperation = (tab, request, deadlineMs, signal) =>
+    tab.storedLogins
+      .act(() => executeTabOperation(tab, request, deadlineMs, signal))
+      .catch((cause: unknown) => {
+        const { tag, message, detail } = ServerBrowserPage.toOperationError(cause);
+        throw new ServerBrowserPage.ServerBrowserOperationError({
+          tag,
+          message: tab.storedLogins.hide(message),
+          detail,
+        });
+      });
+
   const executeTabOperation = async (
     tab: ServerTab,
     request: PreviewAutomationRequest,
@@ -3369,6 +3432,14 @@ const make = Effect.gen(function* () {
     // that wakes up, counts against it.
     const timeoutMs = Math.max(1, Math.floor(deadlineMs - performance.now()));
     const input: unknown = { ...(request.input as object), timeoutMs };
+    const refusal = tab.storedLogins.refusal(tab, request.operation, input);
+    if (refusal !== null) {
+      throw new ServerBrowserPage.ServerBrowserOperationError({
+        tag: "PreviewAutomationExecutionError",
+        message: refusal,
+        detail: { reason: refusal },
+      });
+    }
     switch (request.operation) {
       case "navigate": {
         const navigateInput = request.input as PreviewAutomationNavigateInput;
@@ -3472,6 +3543,7 @@ const make = Effect.gen(function* () {
           ...tab,
           renderScale: tab.desktop ? "display" : RENDER_SCALE,
           fullScreenshot: snapshotInput?.fullScreenshot,
+          storedLogins: () => tab.storedLogins.typedInto(tab),
         } as const;
         const snapshot = await withScreencastsPaused(tab, () =>
           snapshotInput?.pixelsRequired === false
@@ -3491,9 +3563,13 @@ const make = Effect.gen(function* () {
           ServerBrowserPage.hover(tab.page, input as PreviewAutomationHoverInput, pointerFor(tab)),
         );
       case "select":
-        return recordAction(tab, "select", () =>
-          ServerBrowserPage.select(tab.page, input as PreviewAutomationSelectInput),
-        );
+        return recordAction(tab, "select", async () => {
+          const { selected } = await ServerBrowserPage.select(
+            tab.page,
+            input as PreviewAutomationSelectInput,
+          );
+          return { selected: selected.map((value) => tab.storedLogins.hide(value)) };
+        });
       case "drag":
         return recordAction(tab, "drag", () =>
           ServerBrowserPage.drag(tab.page, input as PreviewAutomationDragInput, pointerFor(tab)),
@@ -3515,11 +3591,16 @@ const make = Effect.gen(function* () {
           ServerBrowserPage.scroll(tab.page, input as PreviewAutomationScrollInput, timeoutMs),
         );
       case "evaluate":
-        return ServerBrowserPage.evaluate(
-          tab.page,
-          tab.cdp,
-          input as PreviewAutomationEvaluateInput,
-          timeoutMs,
+        return tab.storedLogins.script(
+          () =>
+            ServerBrowserPage.evaluate(
+              tab.page,
+              tab.cdp,
+              input as PreviewAutomationEvaluateInput,
+              timeoutMs,
+            ),
+          (cause) =>
+            ServerBrowserPage.toOperationError(cause).tag === "PreviewAutomationTimeoutError",
         );
       case "waitFor":
         return ServerBrowserPage.waitFor(tab.page, input as PreviewAutomationWaitForInput);
@@ -4625,6 +4706,57 @@ const make = Effect.gen(function* () {
     }),
   );
 
+  /** The tab, unless a stored login can't go into its page now. */
+  const loginTab = (tab: ServerTab, agentSessionId: string) => {
+    const refuse = (message: string) => {
+      throw new LoginPageRefused({ message });
+    };
+    if (tab.desktop !== null) {
+      refuse(
+        "This tab is in the owner's desktop app. V3 Studio types stored logins only in its own browser on the server.",
+      );
+    }
+    if (!tab.control.agentMayAct(agentSessionId)) refuse("This tab belongs to another agent.");
+    if (tab.control.controller !== null) {
+      refuse("A person controls this tab now. Ask again once they have handed it back.");
+    }
+    if (tab.dialog) refuse("A dialog is open in this tab. Answer it first.");
+    const recorded = [...tabs.values()].find(
+      ({ storedLogins, recording, pendingRecordingStarts }) =>
+        storedLogins === tab.storedLogins && (recording || pendingRecordingStarts > 0),
+    );
+    if (recorded) {
+      refuse(
+        `${recorded === tab ? "This tab" : `Tab ${recorded.tabId}, which this page can reach,`} is being recorded. Stop that first with preview_recording_stop.`,
+      );
+    }
+    if (tab.storedLogins.isScripted(tab)) {
+      refuse(
+        "Your scripts ran in this page, or in one that can reach it, so no stored login goes into it. Load the page again with preview_navigate and run no preview_evaluate there before signing in. If popups are open, or a script of yours ran out of time in this tab, use a new tab.",
+      );
+    }
+    return tab;
+  };
+  const inLoginTab = <A>({ threadId, tabId }: AgentTab, run: (tab: ServerTab) => Promise<A>) =>
+    findTab(threadId, tabId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new LoginPageRefused({ message: "This thread has no such tab in the browser.", cause }),
+      ),
+      Effect.flatMap((tab) =>
+        Effect.tryPromise({
+          try: () => run(tab),
+          // Never the cause's own words: a browser's error can quote the call it is of.
+          catch: (cause) =>
+            isLoginPageRefused(cause)
+              ? cause
+              : new LoginPageRefused({
+                  message: "The browser couldn't do it now. Look at the tab and ask again.",
+                }),
+        }),
+      ),
+    );
+
   const clearProfile = (profileId: string) =>
     Effect.tryPromise({
       try: () => contexts.clearProfile(profileId),
@@ -4637,6 +4769,49 @@ const make = Effect.gen(function* () {
     profileReporter,
     openDownload,
     answerFileChooser,
+    threadTabs: Effect.fn("ServerBrowser.threadTabs")((threadId) =>
+      Effect.sync(() =>
+        [...tabs.values()]
+          .filter((tab) => tab.threadId === threadId && tab.desktop === null)
+          .map((tab) => ({
+            tabId: tab.tabId,
+            url: ServerBrowserPage.withoutDataPayload(tab.page.url()),
+          })),
+      ),
+    ),
+    loginPage: Effect.fn("ServerBrowser.loginPage")((at) =>
+      inLoginTab(at, async (tab) => {
+        const site = await LoginFill.readLoginSite(loginTab(tab, at.agentSessionId).cdp);
+        if (site.outcome === "failed" || site.origin === null) {
+          throw new LoginPageRefused({ message: "This tab shows no web page to sign in on." });
+        }
+        return site.origin;
+      }),
+    ),
+    fillStoredLogin: Effect.fn("ServerBrowser.fillStoredLogin")((at, origin, values) =>
+      inLoginTab(at, (tab) =>
+        // Looked at again in its turn: a person may take the tab over while this waits for it.
+        loginTab(tab, at.agentSessionId).control.agent(at.agentSessionId, async () => {
+          loginTab(tab, at.agentSessionId);
+          if (tab.storedLogins.busy) {
+            throw new LoginPageRefused({
+              message:
+                "Something else, such as a snapshot, still runs in this tab or in one its page can reach. Wait until it is done, then ask again.",
+            });
+          }
+          // Closed before anything is typed: from here to the fill's end no script can start.
+          const secrets = [values.password, values.oneTimeCode].filter((secret) => !!secret);
+          const { document, undo } = tab.storedLogins.close(tab, secrets as Array<string>);
+          const result = await LoginFill.fillStoredLogin(tab.cdp, document, origin, values);
+          const nothing =
+            result.outcome === "noField" ||
+            result.outcome === "crossSiteFrame" ||
+            (result.outcome === "siteChanged" && result.typed !== true);
+          if (nothing) undo();
+          return result;
+        }),
+      ),
+    ),
   });
 });
 

@@ -1,14 +1,20 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { LoginFailureReason, LoginStoreError, type LoginSummary } from "@t3tools/contracts/login";
 import * as Redacted from "effect/Redacted";
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
+import { recordServerClock } from "../clock.ts";
 import {
   type LoginDraft,
   loginDraft,
   loginFailureText,
   loginLine,
+  loginNow,
   loginProblem,
   loginSaveInput,
+  loginUseLine,
+  loginYesRow,
 } from "./logins.ts";
 
 const saved: LoginSummary = {
@@ -38,6 +44,16 @@ describe("loginSaveInput", () => {
       "c.example",
     ]);
     expect(sitesOf("router")).toEqual(["router"]);
+    // As a page's address has it: without its scheme's usual port.
+    expect(sitesOf("https://a.example:443/x a.example:443 http://b.example:80")).toEqual([
+      "a.example",
+      "b.example",
+    ]);
+    expect(sitesOf("http://a.example:443 https://b.example:80 c.example:4430")).toEqual([
+      "a.example:443",
+      "b.example:80",
+      "c.example:4430",
+    ]);
   });
 
   it("refuses what no site is", () => {
@@ -104,4 +120,46 @@ describe("what the pages say", () => {
     expect(loginLine(saved)).toBe("ana@example.com · shop.example.com, pay.example.com:8443");
     expect(loginLine({ ...saved, userName: "" })).toBe("shop.example.com, pay.example.com:8443");
   });
+});
+
+it("tells which Yes still holds, for whom, and how long yet in whole minutes", () => {
+  const yes = {
+    loginId: 7,
+    site: "shop.example.com",
+    thread: "Sort the open orders",
+    project: "Garden tools",
+    until: "2026-12-30T10:04:01.000Z",
+  };
+  const now = Date.parse("2026-12-30T10:00:00.000Z");
+  expect(loginYesRow(yes, [saved], mSource, now)).toEqual({
+    label: "Shop · shop.example.com",
+    description: "Sort the open orders · Garden tools · Expires in 5m",
+  });
+  // Deleted meanwhile: its Yes gives nothing out, but it is still there to end.
+  expect(loginYesRow(yes, [], mSource, now).label).toBe("shop.example.com");
+});
+
+it("goes by the server's clock, in whole minutes", () => {
+  const environmentId = EnvironmentId.make("logins-clock");
+  const now = Date.parse("2026-12-30T10:04:00.000Z");
+  expect(loginNow(environmentId, now)).toBe(now);
+  // This device is four minutes ahead of the server.
+  recordServerClock(environmentId, {
+    serverTimeMs: now - 4 * 60_000 + 500,
+    requestedAtMs: now,
+    receivedAtMs: now,
+  });
+  expect(loginNow(environmentId, now)).toBe(Date.parse("2026-12-30T10:00:00.000Z"));
+});
+
+it("tells a login's last use", () => {
+  const now = Date.parse("2026-12-30T10:00:00.000Z");
+  const said = (at: string) =>
+    loginUseLine({ at, thread: "Sort the open orders", project: "Garden tools" }, mSource, now);
+  expect(said("2026-12-30T09:55:00.000Z")).toBe(
+    "Last used 5m ago · Sort the open orders · Garden tools",
+  );
+  expect(said("2026-12-30T10:00:30.000Z")).toBe(
+    "Last used just now · Sort the open orders · Garden tools",
+  );
 });

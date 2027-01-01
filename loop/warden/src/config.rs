@@ -16,7 +16,7 @@ use serde::Deserialize;
 use crate::credentials::Credentials;
 use crate::github::{HttpGitHub, RepoName};
 use crate::http::Base;
-use crate::phones::OfferedKey;
+use crate::phones::{OfferedKey, Phones, server_name};
 use crate::secret::Secret;
 use crate::studio::HttpStudio;
 use crate::warden::Outside;
@@ -194,7 +194,8 @@ impl Config {
 
     /// What the gate reads and writes, through the same App and V3 Studio token, if the config
     /// sets the gate up.
-    pub fn outside(&self) -> Result<Option<Outside>, String> {
+    /// `path` is this config's own, which the owner's phones are kept beside.
+    pub fn outside(&self, path: &Path) -> Result<Option<Outside>, String> {
         let Some(gate) = &self.gate else {
             return Ok(None);
         };
@@ -202,6 +203,10 @@ impl Config {
             config: gate.clone(),
             github: Box::new(self.app()?),
             studio: Box::new(self.studio()?),
+            phones: {
+                let path = path.to_owned();
+                Box::new(move || Ok((server_name()?, Phones::load(&path)?.keys())))
+            },
         }))
     }
 

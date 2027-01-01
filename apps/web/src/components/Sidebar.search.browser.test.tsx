@@ -1,11 +1,16 @@
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+// The Workflows route loads its page lazily; its first transform would outlast a wait.
+import "~/components/workflows/WorkflowsPage";
 
+import { environmentCatalog } from "~/connection/catalog";
 import * as primaryAuth from "~/environments/primary/auth";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useSearchQueryHistoryStore } from "~/searchQueryHistoryStore";
 import {
   ENVIRONMENT_ID,
@@ -193,4 +198,39 @@ it("widens the header icon buttons' touch targets without covering each other", 
   expect(hit(box.left + box.width / 2, box.bottom + 8)).toBe(newThread);
   const edge = projects.getBoundingClientRect();
   expect(hit(edge.right - 2, edge.top + edge.height / 2)).toBe(projects);
+});
+
+it("shows Workflows while a connected server has them on, and marks it on its page and a run's", async () => {
+  const { app, router } = await openSearchApp();
+  await using _app = app;
+  const needsYou = page.getByRole("link", { name: "Needs you" });
+  const workflows = page.getByRole("link", { name: "Workflows", exact: true });
+  await expect.element(page.getByText(first.title).first()).toBeVisible();
+  await expect.element(workflows).not.toBeInTheDocument();
+
+  using _workflowsOn = installFakeEnvironment([first, second], {
+    settings: { workflowsEnabled: true },
+  });
+  await expect.element(workflows).toBeVisible();
+  const connect = (enabled: boolean) =>
+    runAtomCommand(appAtomRegistry, environmentCatalog.setEnabled, {
+      environmentId: ENVIRONMENT_ID,
+      enabled,
+    });
+  await connect(false);
+  await expect.element(workflows).not.toBeInTheDocument();
+  await connect(true);
+  await expect.element(workflows).toBeVisible();
+  await expect.element(workflows).not.toHaveAttribute("aria-current");
+
+  (needsYou.element() as HTMLElement).focus();
+  await userEvent.tab();
+  await expect.element(workflows).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/workflows"));
+  // The page hides the sidebar for its own width.
+  await page.getByRole("button", { name: "Toggle main sidebar" }).click();
+  await expect.element(workflows).toHaveAttribute("aria-current", "page");
+  await router.navigate({ to: "/workflows", search: { env: ENVIRONMENT_ID, run: "run-1" } });
+  await expect.element(workflows).toHaveAttribute("aria-current", "page");
 });

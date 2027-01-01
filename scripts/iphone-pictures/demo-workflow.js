@@ -1,5 +1,5 @@
 // The runs on the demo server, which loads this from its workflows folder and hands it these globals.
-/* global T3, Effect, Schema, dispatcherSteps, experimentBody, loopCards */
+/* global T3, Effect, Schema, dispatcherSteps, experimentBody, loopCards, loginBody */
 const { workflow, ask, sleep, step, subject, title, wait } = T3;
 
 const Demo = Schema.Struct({
@@ -153,6 +153,49 @@ export const demo = workflow(
         data: {
           body: "What it does, in the agent's words: Restarts the garden's service.\n\nOnce, exactly this:\n\n```text\nsystemctl restart garden.service\n```\n\nThis has all of the server's rights.",
         },
+      });
+    } else if (kind === "login" || kind === "key") {
+      const signsIn = kind === "login";
+      const use = {
+        login: signsIn ? 1 : 2,
+        name: signsIn ? "Garden shop" : "Weather key",
+        user_name: signsIn ? "ana@example.com" : "",
+        site: signsIn ? "shop.example.com" : "api.weather.example",
+        reason: signsIn
+          ? "To read which of the open orders are late."
+          : "To read the forecast for the beds outside.",
+        thread: "orders",
+        thread_title: "Sort the open orders",
+        project: "Garden",
+        target: signsIn
+          ? { tab: "tab-1" }
+          : { server: "weather", header: "Authorization", scope: "project" },
+      };
+      yield* title(signsIn ? `Sign in to ${use.site}` : `A key for ${use.site}`);
+      yield* subject({ threadId: use.thread });
+      yield* ask(kind, {
+        kind: "login",
+        title: signsIn
+          ? `Let an agent sign in to ${use.site} with "${use.name}"?`
+          : `Give the MCP server "${use.target.server}" the key "${use.name}"?`,
+        choices: [
+          {
+            value: "Yes, once",
+            description: signsIn
+              ? "One sign-in, in one browser tab."
+              : "Save it in this MCP server's settings.",
+          },
+          ...(signsIn
+            ? [
+                {
+                  value: "Yes, for this thread",
+                  description: "Until the thread ends, 24 hours at most.",
+                },
+              ]
+            : []),
+          { value: "No", description: "Nothing is used." },
+        ],
+        data: { use, body: loginBody(use) },
       });
     } else if (kind === "prove") {
       yield* ticket(project, "DEMO-28", "Stop the pump when the tank is empty");

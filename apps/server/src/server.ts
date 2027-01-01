@@ -82,6 +82,7 @@ import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
 import * as LinearTicketImport from "./issue/LinearTicketImport.ts";
 import * as LoginHttp from "./logins/http.ts";
 import * as LoginStore from "./logins/LoginStore.ts";
+import * as LoginYeses from "./logins/LoginYeses.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
 import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.ts";
@@ -848,6 +849,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   layerThreadPullRequestWorker,
   KeepAwake.layer,
+  LoginYeses.layer.pipe(Layer.provide(Layer.merge(LoginStore.layer, RuntimeLayer.layerEventSink))),
   Layer.effectDiscard(
     Effect.gen(function* () {
       const service = yield* PullRequestSyncReactor.PullRequestSyncReactor;
@@ -1094,7 +1096,7 @@ const layerMakeRoutes = Layer.mergeAll(
   McpHttpServer.layer.pipe(
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
-    Layer.provide(ProjectionStoreV2.layer),
+    Layer.provide(Layer.merge(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink)),
   ),
   // Follows delegated tasks running in linked environments, including after a restart.
   Layer.effectDiscard(
@@ -1131,7 +1133,7 @@ const layerMakeRoutes = Layer.mergeAll(
   // Share the service so HTTP/WS clients single-flight reads and invalidate each other's cached patches.
   Layer.provide(layerPullRequestService),
   Layer.provide(layerThreadIssueService),
-  // One instance, so the route the warden reads knows the changes the WebSocket passes on.
+  // One instance, so the route the warden reads knows the changes and uses the others pass on.
   Layer.provide(Layer.merge(layerIssueService, LoginStore.layer)),
   // The same activity instance RunExecutionService reports to, by layer memoization.
   Layer.provide(

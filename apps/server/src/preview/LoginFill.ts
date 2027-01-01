@@ -146,7 +146,8 @@ const KINDS: ReadonlyArray<LoginFieldKind> = ["username", "password", "oneTimeCo
 /**
  * What both scripts share, run first in the snapshot's isolated world of the main frame in one
  * synchronous turn: the origin it checks is the document's it types into, since a navigation a
- * handler starts can't land before the turn ends. Once one starts, nothing more is typed.
+ * handler starts can't land before the turn ends. Once one starts, nothing more is typed. A script
+ * that sets `covers` has what it types drawn as dots, whatever the page makes of the field.
  */
 const LOGIN_PRELUDE = `
   const MARKS = ${JSON.stringify(SIGNED_IN_FIELDS)};
@@ -311,6 +312,7 @@ const LOGIN_PRELUDE = `
   const sameRun = (a, b) => a.length === b.length && a.every((box, index) => box === b[index]);
   // Weakly held, so a field the page drops takes its value with it.
   const marks = (globalThis[MARKS] ??= new Set());
+  let covers = false;
   const setterOf = (input) =>
     Object.getOwnPropertyDescriptor(input.ownerDocument.defaultView.HTMLInputElement.prototype, "value")
       .set;
@@ -329,6 +331,7 @@ const LOGIN_PRELUDE = `
     typedAny = true;
     // The agent's snapshot reads this world's marks and hides what was filled.
     marks.add(new WeakRef(input));
+    if (covers) input.style.setProperty("-webkit-text-security", "disc", "important");
     input.dispatchEvent(new view.Event("input", { bubbles: true, composed: true }));
     input.dispatchEvent(new view.Event("change", { bubbles: true }));
     return true;
@@ -336,14 +339,16 @@ const LOGIN_PRELUDE = `
   // A run the page changes midway, a box taken away or one added, keeps no part of the code.
   const clear = (boxes) => {
     for (const box of boxes) {
+      const view = box.ownerDocument.defaultView;
       setterOf(box).call(box, "");
-      box.dispatchEvent(new box.ownerDocument.defaultView.Event("input", { bubbles: true, composed: true }));
+      box.dispatchEvent(new view.Event("input", { bubbles: true, composed: true }));
+      box.dispatchEvent(new view.Event("change", { bubbles: true }));
     }
   };
 `;
 
 /** Types the values the page clearly marks a field for, and leaves the rest untyped. */
-const FILL_LOGIN_SCRIPT = `function (expected, values) {
+const FILL_LOGIN_SCRIPT = `function (expected, values, stored) {
   ${LOGIN_PRELUDE}
   let candidates = recollect();
   // The marked fields: one each, or none. Two marked for one value leave it to a tap.
@@ -418,6 +423,9 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     for (const [index, character] of characters.entries()) {
       if (!setValue(boxes[index], character, "oneTimeCode", boxes)) {
         clear(typed);
+        // The page may have kept what went in. The owner, who can tap the field, is told of none; an
+        // agent may not take it that nothing was typed, or that the page marks no field.
+        if (stored === true && typed.length > 0) refusedNow = true;
         return false;
       }
       typed.push(boxes[index]);
@@ -433,11 +441,13 @@ const FILL_LOGIN_SCRIPT = `function (expected, values) {
     const field = fields[kind];
     if (typeof value !== "string" || value === "" || !field) continue;
     refusedNow = false;
+    covers = stored === true && kind !== "username";
     const done = kind === "oneTimeCode" ? setCode(field, value) : setValue(field, value, kind);
     if (done) filled.push(kind);
     else if (refusedNow) refused.push(kind);
     if (leaving !== null) break;
   }
+  if (stored === true && typedAny && filled.length === 0) return finish({ outcome: "failed" });
   if (filled.length > 0 || refused.length > 0) {
     return finish(refused.length > 0 ? { outcome: "filled", filled, refused } : { outcome: "filled", filled });
   }
@@ -805,6 +815,17 @@ const runLoginScript = async (
   }
 };
 
+/**
+ * `fillLogin` for a login the agent asked for, into `document` alone, the main document by loader id.
+ * What it types is drawn as dots.
+ */
+export const fillStoredLogin = async (
+  cdp: CDPSession,
+  document: string,
+  origin: string,
+  values: LoginValues,
+): Promise<LoginFillResult> => fill(cdp, [origin, values, true], origin, document);
+
 /** After a call that failed: whether the page has since left `origin`, which says why. */
 const leftSite = async (cdp: CDPSession, origin: string) => {
   const now = await siteOf(cdp);
@@ -822,11 +843,18 @@ export const fillLogin = async (
   cdp: CDPSession,
   origin: string,
   values: LoginValues,
+): Promise<LoginFillResult> => fill(cdp, [origin, values], origin);
+
+const fill = async (
+  cdp: CDPSession,
+  args: ReadonlyArray<unknown>,
+  origin: string,
+  document?: string,
 ): Promise<LoginFillResult> => {
-  const answer = await runLoginScript(cdp, FILL_LOGIN_SCRIPT, [origin, values]);
+  const answer = await runLoginScript(cdp, FILL_LOGIN_SCRIPT, args, document);
   if (typeof answer === "object") return asResult(answer.value);
   // A navigation destroys the world mid-call; the page's site now tells whether it left.
-  return (answer === "failed" && (await leftSite(cdp, origin))) || { outcome: "failed" };
+  return (answer !== "silent" && (await leftSite(cdp, origin))) || { outcome: "failed" };
 };
 
 /**

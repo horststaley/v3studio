@@ -41,6 +41,10 @@
           "passes": { "kind": "whole", "min": 1, "max": 4 },
           "answers": { "kind": "choice", "of": ["short", "long"] },
           "question": { "kind": "text", "most": 300 }
+        },
+        "environment": {
+          "EXAMPLE_PYTHON": "/home/OWNER/.venvs/example/bin/python",
+          "EXAMPLE_KEY_FILE": "/home/OWNER/.config/example/key"
         }
       },
       "dispatch": {

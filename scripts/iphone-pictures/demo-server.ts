@@ -12,7 +12,7 @@ import { startLinear } from "./demo-linear.ts";
 import { startLogins } from "./demo-logins.ts";
 import { adviseOn, askedLast, encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
 import { giveChat, startWork } from "./demo-dispatcher.ts";
-import { addSeedOrder, askForLogin } from "./demo-secret.ts";
+import { addSeedOrder, addThread, askForLogin } from "./demo-secret.ts";
 import { waterTicket } from "./demo-tickets.ts";
 
 export interface Demo {
@@ -29,7 +29,7 @@ export interface Demo {
 
 /**
  * A server with made-up projects, threads and tickets, a dispatcher with its background runs, and
- * eleven questions waiting, until the scope closes.
+ * thirteen questions waiting, until the scope closes.
  */
 export const startDemo = Effect.fn("startDemo")(
   function* (port: number) {
@@ -109,6 +109,13 @@ export const startDemo = Effect.fn("startDemo")(
     const ask = (kind: string, key: string, ticket?: object) =>
       start("demo-ticket", { kind, project: kind === "naming" ? greenhouse : garden, ticket }, key);
     yield* addSeedOrder(dbPath, garden);
+    yield* addThread(dbPath, garden, {
+      id: "orders",
+      title: "Sort the open orders",
+      text: "Please go through the shop's open orders and tell me what is late.",
+      // Below the seed order, which an open Duo's list has no room for further down.
+      minutes: 1510,
+    });
     yield* serve;
     yield* askForLogin(dbPath);
     yield* linear.bringOver(port);
@@ -125,7 +132,9 @@ export const startDemo = Effect.fn("startDemo")(
     ] as const) {
       yield* start("loop-project-setup", { project, choices: {}, demo: { name, kind } }, kind);
     }
-    for (const kind of ["paused", "prove", "spec", "signed"]) yield* ask(kind, kind);
+    for (const kind of ["paused", "prove", "spec", "signed", "login", "key"]) {
+      yield* ask(kind, kind);
+    }
     yield* ask("merge", "merge");
     yield* ask("design", "design", waterTicket(garden));
     for (const kind of ["naming", "sent-back", "advised"]) yield* ask(kind, kind);
@@ -137,7 +146,7 @@ export const startDemo = Effect.fn("startDemo")(
       "advised",
       "The reminder names no plant, so a bed with three kinds gets the same line three times.",
     ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
-    for (const name of ["paused", "prove", "spec", "setup"]) {
+    for (const name of ["paused", "prove", "spec", "login", "key", "setup"]) {
       yield* askedLast(dbPath, name).pipe(
         Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }),
       );

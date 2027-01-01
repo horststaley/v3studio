@@ -18,11 +18,12 @@ use crate::runs::{Asked, Runs, owner_yes};
 use crate::server::unix_now;
 use crate::signed::Signers;
 
+const YES: &str = "Run it";
 const ASKED: Asked = Asked {
     workflow: "loop-root-command",
     question: "root",
     kind: "root",
-    yes: "Run it",
+    yes: &[YES],
 };
 /// How long a Yes counts, in seconds.
 const COUNTS: u64 = 15 * 60;
@@ -195,7 +196,7 @@ pub fn agreed(
 }
 
 /// V3 Studio's time, `2026-12-29T15:46:01.123Z`, as Unix seconds, its fraction dropped.
-fn whole_seconds(text: &str) -> Option<u64> {
+pub(crate) fn whole_seconds(text: &str) -> Option<u64> {
     let whole = text.strip_suffix('Z')?;
     let whole = match whole.split_once('.') {
         Some((whole, fraction)) if all(fraction, |b| b.is_ascii_digit()) => whole,
@@ -245,12 +246,9 @@ mod tests {
     use std::sync::LazyLock;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use ring::rand::SystemRandom;
-    use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
-
     use super::*;
     use crate::runs::{Step, StepRead};
-    use crate::signed::message;
+    use crate::signed::tests::Phone;
 
     fn cards() -> Value {
         serde_json::from_str(include_str!("../tests/root-cards.json")).unwrap()
@@ -297,38 +295,12 @@ mod tests {
 
     const SERVER: &str = "garden-server";
     /// The owner's phone, and one that isn't added.
-    static PHONE: LazyLock<EcdsaKeyPair> = LazyLock::new(new_phone);
-    static OTHER: LazyLock<EcdsaKeyPair> = LazyLock::new(new_phone);
-
-    fn new_phone() -> EcdsaKeyPair {
-        let (kind, random) = (&ECDSA_P256_SHA256_ASN1_SIGNING, SystemRandom::new());
-        let key = EcdsaKeyPair::generate_pkcs8(kind, &random).unwrap();
-        EcdsaKeyPair::from_pkcs8(kind, key.as_ref(), &random).unwrap()
-    }
-
-    fn hex(bytes: &[u8]) -> String {
-        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-    }
-
-    /// The question as `phone` signs its answer at `at`, here `server` and `run`.
-    fn signed(
-        mut read: StepRead,
-        phone: &EcdsaKeyPair,
-        server: &str,
-        run: &str,
-        at: &str,
-    ) -> StepRead {
-        let choice = read.step.result["choice"].as_str().unwrap();
-        let bytes = message(server, run, &read.step, choice, at).unwrap();
-        let signature = phone.sign(&SystemRandom::new(), &bytes).unwrap();
-        read.step.result["signature"] = hex(signature.as_ref()).into();
-        read.step.result["signedAt"] = at.into();
-        read
-    }
+    static PHONE: LazyLock<Phone> = LazyLock::new(Phone::new);
+    static OTHER: LazyLock<Phone> = LazyLock::new(Phone::new);
 
     /// As the owner's phone signs it when it is answered.
     fn by_phone(read: StepRead) -> StepRead {
-        signed(read, &PHONE, SERVER, "r1", "2026-12-29T15:46:01Z")
+        PHONE.signs(read, SERVER, "r1", "2026-12-29T15:46:01Z")
     }
 
     /// The question answered with a Yes that nobody signed.
@@ -342,9 +314,9 @@ mod tests {
                 name: ASKED.question.into(),
                 kind: "ask".into(),
                 status: "completed".into(),
-                result: json!({"choice": ASKED.yes, "asking": "a1", "answeredBySession": "phone",
+                result: json!({"choice": YES, "asking": "a1", "answeredBySession": "phone",
                     "answeredAt": "2026-12-29T15:46:01.999Z"}),
-                request: json!({"title": "Run?", "choices": [ASKED.yes, "No"], "kind": ASKED.kind,
+                request: json!({"title": "Run?", "choices": [YES, "No"], "kind": ASKED.kind,
                     "data": {"command": command, "body": command.body()}}),
                 asking: Some("a1".into()),
             },
@@ -354,11 +326,10 @@ mod tests {
     fn agreed_by(
         studio: &dyn Runs,
         run: &str,
-        phones: &[&EcdsaKeyPair],
+        phones: &[&Phone],
         now: impl Fn() -> u64,
     ) -> Result<Command, String> {
-        let keys = phones.iter().map(|phone| hex(phone.public_key().as_ref()));
-        let keys: Vec<PhoneKey> = keys.map(|key| PhoneKey::parse(&key).unwrap()).collect();
+        let keys: Vec<PhoneKey> = phones.iter().map(|phone| phone.key()).collect();
         let confirmed = BTreeSet::from(["phone".to_owned()]);
         agreed(studio, run, &confirmed, SERVER, &keys, now)
     }
@@ -378,14 +349,14 @@ mod tests {
         };
         says(asked(), "isn't signed by the owner's phone");
         let none = "none of the owner's phones signed this answer";
-        says(signed(asked(), &OTHER, SERVER, "r1", at), none);
-        says(signed(asked(), &PHONE, "other-server", "r1", at), none);
-        says(signed(asked(), &PHONE, SERVER, "r2", at), none);
+        says(OTHER.signs(asked(), SERVER, "r1", at), none);
+        says(PHONE.signs(asked(), "other-server", "r1", at), none);
+        says(PHONE.signs(asked(), SERVER, "r2", at), none);
         // Signed as the answer to an earlier asking, whose text was the same.
         let mut earlier = asked();
         earlier.step.asking = Some("a0".into());
         let mut again = asked();
-        again.step.result = signed(earlier, &PHONE, SERVER, "r1", at).step.result;
+        again.step.result = PHONE.signs(earlier, SERVER, "r1", at).step.result;
         says(again, none);
         // Another command, which V3 Studio put in the place of the one signed, body and all.
         let mut swapped = right.clone();
@@ -399,14 +370,14 @@ mod tests {
         no.step.result["choice"] = "No".into();
         let mut no = by_phone(no);
         says(no.clone(), "didn't say Yes");
-        no.step.result["choice"] = ASKED.yes.into();
+        no.step.result["choice"] = YES.into();
         says(no, none);
         // An old one that V3 Studio gives out as just answered.
         for (at, counts) in [
             ("2026-12-29T14:46:01Z", true),
             ("2026-12-29T14:46:00Z", false),
         ] {
-            let old = read(signed(asked(), &PHONE, SERVER, "r1", at), THEN);
+            let old = read(PHONE.signs(asked(), SERVER, "r1", at), THEN);
             assert_eq!(old.is_ok(), counts, "{at}");
         }
         // Where no phone is added, no Yes counts.

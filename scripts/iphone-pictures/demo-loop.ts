@@ -179,6 +179,7 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
       `import * as loopCards from "./loop/lib/cards.ts";`,
       `import { experimentBody } from "./loop/lib/dispatcherExperiments.ts";`,
       `import { dispatcherSteps } from "./loop/lib/dispatcherWords.ts";`,
+      `import { loginBody } from "./loop/lib/loginCard.ts";`,
       `import { LOOP } from "./loop/lib/projects.ts";`,
       `T3.settings("loop", LOOP);`,
       ...runs,

@@ -22,7 +22,7 @@ const ASKED: Asked = Asked {
     workflow: WORKFLOW,
     question: QUESTION,
     kind: KIND,
-    yes: SET_UP,
+    yes: &[SET_UP],
 };
 
 /// V3 Studio's own list of tickets, and GitHub's issues, by their trackers' names.

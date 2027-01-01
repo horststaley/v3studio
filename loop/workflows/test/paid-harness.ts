@@ -17,6 +17,11 @@ import { plainSteps } from "./harness.ts";
 export type Service = Workflows.Workflows["Service"];
 export const PROJECT = "project-1";
 export const PAID = "paid-experiment";
+/** What a call had beside what the shell around the stand-in sets itself. */
+export const envOf = ({ env }: Call) =>
+  Object.fromEntries(
+    Object.entries(env).filter(([name]) => !["PWD", "OLDPWD", "SHLVL", "_"].includes(name)),
+  );
 /** What the program writes to its errors on every call. */
 export const SECRET = ["stderr", "never", "shown", "51be"].join("-");
 export const ENDED = ["completed", "stopped", "skipped", "cancelled"];
@@ -52,7 +57,7 @@ export interface Script {
 export interface Call {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
-  readonly env: ReadonlyArray<string>;
+  readonly env: Readonly<Record<string, string>>;
 }
 
 const SETTINGS = {
@@ -109,7 +114,7 @@ const project = (script: Script) => {
   );
   NodeFS.writeFileSync(
     NodePath.join(checkout, "Makefile"),
-    `all:\n\techo built >> "${control}/builds"\n\ttest ! -e "${control}/no-build"\n\tmkdir -p build\n\tcp src/experiment.sh build/experiment\n\tchmod +x build/experiment\n`,
+    `all:\n\techo built >> "${control}/builds"\n\tenv > "${control}/build-env"\n\ttest ! -e "${control}/no-build"\n\tmkdir -p build\n\tcp src/experiment.sh build/experiment\n\tchmod +x build/experiment\n`,
   );
   NodeFS.writeFileSync(NodePath.join(checkout, ".gitignore"), "build/\n");
   sh(checkout, "git", "init", "-q");
@@ -142,6 +147,8 @@ const project = (script: Script) => {
     /** How often the program said that all is stopped. */
     stopped: () => lines("stopped").length,
     builds: () => lines("builds").length,
+    /** What `make` had for an environment, a line each. */
+    buildEnv: () => lines("build-env"),
   };
 };
 
@@ -150,7 +157,11 @@ let proposals = 0;
 /** A test server with the project's paid experiments set up, its dispatcher on. */
 export const paid = (
   script: Script = {},
-  options: { readonly times?: Partial<typeof FAST>; readonly commit?: string } = {},
+  options: {
+    readonly times?: Partial<typeof FAST>;
+    readonly commit?: string;
+    readonly environment?: Readonly<Record<string, string>>;
+  } = {},
 ) => {
   const program = project(script);
   const w = world(
@@ -162,6 +173,7 @@ export const paid = (
         commit: options.commit ?? program.commit,
         data: program.data,
         settings: SETTINGS,
+        ...(options.environment === undefined ? {} : { environment: options.environment }),
       },
     },
   );

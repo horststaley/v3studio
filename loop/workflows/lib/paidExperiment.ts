@@ -321,7 +321,7 @@ export const paidExperiments = (times: Times = TIMES) => {
         yield* mark.set(own);
       }
       const got = yield* program.answerOf(
-        { program: own.program!, cwd: own.folder, ms: times.answer },
+        { project: own.project, program: own.program!, cwd: own.folder, ms: times.answer },
         ["stop", own.folder],
         program.Stop,
       );
@@ -590,7 +590,12 @@ export const paidExperiments = (times: Times = TIMES) => {
           `Not started: the project's program isn't ready, as ${prepared.failed}. Nothing was charged.`,
         );
       }
-      const at = { program: prepared.program, cwd: prepared.folder, ms: times.answer };
+      const at = {
+        project: payload.project,
+        program: prepared.program,
+        cwd: prepared.folder,
+        ms: times.answer,
+      };
 
       const stopping = step(
         "stop",
@@ -901,6 +906,7 @@ export const paidExperiments = (times: Times = TIMES) => {
                   catch: program.failure,
                 });
                 const at = {
+                  project: name,
                   program: yield* program.built(paid),
                   cwd: paid.data,
                   ms: times.answer,

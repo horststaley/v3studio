@@ -72,6 +72,7 @@ fn setup(name: &str, sessions: &[&str], status: u16, body: Value) -> Setup {
             Base::parse(&url).unwrap(),
             Secret::from_string(TOKEN.into()),
         )),
+        phones: Box::new(|| Err("a confirm reads no phone".into())),
     });
     Setup { dir, warden, asked }
 }

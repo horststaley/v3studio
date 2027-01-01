@@ -18,7 +18,7 @@ const calls = NodeFS.existsSync(NodePath.join(control, "calls.jsonl"))
       .map((line) => JSON.parse(line).command)
   : [];
 const before = calls.filter((one) => one === command).length;
-log("calls.jsonl", JSON.stringify({ command, args, env: Object.keys(process.env).sort() }));
+log("calls.jsonl", JSON.stringify({ command, args, env: process.env }));
 // Every call writes an error, which no page, card or message may show.
 process.stderr.write(`${script.secret}\n`);
 // A test may hold the program up from a call on, by its number, until it takes the file away.

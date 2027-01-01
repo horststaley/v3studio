@@ -105,15 +105,36 @@ const NO_REASON = "it gave no reason";
  * log alone gets its errors.
  */
 export const answerOf = Effect.fn("paidProgram.answerOf")(function* <A, I>(
-  at: { readonly program: string; readonly cwd: string; readonly ms: number },
+  at: {
+    readonly project: string;
+    readonly program: string;
+    readonly cwd: string;
+    readonly ms: number;
+  },
   args: ReadonlyArray<string>,
   answers: Codec<A, I>,
   refuses = false,
 ) {
   const command = args[0];
+  // Read anew for each call, so that no step keeps them.
+  const env = yield* Effect.result(
+    Effect.try({ try: () => paidOf(at.project).environment ?? {}, catch: failure }),
+  );
+  if (env._tag === "Failure") {
+    yield* Effect.logWarning("The settings of a project's program couldn't be read", {
+      command,
+      error: env.failure.message,
+    });
+    // Something may be costing money, so `stop` is asked all the same.
+    if (command !== "stop") return undefined;
+  }
   const ran = yield* Effect.result(
     Effect.tryPromise({
-      try: () => archimedes.exec(at.program, args, at.cwd, at.ms, { home: NodeOS.homedir() }),
+      try: () =>
+        archimedes.exec(at.program, args, at.cwd, at.ms, {
+          home: NodeOS.homedir(),
+          env: env._tag === "Success" ? env.success : {},
+        }),
       catch: failure,
     }),
   );
