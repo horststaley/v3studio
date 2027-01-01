@@ -1,6 +1,7 @@
 // What the Studio chat may read and change: every setting of the app on this server, and every
 // workflow setting of a project. The server holds the chat to this list whatever its agent asks,
 // so what isn't on it is only linked to, and its value isn't shown.
+import type { WorkflowSettingsField } from "@t3tools/contracts/workflowSettings";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { STUDIO_PROJECT_FIELDS, type StudioPage } from "@t3tools/contracts/studio";
 import type { SettingsPageLink } from "@t3tools/shared/settingsPageLinks";
@@ -75,14 +76,12 @@ export const APP_SETTINGS: Readonly<Record<keyof ServerSettings, AppSetting | nu
   continueThreadsAfterServerUpdate: linked("maintenance", "Continue threads after restarts"),
   keepAwakeWhileAgentsWork: linked("maintenance", "Keep awake while agents work"),
   backgroundActivity: linked("maintenance", "Background activity"),
-  backgroundActivityProfile: linked("maintenance", "Background activity profile"),
   automaticGitFetchInterval: linked("maintenance", "Git fetch interval"),
   observability: hidden("diagnostics", "OpenTelemetry export"),
 
   providerInstances: hidden("providers", "Providers"),
   autoUpdateProviders: linked("providers", "Automatically update provider CLIs"),
   providerHealthRefreshInterval: linked("providers", "Health check interval"),
-  compactIdleThreads: linked("providers", "Compact idle threads"),
   idleCompaction: linked("providers", "Compact idle threads"),
   textGenerators: hidden("providers", "Text generators"),
   usageLimitSources: hidden("providers", "Usage sources"),
@@ -151,6 +150,10 @@ export const APP_SETTINGS: Readonly<Record<keyof ServerSettings, AppSetting | nu
   defaultTheme: linked("appearance", "Themes"),
   defaultAppearance: linked("appearance", "Color scheme"),
 
+  // Older forms of two settings above, kept for older apps.
+  compactIdleThreads: null,
+  backgroundActivityProfile: null,
+
   // No one sets these by hand.
   previousWorktreesDirectories: null,
   agentFeedback: null,
@@ -162,6 +165,10 @@ export const APP_SETTINGS: Readonly<Record<keyof ServerSettings, AppSetting | nu
   defaultAppearanceSetAt: null,
   defaultSidebarRowLayoutSetAt: null,
 };
+
+/** Of the loop's two settings called "Reviewers", the one that says how they take turns. */
+export const workflowTitle = ({ key, title }: WorkflowSettingsField) =>
+  key === "review_order" ? "Order of the reviewers" : title;
 
 /** Those of them that hold a value for each of some projects, by the projects' ids. */
 export const BY_PROJECT: ReadonlySet<string> = new Set<keyof ServerSettings>([

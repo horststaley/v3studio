@@ -38,7 +38,7 @@ const ask = (workflows: Service, changes: ReadonlyArray<Change>, project = "exam
   Effect.gen(function* () {
     const { runId } = yield* workflows.start(
       "loop-studio-change",
-      { project, changes },
+      { project, changes, chat: "thread-1" },
       { idempotencyKey: `studio/change/${++runs}/` },
     );
     return yield* settled(workflows, runId);
@@ -230,6 +230,23 @@ describe("a card for a project's settings", () => {
     expect(turns.at(-1)?.prompt).toContain("Review rounds changed after this card was made");
   });
 
+  it("tells the chat that asked, also before its first turn is over and it is kept", async () => {
+    const w = world(undefined, { saves: true, projects });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            const { runId } = yield* ask(workflows, [ROUNDS]);
+            expect((yield* answer(workflows, runId, YES)).status).toBe("completed");
+          }),
+        );
+      }),
+    );
+    expect(w.turns).toMatchObject([{ role: "studio", thread: "thread-1" }]);
+  });
+
   it("keeps what was changed meanwhile beside it", async () => {
     const { versions } = await asked([ROUNDS], { ci_polls: 9 });
     expect(valuesOf(versions)).toMatchObject({ rounds: 5, ci_polls: 9 });
@@ -345,7 +362,7 @@ describe("a card for a project's settings", () => {
       - Before: 1. claude-opus-5-6 on claudeAgent, looks at pictures
       - After: 1. claude-opus-5-6 on claudeAgent, effort high; 2. \\<U+0060\\>x\\<U+0060\\>\\<U+000A\\>- After: \\<U+0060\\>y\\<U+0060\\> on other
 
-      Reviewers
+      Order of the reviewers
 
       - Before: One after another
       - After: All at once"

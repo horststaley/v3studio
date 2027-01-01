@@ -170,6 +170,7 @@ import { usePagePanelRef } from "../state/pagePanel";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects, projectIconFallbacksByKeyAtom } from "../state/projects";
+import { studioProject } from "./studio/studioProject";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
@@ -4091,6 +4092,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const isCard =
                         section === "active" || section === "pinned" || section === "working";
                       const outline = outlines.get(threadKey);
+                      const rowProject = projectByKey.get(
+                        `${thread.environmentId}:${thread.projectId}`,
+                      );
                       const rowVariant = outline
                         ? "outline"
                         : folderRow
@@ -4172,7 +4176,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             environmentMachineById.get(thread.environmentId) ?? "server"
                           }
                           project={
-                            projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
+                            rowProject !== undefined && thread.workflowRun?.role === "studio"
+                              ? studioProject(rowProject)
+                              : (rowProject ?? null)
                           }
                           projectIconFallbacks={projectIconFallbacksByKey.get(
                             `${thread.environmentId}:${thread.projectId}`,

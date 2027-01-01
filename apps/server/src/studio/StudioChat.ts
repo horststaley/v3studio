@@ -97,7 +97,13 @@ const make = Effect.gen(function* () {
         !runsInBox(current, provider.instanceId),
     );
     const chosen = current.defaultModelSelection;
-    if (chosen !== null && usable.some(({ instanceId }) => instanceId === chosen.instanceId)) {
+    if (
+      chosen !== null &&
+      usable.some(
+        ({ instanceId, models }) =>
+          instanceId === chosen.instanceId && models.some(({ slug }) => slug === chosen.model),
+      )
+    ) {
       return chosen;
     }
     const first = usable.find(({ status }) => status === "ready") ?? usable[0];

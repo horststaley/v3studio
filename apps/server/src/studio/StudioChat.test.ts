@@ -236,7 +236,8 @@ it.effect("runs on the default model where that is Claude's own, and never in a 
     config: { binaryPath: "/usr/local/bin/loop-box-claude" },
   };
   const chosen = { instanceId: ProviderInstanceId.make("work"), model: "opus" };
-  const providers = [provider("codex", "codex"), provider("box"), provider("work")];
+  const work = { ...provider("work"), models: [...provider("work").models, { slug: "opus" }] };
+  const providers = [provider("codex", "codex"), provider("box"), work as ServerProvider];
   const modelOf = (defaultModelSelection: typeof chosen) => {
     const w = world({
       providers,
@@ -252,6 +253,7 @@ it.effect("runs on the default model where that is Claude's own, and never in a 
     assert.deepEqual(yield* modelOf(chosen), chosen);
     const other = { instanceId: "work", model: "work-model" };
     assert.deepEqual(yield* modelOf({ ...chosen, instanceId: boxedId }), other);
+    assert.deepEqual(yield* modelOf({ ...chosen, model: "one that is gone" }), other);
     assert.deepEqual(
       yield* modelOf({ ...chosen, instanceId: ProviderInstanceId.make("codex") }),
       other,

@@ -119,7 +119,7 @@ it.effect("puts a project's change on one card about its own thread, five at mos
     expect(starts).toMatchObject([
       [
         "loop-studio-change",
-        { project: "garden", changes: [ROUNDS] },
+        { project: "garden", changes: [ROUNDS], chat: "thread-studio" },
         { subject: { kind: "thread", key: "thread-studio" } },
       ],
     ]);

@@ -82,11 +82,15 @@ const shown = (text: string) => named(text).replace(/[\\*_[\]<>&~|$@]/g, "\\$&")
 export const said = (field: Changed["field"], value: unknown) =>
   valueWords(field, value).map(shown).join("; ");
 
+/** What a card calls a setting: two of them are "Reviewers" on their page, each with its own help. */
+export const titleOf = (field: Changed["field"]) =>
+  field === "review_order" ? "Order of the reviewers" : LOOP.fields[field].title;
+
 /** What the owner says yes to: each setting, as it is and as it would be. */
 export const changeBody = (changes: ReadonlyArray<Changed>) =>
   changes
     .map(
       ({ field, before, after }) =>
-        `${LOOP.fields[field].title}\n\n- Before: ${said(field, before)}\n- After: ${said(field, after)}`,
+        `${titleOf(field)}\n\n- Before: ${said(field, before)}\n- After: ${said(field, after)}`,
     )
     .join("\n\n");

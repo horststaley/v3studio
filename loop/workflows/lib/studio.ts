@@ -7,8 +7,8 @@ import { named } from "./cards.ts";
 import { unanswered } from "./dispatcherCards.ts";
 import { BUSY } from "./dispatcherWords.ts";
 import * as keys from "./keys.ts";
-import { LOOP, type Loop, span } from "./projects.ts";
-import { type Changed, Changes, changeBody, Model, said } from "./studioCard.ts";
+import { type Loop, span } from "./projects.ts";
+import { type Changed, Changes, changeBody, Model, said, titleOf } from "./studioCard.ts";
 
 const { workflow, step, ask, agent, stop, store, sleep } = T3;
 
@@ -34,7 +34,7 @@ const same = (one: unknown, other: unknown) => NodeUtil.isDeepStrictEqual(plain(
 const moved = (values: Values, changes: ReadonlyArray<Changed>) =>
   changes
     .filter(({ field, before }) => !same(values[field], before))
-    .map(({ field }) => LOOP.fields[field].title);
+    .map(({ field }) => titleOf(field));
 
 /** What the chat is told of a card. */
 const ended = (project: string, text: string) =>
@@ -109,11 +109,13 @@ export const studioWorkflows = (loop: Loop) => {
         /** The project, by its name in the loop's settings. */
         project: Schema.String,
         changes: Changes,
+        /** The thread of the chat that asks, which is told how the card ended. */
+        chat: Schema.optional(Schema.String),
       }),
       asks: { settings: "Change a project's settings" },
       listed: "background",
     },
-    Effect.fn(function* ({ project, changes }, run) {
+    Effect.fn(function* ({ project, changes, chat }, run) {
       // Read here and not taken from who asks, as the owner goes by it.
       const called = yield* step(
         "called",
@@ -219,23 +221,18 @@ export const studioWorkflows = (loop: Loop) => {
         return {
           text:
             refused === null
-              ? `Changed: ${changes.map(({ field }) => LOOP.fields[field].title).join(", ")}`
+              ? `Changed: ${changes.map(({ field }) => titleOf(field)).join(", ")}`
               : `Nothing was changed: ${refused}`,
         };
       });
       const done = yield* settled;
       yield* T3.title(`Settings of ${named(called)}: ${done.text}`);
 
-      const thread = yield* step(
-        "chat",
-        { returns: Schema.NullOr(Schema.String), label: kept },
-        Effect.map(studioThread.get, Option.getOrNull),
-      );
-      for (let k = 0; thread !== null && k < BUSY_TRIES; k++) {
+      for (let k = 0; chat !== undefined && k < BUSY_TRIES; k++) {
         // Named again, as a step that continues a thread without a role gives it every tool.
         const told = yield* agent.try(`tell/${k}`, {
           role: "studio",
-          thread: { threadId: thread },
+          thread: { threadId: chat },
           brief: ended(called, done.text),
           headline: done.text,
           label: { title: "Telling the Studio chat", ...kept },

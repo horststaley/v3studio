@@ -64,7 +64,7 @@ const ask = Effect.fn("studio.ask")(function* (
   const { runId } = yield* workflows
     .start(
       STUDIO_CHANGE,
-      { project, changes: asked },
+      { project, changes: asked, chat: threadId },
       {
         idempotencyKey: `studio/change/${key}/`,
         // The chat shows the cards of the runs about its thread.

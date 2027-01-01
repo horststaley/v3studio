@@ -1,9 +1,20 @@
 // A setting's value in words, for the Studio chat's rows, its cards and its agent.
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import type {
+  BackgroundActivityProfileSelection,
+  BackgroundActivitySettings,
+  BranchNamingMode,
+  IdleCompactionMode,
+  ResponseStreamingMode,
+  ServerSettings,
+} from "@t3tools/contracts/settings";
+import type { SpeechModelUnloadTimeout } from "@t3tools/contracts/speech";
 import type { WorkflowSettingsField } from "@t3tools/contracts/workflowSettings";
 import { isProviderAvailable } from "@t3tools/contracts/server";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
 import {
   SIDEBAR_ROW_ITEM_FORMS,
   SIDEBAR_ROW_ITEM_NAMES,
@@ -18,6 +29,19 @@ import { same } from "../workflows/settings.ts";
 
 type Providers = ReadonlyArray<ServerProvider>;
 const isModel = Schema.is(ModelSelection);
+const isReviewers = Schema.is(
+  Schema.Array(
+    Schema.StructWithRest(Schema.Struct({ model: ModelSelection }), [
+      Schema.Record(Schema.String, Schema.Unknown),
+    ]),
+  ),
+);
+/** A model with its options in one order, and none where it has no options. */
+const plainModel = ({ instanceId, model, options = [] }: ModelSelection) => ({
+  instanceId,
+  model,
+  options: options.toSorted((one, other) => (one.id < other.id ? -1 : one.id > other.id ? 1 : 0)),
+});
 
 const list = (parts: ReadonlyArray<string>) => (parts.length === 0 ? "None" : parts.join(", "));
 const text = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
@@ -74,10 +98,77 @@ const layoutWords = (value: unknown): string => {
   );
 };
 
+/** What the app's pages call the values that are kept as ids, and the lack of one ("unset"). */
+const VALUE_NAMES: Partial<Record<keyof ServerSettings, Readonly<Record<string, string>>>> = {
+  defaultModelSelection: { unset: "Automatic" },
+  defaultRuntimeMode: {
+    "approval-required": "Supervised",
+    "auto-accept-edits": "Auto-accept edits",
+    auto: "Auto",
+    "full-access": "Full access",
+  } satisfies Record<RuntimeMode, string>,
+  sidebarAutoSettleAfterDays: { unset: "Never" },
+  responseStreamingMode: {
+    turn: "Wait for the full response",
+    paragraph: "Show finished paragraphs",
+  } satisfies Record<ResponseStreamingMode, string>,
+  defaultThreadEnvMode: {
+    unset: "As the repository says",
+    local: "Current checkout",
+    worktree: "New worktree",
+  } satisfies Record<ThreadEnvMode | "unset", string>,
+  worktreeSubmodules: {
+    unset: "As the repository says",
+    recursive: "All",
+    "top-level": "Only the repository's own",
+    none: "None",
+  } satisfies Record<WorktreeSubmodules | "unset", string>,
+  branchNamingMode: {
+    static: "Always the same prefix",
+    semantic: "A prefix that fits the work",
+    custom: "Custom instructions",
+  } satisfies Record<BranchNamingMode, string>,
+  idleCompaction: {
+    onReturn: "When you return",
+    beforeCacheExpires: "Before the cache expires (beta)",
+    off: "Never",
+  } satisfies Record<IdleCompactionMode, string>,
+  pullRequestMergeMethod: {
+    unset: "Last selected",
+    merge: "Merge",
+    squash: "Squash and merge",
+    rebase: "Rebase and merge",
+    "fast-forward": "Fast-forward merge",
+  } satisfies Record<PullRequestMergeMethod | "unset", string>,
+  sourceControlWriterModelSelection: { unset: "Text generation model" },
+  reviewGuideModelSelection: { unset: "Source control writer model" },
+  speechPostProcessingModelSelection: { unset: "Text generation model" },
+  speechAcceleration: { auto: "Auto", cpu: "CPU" },
+  speechModelUnloadTimeout: {
+    never: "Never",
+    immediately: "Immediately",
+    min_2: "After 2 minutes",
+    min_5: "After 5 minutes",
+    min_10: "After 10 minutes",
+    min_15: "After 15 minutes",
+    hour_1: "After 1 hour",
+  } satisfies Record<SpeechModelUnloadTimeout, string>,
+  environmentName: { unset: "The machine's name" },
+  environmentIcon: { unset: "The one that fits the machine" },
+};
+const BACKGROUND_PROFILES: Record<BackgroundActivityProfileSelection, string> = {
+  balanced: "Balanced",
+  performance: "Performance",
+  "battery-saver": "Battery saver",
+  custom: "Advanced",
+};
+
 /** Whether two values of a setting mean the same, however each is written. */
 export const sameMeaning = (key: string, one: unknown, other: unknown): boolean => {
-  if (isModel(one) && isModel(other)) return modelSelectionsEqual(one, other);
   const plain = (value: unknown): unknown => {
+    if (isModel(value)) return plainModel(value);
+    if (isReviewers(value))
+      return value.map((slot) => ({ ...slot, model: plainModel(slot.model) }));
     // A line of the layout that holds nothing is as good as left out, and so is a usual form.
     if (key === "defaultSidebarRowLayout" && Predicate.isObject(value)) {
       return Object.fromEntries(
@@ -96,13 +187,19 @@ export const sameMeaning = (key: string, one: unknown, other: unknown): boolean 
 
 /** An app setting's value. */
 export const appWords = (providers: Providers, key: string, value: unknown): string => {
-  if (value === undefined || value === null) return "None";
+  const names = VALUE_NAMES[key as keyof ServerSettings];
+  if (value === undefined || value === null || value === "") return names?.["unset"] ?? "None";
+  if (typeof value === "string" && names?.[value] !== undefined) return names[value];
   if (key === "defaultSidebarRowLayout") return layoutWords(value);
+  if (key === "backgroundActivity") {
+    return BACKGROUND_PROFILES[(value as BackgroundActivitySettings).profile];
+  }
+  if (key === "sidebarAutoSettleAfterDays") return value === 1 ? "1 day" : `${text(value)} days`;
   if (typeof value === "boolean") return value ? "On" : "Off";
   if (Duration.isDuration(value)) return Duration.format(value);
   if (Predicate.hasProperty(value, "instanceId")) return modelWords(providers, value);
   if (Array.isArray(value)) return list(value.map(text));
-  return text(value) || "None";
+  return text(value);
 };
 
 /** An app setting that holds a value for each of some projects, by the projects' names. */

@@ -22,7 +22,7 @@ import { declare, type SettingsInput } from "../workflows/settings.ts";
 import * as WorkflowSettings from "../workflows/WorkflowSettings.ts";
 import { APP_SETTINGS, appSetting } from "./settingsList.ts";
 import * as StudioSettings from "./StudioSettings.ts";
-import { appWords } from "./settingsWords.ts";
+import { appWords, sameMeaning } from "./settingsWords.ts";
 
 const claude = ProviderInstanceId.make("claudeAgent");
 const model = (slug: string, effort?: string) => ({
@@ -284,6 +284,33 @@ describe("the app's settings", () => {
       assert.isNull((yield* settingsNow)[setting]);
     }).pipe(Effect.provide(layer)),
   );
+
+  it.effect("says a value as its page does, and each setting once", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const read = JSON.stringify(yield* studio.app);
+      for (const [title, value] of [
+        ["Default model", "Automatic"],
+        ["Compact idle threads", "When you return"],
+        ["Unload model", "After 15 minutes"],
+        ["Response streaming", "Show finished paragraphs"],
+        ["Permissions", "Full access"],
+        ["New threads", "As the repository says"],
+        ["Background activity", "Balanced"],
+        ["Auto-settle inactive threads", "7 days"],
+      ]) {
+        assert.include(read, `"title":"${title}","value":"${value}"`);
+        assert.lengthOf(read.split(`"title":"${title}"`), 2, title);
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it("takes reviewers for the same however their models are written", () => {
+    const one = [{ name: "a", model: model("opus") }];
+    const other = [{ name: "a", model: { ...model("opus"), options: [] } }];
+    assert.isTrue(sameMeaning("reviewers", one, other));
+    assert.isFalse(sameMeaning("reviewers", one, [{ name: "a", model: model("sonnet") }]));
+  });
 
   it.effect("names the projects that have a value of their own", () =>
     Effect.gen(function* () {

@@ -22,6 +22,7 @@ import {
   settingsPageHref,
   type SettingsPageLink,
 } from "@t3tools/shared/settingsPageLinks";
+import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { type SettingsNames, settingsNames } from "@t3tools/shared/workflowSettingsNames";
 import {
   DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
@@ -46,6 +47,7 @@ import { redactServerSettingsForClient, ServerSettingsService } from "../serverS
 import type { ModelName } from "../workflows/settings.ts";
 import * as WorkflowSettings from "../workflows/WorkflowSettings.ts";
 import {
+  workflowTitle,
   BY_PROJECT,
   APP_SETTINGS,
   appSetting,
@@ -398,7 +400,11 @@ const make = Effect.gen(function* () {
     const way = workflowWay(LOOP_SETTINGS, field);
     const called = (yield* namesIn(group)).entry(project);
     if (way !== "now") {
-      return yield* refused(way, field.title, link("workflows", `${called}'s settings`, project));
+      return yield* refused(
+        way,
+        workflowTitle(field),
+        link("workflows", `${called}'s settings`, project),
+      );
     }
     const known = yield* providers;
     const {
@@ -420,7 +426,7 @@ const make = Effect.gen(function* () {
     if (!wrote) return null;
     return yield* record({
       target: { kind: "project", entry: project, called, field: key },
-      title: field.title,
+      title: workflowTitle(field),
       before: before ?? null,
       after: after ?? null,
       beforeText: fieldWords(known, field, before),
@@ -511,7 +517,9 @@ const make = Effect.gen(function* () {
 
   return StudioSettings.of({
     app: Effect.gen(function* () {
-      const current = redactServerSettingsForClient(yield* appNow, { secretReferences: true });
+      const stored = redactServerSettingsForClient(yield* appNow, { secretReferences: true });
+      // Unset, its rules are still kept with the other clean-up's.
+      const current = { ...stored, worktreeCleanup: resolveWorktreeCleanup(stored, null) };
       const known = yield* providers;
       const titleOf = yield* projectTitles;
       const { groups } = yield* workflowSettings.list;
@@ -581,7 +589,7 @@ const make = Effect.gen(function* () {
           );
           const value = values[field.key];
           return {
-            title: field.title,
+            title: workflowTitle(field),
             value: fieldSaid(known, names, field, value),
             ...(field.help === undefined ? {} : { help: field.help }),
             ...(field.when === undefined
@@ -666,7 +674,8 @@ const make = Effect.gen(function* () {
                         : (names?.value(field, value) ?? fieldWords(known, field, value));
                 return {
                   ...(entry === null ? {} : { project: entry }),
-                  title: key === null ? "On or off" : (field?.title ?? key),
+                  title:
+                    key === null ? "On or off" : field === undefined ? key : workflowTitle(field),
                   before: words(before),
                   after: words(after),
                 };
@@ -730,19 +739,21 @@ const make = Effect.gen(function* () {
           const field = yield* fieldIn(group, setting);
           const way = workflowWay(LOOP_SETTINGS, field);
           if (way === "now") {
-            return yield* fail(`${field.title} needs no card: change it at once with \`change\`.`);
+            return yield* fail(
+              `${workflowTitle(field)} needs no card: change it at once with \`change\`.`,
+            );
           }
           if (way === "link") {
             return yield* refused(
               way,
-              field.title,
+              workflowTitle(field),
               link("workflows", `${called}'s settings`, project),
             );
           }
           const before = entry.values[setting] ?? null;
           const after = given(field, value);
           if (sameMeaning(setting, before, after))
-            return yield* fail(`${field.title} already is so.`);
+            return yield* fail(`${workflowTitle(field)} already is so.`);
           return {
             field: setting,
             before,
