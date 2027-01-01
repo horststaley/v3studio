@@ -2,6 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { ServerSettings } from "@t3tools/contracts/settings";
+import { STUDIO_PROJECT_FIELDS } from "@t3tools/contracts/studio";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { DEFAULT_STORED_SIDEBAR_ROW_LAYOUT } from "@t3tools/shared/sidebarRowLayout";
 import { assert, describe, it } from "@effect/vitest";
@@ -67,6 +68,15 @@ const LOOP: SettingsInput = {
     dispatcher: { kind: "switch", title: "Project dispatcher", default: true },
     dispatcher_digest: { kind: "switch", title: "Daily digest", default: false },
     dispatcher_digest_times: { kind: "text", title: "Digest time", default: "08:30" },
+    dispatcher_weekly: { kind: "switch", title: "Weekly report", default: false },
+    dispatcher_weekly_day: {
+      kind: "choice",
+      title: "Report day",
+      options: ["Sunday", "Monday", "Tuesday"].map((label, day) => ({ value: String(day), label })),
+      default: "1",
+    },
+    dispatcher_weekly_time: { kind: "text", title: "Report time", default: "09:00" },
+    dispatcher_zone: { kind: "text", title: "Time zone", default: "UTC" },
     merge_method: {
       kind: "choice",
       title: "Merge method",
@@ -175,6 +185,16 @@ const AT_ONCE: ReadonlyArray<readonly [keyof ServerSettings, Schema.Json, Schema
   ["hiddenThreadTags", ["old"], ["older"], "old"],
 ];
 
+/** Each setting of a project the chat changes at once: a new value, and its words before and after. */
+const PROJECT_AT_ONCE: ReadonlyArray<readonly [string, Schema.Json, string, string]> = [
+  ["dispatcher_digest", true, "Off", "On"],
+  ["dispatcher_digest_times", "18:00", "08:30", "18:00"],
+  ["dispatcher_weekly", true, "Off", "On"],
+  ["dispatcher_weekly_day", "2", "Monday", "Tuesday"],
+  ["dispatcher_weekly_time", "17:00", "09:00", "17:00"],
+  ["dispatcher_zone", "Europe/Paris", "UTC", "Europe/Paris"],
+];
+
 describe("the list", () => {
   it("says of every setting of the app how the chat may change it", () => {
     assert.sameMembers(Object.keys(APP_SETTINGS), Object.keys(ServerSettings.fields));
@@ -246,7 +266,9 @@ describe("the app's settings", () => {
         if (setting?.way === "now") continue;
         const error = yield* studio.change({ setting: key, value: true }).pipe(Effect.flip);
         if (setting !== null) {
-          assert.include(error.message, `(/settings/${setting.page}?machine=env-1)`, key);
+          const where =
+            setting.page === null ? "on no page" : `(/settings/${setting.page}?machine=env-1)`;
+          assert.include(error.message, where, key);
         }
       }
       assert.deepEqual(yield* settingsNow, before);
@@ -275,12 +297,22 @@ describe("the app's settings", () => {
   it.effect("reads them with no key in what the chat is given", () =>
     Effect.gen(function* () {
       const studio = yield* StudioSettings.StudioSettings;
-      const read = JSON.stringify(yield* studio.app);
+      const app = yield* studio.app;
+      const read = JSON.stringify(app);
       assert.include(read, "Keep titles short");
       assert.include(read, "Keys for transcription");
       // It has no other tool, so the guide to the rows names none.
       assert.include(read, "top, middle, bottom, and hidden");
       assert.notInclude(read, "t3_theme");
+      // Each page by its name in the app, and a setting that is on none with no link.
+      assert.include(read, "[Source control & issues](/settings/source-control?machine=env-1)");
+      assert.include(read, "[Notifications](/settings/general?machine=env-1#notifications)");
+      const none = (app as { readonly onNoPage: ReadonlyArray<{ readonly title: string }> })
+        .onNoPage;
+      assert.include(
+        none.map(({ title }) => title),
+        "Skills turned off",
+      );
       assert.notInclude(read, SECRET);
     }).pipe(Effect.provide(layer)),
   );
@@ -353,6 +385,27 @@ describe("a project's settings", () => {
       assert.include(JSON.stringify(told), '"project":"Tailspin [Toys]"');
     }).pipe(Effect.provide(layer)),
   );
+
+  it.effect.each(PROJECT_AT_ONCE)(
+    "changes %s at once, and sets it back",
+    ([setting, value, before, after]) =>
+      Effect.gen(function* () {
+        const studio = yield* StudioSettings.StudioSettings;
+        const was = (yield* valuesNow)[setting];
+        const change = (yield* studio.change({ project: "tailspin", setting, value }))!;
+        assert.deepEqual((yield* valuesNow)[setting], value);
+        assert.include(change, { before, after });
+        yield* studio.undo({ id: change.id }, phone);
+        assert.deepEqual((yield* valuesNow)[setting], was);
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it("has each of a project's settings the chat changes at once among those tried", () => {
+    assert.sameMembers(
+      PROJECT_AT_ONCE.map(([setting]) => setting),
+      Object.entries(STUDIO_PROJECT_FIELDS).flatMap(([key, way]) => (way === "now" ? [key] : [])),
+    );
+  });
 
   it.effect("tells its history by names, not by the ids that are kept", () =>
     Effect.gen(function* () {

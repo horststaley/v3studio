@@ -19,6 +19,7 @@ Spending limits, keys, accounts, trusted devices, allowed sites, merge rules, tu
 
 - **Undo**: A change made at once shows as one row with the setting, the value before and the value after. **Undo** on it puts the old value back, on any device. If the setting was changed again since, Undo changes nothing and says so.
 - **The card**: It shows each setting before and after, and waits for 7 days in the chat and in **Needs you**. Only a Yes from an app you signed in to counts. The settings are looked at again when your Yes comes: if one of them changed meanwhile, nothing is changed, and the chat says which one. Runs under way keep the settings they started with.
+- **No page**: A few settings, such as hiding threads by tag, are on no page of the apps. The chat says so and gives no link.
 - **History**: For projects' workflow settings it knows who changed what and when. Of the app's own settings it knows only the changes it made itself.
 
 ## What it can reach

@@ -5,6 +5,31 @@ import * as Schema from "effect/Schema";
 const isEnvironmentId = Schema.is(EnvironmentId);
 const isPage = Schema.is(StudioPage);
 
+/** What the apps call each page. */
+export const SETTINGS_PAGE_NAMES: Readonly<Record<StudioPage, string>> = {
+  general: "General",
+  appearance: "Appearance",
+  threads: "Threads",
+  providers: "Providers",
+  "source-control": "Source control & issues",
+  worktrees: "Worktrees",
+  projects: "Projects",
+  connections: "Environments",
+  access: "Sharing & access",
+  logins: "Logins",
+  secrets: "Secrets",
+  tools: "Tools",
+  maintenance: "Maintenance",
+  labs: "Labs",
+  voice: "Voice",
+  browser: "Browser",
+  devices: "Devices",
+  "scheduled-tasks": "Scheduled tasks",
+  workflows: "Workflows",
+  diagnostics: "Diagnostics",
+  usage: "Usage",
+};
+
 export interface SettingsPageLink {
   readonly environmentId: EnvironmentId;
   readonly page: StudioPage;

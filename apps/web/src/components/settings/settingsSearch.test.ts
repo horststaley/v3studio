@@ -2,6 +2,8 @@ import { describe, expect, it, afterEach, vi } from "vite-plus/test";
 import { mSource, type Msg } from "gt-react";
 import { NEW_PROVIDER_DEFINITIONS } from "@t3tools/client-runtime/new-provider";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { StudioPage } from "@t3tools/contracts/studio";
+import { SETTINGS_PAGE_NAMES } from "@t3tools/shared/settingsPageLinks";
 import germanTexts from "../../i18n/translations/de.json";
 import englishTexts from "../../i18n/translations/en.json";
 import {
@@ -327,4 +329,13 @@ describe("searchSettings", () => {
       id,
     );
   });
+});
+
+it("calls each page what the Studio chat's links to it do", () => {
+  for (const page of StudioPage.literals) {
+    if (page === "usage") continue;
+    expect(mSource(SETTINGS_SECTION_LABELS[`/settings/${page}`]), page).toBe(
+      SETTINGS_PAGE_NAMES[page],
+    );
+  }
 });

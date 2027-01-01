@@ -5,7 +5,7 @@ import { ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 /** The loop's workflow that opens the Studio chat: a server without it has none to offer. */
 export const STUDIO_WORKFLOW = "loop-studio";
 
-/** The settings pages the Studio chat links to, by the web app's names for them. */
+/** The pages the Studio chat links to, by the web app's names for them: all in Settings but Usage. */
 export const StudioPage = Schema.Literals([
   "general",
   "appearance",
@@ -26,6 +26,8 @@ export const StudioPage = Schema.Literals([
   "devices",
   "scheduled-tasks",
   "workflows",
+  "diagnostics",
+  "usage",
 ]);
 export type StudioPage = typeof StudioPage.Type;
 
@@ -73,7 +75,6 @@ export const StudioChange = Schema.Struct({
   /** The two values, in words. */
   before: Schema.String,
   after: Schema.String,
-  page: StudioPage,
   changedAt: Schema.String,
   /** Null while the change stands, or something else changed the setting since. */
   undone: Schema.NullOr(StudioUndone),

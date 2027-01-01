@@ -14,26 +14,35 @@ export type StudioWay = "now" | "yes" | "link";
 export interface AppSetting {
   /** As its settings page has it. */
   readonly title: string;
-  readonly page: StudioPage;
+  /** Null for one that no page of the apps has. */
+  readonly page: StudioPage | null;
   readonly way: Exclude<StudioWay, "yes">;
   /** Its value can hold a key, an account or an address, so the chat only hears where it is. */
   readonly hidden?: true;
 }
 
-const linked = (page: StudioPage, title: string): AppSetting => ({ title, page, way: "link" });
-const hidden = (page: StudioPage, title: string): AppSetting => ({
+const linked = (page: AppSetting["page"], title: string): AppSetting => ({
+  title,
+  page,
+  way: "link",
+});
+const hidden = (page: AppSetting["page"], title: string): AppSetting => ({
   ...linked(page, title),
   hidden: true,
 });
-const atOnce = (page: StudioPage, title: string): AppSetting => ({ title, page, way: "now" });
+const atOnce = (page: AppSetting["page"], title: string): AppSetting => ({
+  title,
+  page,
+  way: "now",
+});
 
 /** The app's settings on this server. Null for what the server notes for itself. */
 export const APP_SETTINGS: Readonly<Record<keyof ServerSettings, AppSetting | null>> = {
   // Changed at once.
   defaultModelSelection: atOnce("threads", "Default model"),
   defaultSidebarRowLayout: atOnce("appearance", "Sidebar thread rows"),
-  hideTaggedThreads: atOnce("general", "Hide threads with certain tags"),
-  hiddenThreadTags: atOnce("general", "Tags of the threads to hide"),
+  hideTaggedThreads: atOnce(null, "Hide threads with certain tags"),
+  hiddenThreadTags: atOnce(null, "Tags of the threads to hide"),
 
   // Only linked to.
   fallbackModelSelection: linked("threads", "Fallback model"),
@@ -68,7 +77,7 @@ export const APP_SETTINGS: Readonly<Record<keyof ServerSettings, AppSetting | nu
   backgroundActivity: linked("maintenance", "Background activity"),
   backgroundActivityProfile: linked("maintenance", "Background activity profile"),
   automaticGitFetchInterval: linked("maintenance", "Git fetch interval"),
-  observability: hidden("maintenance", "OpenTelemetry export"),
+  observability: hidden("diagnostics", "OpenTelemetry export"),
 
   providerInstances: hidden("providers", "Providers"),
   autoUpdateProviders: linked("providers", "Automatically update provider CLIs"),
@@ -77,10 +86,10 @@ export const APP_SETTINGS: Readonly<Record<keyof ServerSettings, AppSetting | nu
   idleCompaction: linked("providers", "Compact idle threads"),
   textGenerators: hidden("providers", "Text generators"),
   usageLimitSources: hidden("providers", "Usage sources"),
-  usageHistoryRetentionDays: linked("providers", "Usage history kept"),
-  usagePriceOverrides: linked("providers", "Model prices"),
-  usageModelAliases: linked("providers", "Model names in Usage"),
-  usageModelFilter: linked("providers", "Models shown in Usage"),
+  usageHistoryRetentionDays: linked(null, "Usage history kept"),
+  usagePriceOverrides: linked("usage", "Model prices"),
+  usageModelAliases: linked("usage", "Model names in Usage"),
+  usageModelFilter: linked(null, "Models shown in Usage"),
   favorites: linked("providers", "Favorite models"),
   providerModelPreferences: linked("providers", "Model list"),
 
@@ -108,9 +117,9 @@ export const APP_SETTINGS: Readonly<Record<keyof ServerSettings, AppSetting | nu
   mcpServers: hidden("tools", "MCP servers"),
   codexMcpToolApprovals: hidden("tools", "MCP tool approvals"),
   eagerMcpServers: hidden("tools", "MCP servers that start with every session"),
-  dismissedMcpSignIns: hidden("tools", "MCP sign-in notices"),
+  dismissedMcpSignIns: hidden(null, "MCP sign-in notices"),
   disabledAgentMcpServers: hidden("tools", "MCP servers turned off"),
-  disabledSkills: linked("tools", "Skills turned off"),
+  disabledSkills: linked(null, "Skills turned off"),
 
   enableAgentBrowserAccess: linked("browser", "Agent browser access"),
   projectAgentBrowserAccessOverrides: linked("browser", "Agent browser access, by project"),

@@ -91,9 +91,9 @@ export const giveStudio = (dbPath: string) =>
           ).run(json(STUDIO_CHAT), at);
           db.prepare(
             `INSERT INTO studio_changes (
-               id, target_json, title, page, before_json, after_json, before_text, after_text,
+               id, target_json, title, before_json, after_json, before_text, after_text,
                changed_at
-             ) VALUES (?, '{"kind":"app","key":"hideTaggedThreads"}', ?, 'general', 'false', 'true',
+             ) VALUES (?, '{"kind":"app","key":"hideTaggedThreads"}', ?, 'false', 'true',
                'Off', 'On', ?)`,
           ).run(CHANGE, TITLE, at);
           // Between the owner's last message and the answer to it.

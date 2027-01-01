@@ -17,7 +17,11 @@ import type {
   WorkflowSettingsField,
   WorkflowSettingsGroup,
 } from "@t3tools/contracts/workflowSettings";
-import { settingsPageHref, type SettingsPageLink } from "@t3tools/shared/settingsPageLinks";
+import {
+  SETTINGS_PAGE_NAMES,
+  settingsPageHref,
+  type SettingsPageLink,
+} from "@t3tools/shared/settingsPageLinks";
 import { type SettingsNames, settingsNames } from "@t3tools/shared/workflowSettingsNames";
 import {
   DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
@@ -77,7 +81,6 @@ const Row = Schema.Struct({
   id: Schema.String,
   target: Schema.fromJsonString(Target),
   title: Schema.String,
-  page: Schema.String,
   before: Schema.fromJsonString(Value),
   after: Schema.fromJsonString(Value),
   beforeText: Schema.String,
@@ -96,7 +99,6 @@ const toChange = (row: typeof Row.Type): StudioChange => ({
   ...(row.target.kind === "project" ? { project: row.target.called } : {}),
   before: row.beforeText,
   after: row.afterText,
-  page: row.page as StudioPage,
   changedAt: row.changedAt,
   undone: row.undoneAt === null ? null : { at: row.undoneAt, by: row.undoneBy ?? "" },
 });
@@ -161,7 +163,6 @@ const make = Effect.gen(function* () {
       id TEXT NOT NULL UNIQUE,
       target_json TEXT NOT NULL,
       title TEXT NOT NULL,
-      page TEXT NOT NULL,
       before_json TEXT NOT NULL,
       after_json TEXT NOT NULL,
       before_text TEXT NOT NULL,
@@ -171,7 +172,7 @@ const make = Effect.gen(function* () {
       undone_by TEXT
     )
   `.pipe(Effect.orDie);
-  const columns = sql`id, target_json AS "target", title, page, before_json AS "before",
+  const columns = sql`id, target_json AS "target", title, before_json AS "before",
     after_json AS "after", before_text AS "beforeText", after_text AS "afterText",
     changed_at AS "changedAt", undone_at AS "undoneAt", undone_by AS "undoneBy"`;
 
@@ -209,7 +210,6 @@ const make = Effect.gen(function* () {
   const record = Effect.fn("StudioSettings.record")(function* (input: {
     readonly target: Target;
     readonly title: string;
-    readonly page: StudioPage;
     readonly before: Schema.Json;
     readonly after: Schema.Json;
     readonly beforeText: string;
@@ -219,8 +219,8 @@ const make = Effect.gen(function* () {
     const at = DateTime.formatIso(yield* DateTime.now);
     const made = yield* sql`
       INSERT INTO studio_changes
-        (id, target_json, title, page, before_json, after_json, before_text, after_text, changed_at)
-      VALUES (${id}, ${yield* encodeJson(input.target)}, ${input.title}, ${input.page},
+        (id, target_json, title, before_json, after_json, before_text, after_text, changed_at)
+      VALUES (${id}, ${yield* encodeJson(input.target)}, ${input.title},
         ${yield* encodeJson(input.before)}, ${yield* encodeJson(input.after)},
         ${input.beforeText}, ${input.afterText}, ${at})
       RETURNING ${columns}
@@ -351,7 +351,13 @@ const make = Effect.gen(function* () {
       return yield* fail(`There is no setting "${key}" on this server. Read the settings first.`);
     }
     if (setting.way !== "now") {
-      return yield* refused(setting.way, setting.title, link(setting.page, setting.title));
+      return yield* refused(
+        setting.way,
+        setting.title,
+        setting.page === null
+          ? "on no page, only in the server's settings file"
+          : link(setting.page, setting.title),
+      );
     }
     const known = yield* providers;
     const patch = yield* appValue(key, value, known);
@@ -367,7 +373,6 @@ const make = Effect.gen(function* () {
     return yield* record({
       target: { kind: "app", key },
       title: setting.title,
-      page: setting.page,
       before,
       after,
       beforeText: appWords(known, key, before),
@@ -409,7 +414,6 @@ const make = Effect.gen(function* () {
     return yield* record({
       target: { kind: "project", entry: project, called, field: key },
       title: field.title,
-      page: "workflows",
       before: before ?? null,
       after: after ?? null,
       beforeText: fieldWords(known, field, before),
@@ -498,7 +502,7 @@ const make = Effect.gen(function* () {
       const current = redactServerSettingsForClient(yield* appNow, { secretReferences: true });
       const known = yield* providers;
       const { groups } = yield* workflowSettings.list;
-      const pages = new Map<StudioPage, Array<Schema.Json>>();
+      const pages = new Map<StudioPage | null, Array<Schema.Json>>();
       for (const [key, setting] of Object.entries(APP_SETTINGS)) {
         if (setting === null) continue;
         const value = current[key as keyof ServerSettings];
@@ -515,10 +519,18 @@ const make = Effect.gen(function* () {
         });
       }
       return {
-        pages: [...pages].map(([page, held]) => ({ link: link(page, page), settings: held })),
+        pages: [...pages].flatMap(([page, held]) =>
+          page === null ? [] : [{ link: link(page, SETTINGS_PAGE_NAMES[page]), settings: held }],
+        ),
+        onNoPage: pages.get(null) ?? [],
         onEachDevice: DEVICE_SETTINGS.map(({ title, page, section }) => ({
           title,
-          link: link(page, section ?? page, undefined, section),
+          link: link(
+            page,
+            section === undefined ? SETTINGS_PAGE_NAMES[page] : "Notifications",
+            undefined,
+            section,
+          ),
         })),
         projects: (yield* Effect.forEach(
           groups.filter(({ declaration }) => declaration.name === LOOP_SETTINGS),

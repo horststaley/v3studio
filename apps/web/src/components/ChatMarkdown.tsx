@@ -1728,11 +1728,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
                   ...(project === undefined ? {} : { entry: project }),
                 },
               }
-            : {
-                to: `/settings/${page}`,
-                search: { machine },
-                ...(section === undefined ? {} : { hash: section }),
-              })}
+            : page === "usage"
+              ? { to: "/usage" }
+              : {
+                  to: `/settings/${page}`,
+                  search: { machine },
+                  ...(section === undefined ? {} : { hash: section }),
+                })}
           className={props.className}
           data-markdown-image-link={!hastHasText(node) || undefined}
         >

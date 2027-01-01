@@ -18,14 +18,16 @@ const PAGES: Readonly<Record<Exclude<StudioPage, "workflows">, SettingsPageName>
   access: "SettingsAccess",
   logins: "SettingsLogins",
   browser: "SettingsThreads",
-  // Only the web app has these two; Environments is the nearest page to them here.
+  // Only the web app has these three; Environments is the nearest page to them here.
   secrets: "SettingsEnvironments",
   devices: "SettingsEnvironments",
+  diagnostics: "SettingsEnvironments",
   tools: "SettingsTools",
   maintenance: "SettingsEnvironmentMaintenance",
   labs: "SettingsLabs",
   voice: "SettingsVoice",
   "scheduled-tasks": "SettingsScheduledTasks",
+  usage: "SettingsUsage",
 };
 
 /** Opens the settings page a link in a message names, for the link's server alone. */

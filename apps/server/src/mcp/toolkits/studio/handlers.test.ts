@@ -21,7 +21,6 @@ const CHANGE: StudioChange = {
   project: "garden",
   before: "On",
   after: "Off",
-  page: "workflows",
   changedAt: "2026-12-25T10:00:00.000Z",
   undone: null,
 };

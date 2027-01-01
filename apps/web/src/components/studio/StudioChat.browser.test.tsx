@@ -54,7 +54,6 @@ const change: StudioChange = {
   title: "Hide threads with certain tags",
   before: "Off",
   after: "On",
-  page: "general",
   changedAt: "2026-12-30T10:00:00.000Z",
   undone: null,
 };
@@ -82,7 +81,7 @@ const chat: FakeThread = {
     {
       ...answered,
       ordinal: 2,
-      text: `Done. The rest is on [the server's own page](${settingsPageHref({ environmentId: ENVIRONMENT_ID, page: "labs" })}), and the reviewers are in [Tailspin's settings](${settingsPageHref({ environmentId: ENVIRONMENT_ID, page: "workflows", project: "Tailspin" })}).`,
+      text: `Done. The rest is on [the server's own page](${settingsPageHref({ environmentId: ENVIRONMENT_ID, page: "labs" })}), the prices on [Usage](${settingsPageHref({ environmentId: ENVIRONMENT_ID, page: "usage" })}), and the reviewers are in [Tailspin's settings](${settingsPageHref({ environmentId: ENVIRONMENT_ID, page: "workflows", project: "Tailspin" })}).`,
     } as OrchestrationV2TurnItem,
   ],
 };
@@ -225,6 +224,12 @@ it("leads from an answer to the page of a setting", async () => {
     expect(app.router.state.location.pathname).toBe("/settings/labs");
     expect(app.router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID });
   });
+  await app.router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId: chat.id },
+  });
+  await page.getByRole("link", { name: "Usage", exact: true }).last().click();
+  await vi.waitFor(() => expect(app.router.state.location.pathname).toBe("/usage"));
   await app.router.navigate({
     to: "/$environmentId/$threadId",
     params: { environmentId: ENVIRONMENT_ID, threadId: chat.id },
