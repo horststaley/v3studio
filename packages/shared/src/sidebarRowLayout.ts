@@ -112,14 +112,19 @@ export function sidebarRowLayoutProblem(layout: StoredSidebarRowLayout): string 
     : null;
 }
 
-/** What an agent needs to arrange sidebar thread rows. `t3_theme_read` returns it. */
-export const SIDEBAR_ROW_LAYOUT_GUIDE = [
-  "Sidebar rows: `sidebarRowLayout` arranges each thread row in the sidebar and the mobile thread list. `t3_theme_read` returns the layout last set here, or the stock layout; a device's own edits may differ.",
+/** How a row layout is written, for an agent. */
+export const SIDEBAR_ROW_LAYOUT_FORM = [
   `Lines: top, middle, bottom, and hidden. List each line's items left to right. Items: ${SIDEBAR_ROW_ITEM_IDS.join(", ")}.`,
   "Place every item once, except spacer, which may repeat and fills free space. The title cannot be hidden.",
   'Forms: write "id:form". environment and branch take wide (icon and name) or compact (icon only). title takes truncate (one line) or wrap.',
   '`keep: ["middle", "bottom"]` gives every row the same height. Without it, a line with nothing to show for a thread folds away.',
   "`agents` is the provider's logo. `time` shows how long ago a thread was active, or its status such as Working.",
+].join("\n");
+
+/** What an agent needs to arrange sidebar thread rows. `t3_theme_read` returns it. */
+export const SIDEBAR_ROW_LAYOUT_GUIDE = [
+  "Sidebar rows: `sidebarRowLayout` arranges each thread row in the sidebar and the mobile thread list. `t3_theme_read` returns the layout last set here, or the stock layout; a device's own edits may differ.",
+  SIDEBAR_ROW_LAYOUT_FORM,
   "Each client applies a set once; a later change in that client's Settings wins. `{}` sets the stock layout.",
   "A set replaces the rows on every client, including an arrangement the user made in Settings, which no tool can read. If they arranged rows themselves, or want one device only, set nothing: send them to Settings → Appearance (mobile: Settings → Thread rows).",
 ].join("\n");

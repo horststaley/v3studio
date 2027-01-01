@@ -18,10 +18,10 @@ import type {
   WorkflowSettingsGroup,
 } from "@t3tools/contracts/workflowSettings";
 import { settingsPageHref, type SettingsPageLink } from "@t3tools/shared/settingsPageLinks";
-import { entryTitles } from "@t3tools/shared/workflowEntryTitles";
+import { type SettingsNames, settingsNames } from "@t3tools/shared/workflowSettingsNames";
 import {
   DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
-  SIDEBAR_ROW_LAYOUT_GUIDE,
+  SIDEBAR_ROW_LAYOUT_FORM,
   sidebarRowLayoutProblem,
 } from "@t3tools/shared/sidebarRowLayout";
 import * as Context from "effect/Context";
@@ -181,7 +181,8 @@ const make = Effect.gen(function* () {
     project?: string,
     section?: SettingsPageLink["section"],
   ) =>
-    `[${title}](${settingsPageHref({
+    // A project's title can hold any sign, one that would end the link too.
+    `[${title.replace(/[\\[\]*_`<~]/g, "\\$&")}](${settingsPageHref({
       environmentId,
       page,
       ...(project === undefined ? {} : { project }),
@@ -241,18 +242,17 @@ const make = Effect.gen(function* () {
             `There is no project "${project}". There are: ${Object.keys(group.values.entries).join(", ") || "none"}.`,
           ),
         );
-  /** What the app calls a project, which the settings name by their own key. */
-  const calledIn = (group: WorkflowSettingsGroup) =>
+  /** What the app calls a project, which the settings name by their own key, and an id in a value. */
+  const namesIn = (group: WorkflowSettingsGroup) =>
     projects.listShells().pipe(
-      Effect.map((shells) => {
-        const titles = entryTitles(
-          group.declaration,
+      Effect.orElseSucceed(() => []),
+      Effect.map((shells) =>
+        settingsNames(
+          group,
           group.values.entries,
           (id) => shells.find((shell) => shell.id === id)?.title,
-        );
-        return (entry: string) => titles.get(entry) ?? entry;
-      }),
-      Effect.orElseSucceed(() => (entry: string) => entry),
+        ),
+      ),
     );
   const fieldIn = (group: WorkflowSettingsGroup, key: string) => {
     const field = group.declaration.fields.find((one) => one.key === key);
@@ -384,7 +384,7 @@ const make = Effect.gen(function* () {
     yield* entryIn(group, project);
     const field = yield* fieldIn(group, key);
     const way = workflowWay(LOOP_SETTINGS, field);
-    const called = (yield* calledIn(group))(project);
+    const called = (yield* namesIn(group)).entry(project);
     if (way !== "now") {
       return yield* refused(way, field.title, link("workflows", `${called}'s settings`, project));
     }
@@ -419,6 +419,7 @@ const make = Effect.gen(function* () {
 
   const fieldSaid = (
     known: ReadonlyArray<ServerProvider>,
+    names: SettingsNames,
     field: WorkflowSettingsField,
     value: unknown,
   ) =>
@@ -426,7 +427,7 @@ const make = Effect.gen(function* () {
       ? value.length > TEXT_SHOWN
         ? `${value.slice(0, TEXT_SHOWN)}…`
         : value || "None"
-      : fieldWords(known, field, value);
+      : (names.value(field, value) ?? fieldWords(known, field, value));
 
   const undo = Effect.fn("StudioSettings.undo")(
     function* ({ id }: StudioUndoInput, by: WorkflowSettings.SavedBy) {
@@ -522,22 +523,23 @@ const make = Effect.gen(function* () {
         projects: (yield* Effect.forEach(
           groups.filter(({ declaration }) => declaration.name === LOOP_SETTINGS),
           (group) =>
-            Effect.map(calledIn(group), (called) =>
+            Effect.map(namesIn(group), (names) =>
               Object.entries(group.values.entries).map(([name, entry]) => ({
                 name,
-                called: called(name),
+                called: names.entry(name),
                 on: entry.on,
               })),
             ),
         )).flat(),
         standardLayout: DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
-        layoutGuide: SIDEBAR_ROW_LAYOUT_GUIDE,
+        layoutGuide: `${SIDEBAR_ROW_LAYOUT_FORM}\n\`{}\` is the standard layout.`,
       };
     }),
     project: Effect.fn("StudioSettings.project")(function* (project) {
       const group = yield* loop;
       const entry = yield* entryIn(group, project);
-      const called = (yield* calledIn(group))(project);
+      const names = yield* namesIn(group);
+      const called = names.entry(project);
       const known = yield* providers;
       const said = (
         fields: ReadonlyArray<WorkflowSettingsField>,
@@ -551,7 +553,7 @@ const make = Effect.gen(function* () {
           const value = values[field.key];
           return {
             title: field.title,
-            value: fieldSaid(known, field, value),
+            value: fieldSaid(known, names, field, value),
             ...(field.help === undefined ? {} : { help: field.help }),
             ...(field.when === undefined
               ? {}
@@ -600,6 +602,7 @@ const make = Effect.gen(function* () {
       if (project !== undefined) yield* entryIn(yield* loop, project);
       const known = yield* providers;
       const { declaration } = group ?? {};
+      const names = group === undefined ? undefined : yield* namesIn(group);
       const made = (yield* rows).filter(
         ({ target }) =>
           project === undefined || (target.kind === "project" && target.entry === project),
@@ -631,7 +634,7 @@ const make = Effect.gen(function* () {
                       ? "Not shown"
                       : field.kind === "long-text"
                         ? "Edited"
-                        : fieldWords(known, field, value);
+                        : (names?.value(field, value) ?? fieldWords(known, field, value));
                 return {
                   ...(entry === null ? {} : { project: entry }),
                   title: key === null ? "On or off" : (field?.title ?? key),
@@ -688,7 +691,7 @@ const make = Effect.gen(function* () {
     asked: Effect.fn("StudioSettings.asked")(function* ({ project, changes }) {
       const group = yield* loop;
       const entry = yield* entryIn(group, project);
-      const called = (yield* calledIn(group))(project);
+      const called = (yield* namesIn(group)).entry(project);
       const known = yield* providers;
       if (new Set(changes.map(({ setting }) => setting)).size < changes.length) {
         return yield* fail("Name each setting once.");

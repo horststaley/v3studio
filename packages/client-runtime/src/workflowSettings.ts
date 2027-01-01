@@ -16,11 +16,13 @@ import type {
   WorkflowSettingsVersion,
 } from "@t3tools/contracts/workflowSettings";
 import type { WorkflowRun } from "@t3tools/contracts/workflow";
-import { entryTitles } from "@t3tools/shared/workflowEntryTitles";
+import type { SettingsNames } from "@t3tools/shared/workflowSettingsNames";
 
 import { isReasoningSelect } from "./modelTraits.ts";
 import { resolveModelShortName } from "./providerClients.ts";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
+
+export { type SettingsNames, settingsNames } from "@t3tools/shared/workflowSettingsNames";
 
 export type WorkflowSettingsJson = WorkflowSettingsEntry["values"][string];
 
@@ -57,12 +59,6 @@ export const withEntry = (
 export const pickedEntry = (names: ReadonlyArray<string>, asked: string | null): string | null =>
   asked !== null && names.includes(asked) ? asked : ([...names].sort()[0] ?? null);
 
-/** What a page calls the settings' entries, and the values that are ids. */
-export interface SettingsNames {
-  readonly entry: (name: string) => string;
-  /** The name of what `value` is the id of; undefined where it is no id. */
-  readonly value: (field: WorkflowSettingsField, value: unknown) => string | undefined;
-}
 const OWN_NAMES: SettingsNames = { entry: (name) => name, value: () => undefined };
 
 export const SPAN_UNITS = ["minutes", "hours", "days", "weeks", "seconds", "millis"] as const;
@@ -132,26 +128,6 @@ export const foundFor = (
   if (found === undefined || project === undefined) return found;
   const picked = (values: WorkflowSettingsValues) => values.entries[entry]?.values[project];
   return sameValue(picked(draft), picked(group.values)) ? found : [];
-};
-
-/** The names for a form with `entries`: `titleOf` gives a V3 Studio project's title by its id. */
-export const settingsNames = (
-  group: Pick<WorkflowSettingsGroup, "declaration" | "outside">,
-  entries: WorkflowSettingsValues["entries"],
-  titleOf: (projectId: string) => string | undefined,
-): SettingsNames => {
-  const titles = entryTitles(group.declaration, entries, titleOf);
-  return {
-    entry: (name) => titles.get(name) ?? name,
-    value: (field, value) => {
-      if (typeof value !== "string") return undefined;
-      if (field.from === "projects") return titleOf(value);
-      if (field.found !== true) return undefined;
-      return Object.keys(group.outside?.entries ?? {})
-        .flatMap((entry) => choicesFor(group, entry, field) ?? [])
-        .find((found) => found.value === value)?.label;
-    },
-  };
 };
 
 /** A field as a form for one entry shows it: the entry's own, or one shared by all (null). */

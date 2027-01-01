@@ -77,6 +77,7 @@ const LOOP: SettingsInput = {
       default: "squash",
     },
     dispatcher_sites: { kind: "text", title: "Sites it may open", optional: true },
+    dispatcher_thread: { kind: "text", title: "Earlier chat", optional: true, found: true },
   },
   check: (values) =>
     Object.entries(values.entries).flatMap(([entry, { values: held }]) =>
@@ -90,13 +91,18 @@ const LOOP: SettingsInput = {
     problem: entries["tailspin"]?.values["rounds"] === 7 ? "It couldn't be read" : null,
     shared: [],
     entries: {
-      tailspin: { items: [{ label: "Daily spending limit", value: "$20" }], checklist: [] },
+      tailspin: {
+        items: [{ label: "Daily spending limit", value: "$20" }],
+        checklist: [],
+        choices: { dispatcher_thread: [{ value: "thread-1", label: "Chat of Monday" }] },
+      },
     },
   }),
 };
 const slot = (name: string, slug: string) => ({ name, model: model(slug) });
 const TAILSPIN = {
   project: "project-1",
+  dispatcher_thread: "thread-1",
   builder: model("opus"),
   reviewers: [slot("one", "opus"), slot("two", "sonnet")],
 };
@@ -137,7 +143,7 @@ const layer = StudioSettings.layer.pipe(
         getProviders: Effect.succeed([provider]),
       } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
       Layer.succeed(ProjectService.ProjectService, {
-        listShells: () => Effect.succeed([{ id: "project-1", title: "Tailspin Toys" }]),
+        listShells: () => Effect.succeed([{ id: "project-1", title: "Tailspin [Toys]" }]),
       } as unknown as ProjectService.ProjectService["Service"]),
       Layer.succeed(ServerEnvironment.ServerEnvironment, {
         getEnvironmentId: Effect.succeed(EnvironmentId.make("env-1")),
@@ -272,6 +278,9 @@ describe("the app's settings", () => {
       const read = JSON.stringify(yield* studio.app);
       assert.include(read, "Keep titles short");
       assert.include(read, "Keys for transcription");
+      // It has no other tool, so the guide to the rows names none.
+      assert.include(read, "top, middle, bottom, and hidden");
+      assert.notInclude(read, "t3_theme");
       assert.notInclude(read, SECRET);
     }).pipe(Effect.provide(layer)),
   );
@@ -284,9 +293,12 @@ describe("a project's settings", () => {
       const read = JSON.stringify(yield* studio.project("tailspin"));
       assert.include(read, "1. Opus; 2. Sonnet");
       assert.include(read, '"title":"Daily spending limit","value":"$20"');
+      // By their names, as on the page, and not by the ids they are kept as.
+      assert.include(read, '"title":"Project","value":"Tailspin [Toys]"');
+      assert.include(read, '"title":"Earlier chat","value":"Chat of Monday"');
       assert.include(
         read,
-        "[Tailspin Toys's settings](/settings/workflows?machine=env-1&entry=tailspin)",
+        "[Tailspin \\\\[Toys\\\\]'s settings](/settings/workflows?machine=env-1&entry=tailspin)",
       );
       assert.include(
         (yield* studio.project("toString").pipe(Effect.flip)).message,
@@ -328,7 +340,7 @@ describe("a project's settings", () => {
       const change = (yield* studio.change({ project: "tailspin", setting, value: "18:00" }))!;
       assert.equal((yield* valuesNow)[setting], "18:00");
       // The row says the project as the app does, and what the chat reads goes by its key.
-      assert.include(change, { project: "Tailspin Toys", before: "08:30", after: "18:00" });
+      assert.include(change, { project: "Tailspin [Toys]", before: "08:30", after: "18:00" });
       yield* studio.undo({ id: change.id }, phone);
       assert.equal((yield* valuesNow)[setting], "08:30");
       const history = (yield* tailspin).history;
@@ -338,7 +350,20 @@ describe("a project's settings", () => {
       );
       const told = yield* studio.history("tailspin");
       assert.include(JSON.stringify(told), '"after":"18:00"');
-      assert.include(JSON.stringify(told), '"project":"Tailspin Toys"');
+      assert.include(JSON.stringify(told), '"project":"Tailspin [Toys]"');
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("tells its history by names, not by the ids that are kept", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const service = yield* WorkflowSettings.WorkflowSettings;
+      for (const field of ["dispatcher_thread", "project"]) {
+        yield* service.setField({ name: "loop", entry: "tailspin", field, value: null }, phone);
+      }
+      const told = JSON.stringify(yield* studio.history("tailspin"));
+      assert.include(told, '"title":"Earlier chat","before":"Chat of Monday","after":"None"');
+      assert.include(told, '"title":"Project","before":"Tailspin [Toys]","after":"None"');
     }).pipe(Effect.provide(layer)),
   );
 
