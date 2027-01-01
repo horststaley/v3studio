@@ -30,6 +30,7 @@ import {
   secretsIn,
   sendable,
   since,
+  startedOutcome,
   waitingTask,
   waitingTitle,
   turnSent,
@@ -744,6 +745,27 @@ describe("how a proof reads in the Workflows tab", () => {
     for (let n = 0; n < 9; n++) expect(said).toContain(`question ${n}?`);
     for (let n = 0; n < 60; n++) expect(said).toContain(`p_${n}_`);
     expect(said).toContain("Aristotle found: ");
+  });
+
+  it("says that a proof never ran only once it's looked for no more, and not of a first send", () => {
+    const says = (settled: boolean, again: boolean) => {
+      const said = startedOutcome(["a.c"], "proof", { settled, again })({ state: "absent" });
+      return typeof said === "string" ? [said] : [said.text, ...said.points];
+    };
+    const never = "Aristotle has no such project, so it didn't start";
+    const first = "The first send may still have started it, and used credits.";
+    expect(says(true, false)).toEqual([never, "Nothing ran, so it used no credits."]);
+    expect(says(true, true)).toEqual([
+      "Aristotle has no project of the second send, which didn't start it",
+      "Nothing ran this time, so it used no credits.",
+      first,
+    ]);
+    for (const again of [false, true]) {
+      expect(says(false, again)).toEqual([
+        "Aristotle doesn't show it yet, so it's looked for again",
+        "If it did start, it may have used credits.",
+      ]);
+    }
   });
 
   it("says why each run that stopped early did, and that it may have used credits", () => {

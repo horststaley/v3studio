@@ -1,6 +1,6 @@
 // What may go to Aristotle and how a proof reads: the files a proof can take, the text that is
 // never sent, the prompt, the PR's comment and the lines the run shows. Pure, for the proof steps.
-import type { Property, Result, Standing, Stands } from "./aristotle.ts";
+import type { Property, Result, Short, Standing, Stands } from "./aristotle.ts";
 import { quoted, spelled } from "./briefs.ts";
 import type {
   ProofChecked,
@@ -399,6 +399,9 @@ export interface View extends Result {
   readonly absent?: number;
 }
 
+/** What a proof's record keeps of its result: its own properties, and why they don't count if so. */
+export const found = ({ earlier: _, absent: __, ...result }: View) => result;
+
 /**
  * Splits a continued project's result by its properties as they stood before the send: one that
  * is new, reads otherwise, or that the run's events say it changed, is this proof's.
@@ -761,9 +764,27 @@ export const proveTask = (offered: Offered, purpose: Purpose = "proof") => {
   return { text, points: [...inFull(properties, POINTS - about.length), ...about] };
 };
 
-/** Whether and how a proof started. A `refused` one surely sent nothing. */
+/** That credits ran out, as a clause: whose, and nothing of what Aristotle called them. */
+export const shortOf = (short: Short) =>
+  short === "member"
+    ? "the loop's Aristotle login used up its monthly credit budget"
+    : "Aristotle had no credits left";
+
+/**
+ * One try to start a proof, or to find it started: `settled` when nothing looks for it after this,
+ * and `again` for a second send, as the first may have started it.
+ */
+export interface Try {
+  readonly settled: boolean;
+  readonly again: boolean;
+}
+
+/**
+ * Whether and how a proof started. A `refused` one surely sent nothing. One that is `absent` may
+ * still show until the try is `settled`.
+ */
 export const startedOutcome =
-  (files: ReadonlyArray<string>, purpose: Purpose = "proof") =>
+  (files: ReadonlyArray<string>, purpose: Purpose, { settled, again }: Try) =>
   (
     started:
       | {
@@ -771,10 +792,19 @@ export const startedOutcome =
           readonly files: { readonly kind: string; readonly why?: string };
         }
       | { readonly state: "changed" }
-      | { readonly state: "refused"; readonly why: string }
-      | { readonly state: "unknown" },
-  ) =>
-    started.state === "changed"
+      | { readonly state: "refused"; readonly why: string; readonly short?: Short | undefined }
+      | {
+          readonly state: "absent";
+          readonly said?: string | undefined;
+          readonly short?: Short | undefined;
+        }
+      | { readonly state: "unknown"; readonly said?: string | undefined },
+  ) => {
+    const never = started.state === "absent" && settled;
+    const first = again ? ["The first send may still have started it, and used credits."] : [];
+    const short =
+      "short" in started && started.short !== undefined ? `: ${shortOf(started.short)}` : "";
+    return started.state === "changed"
       ? "Nothing sent: the Aristotle project changed since it was looked at, so it's looked at again"
       : started.state === "started"
         ? started.files.kind === "older"
@@ -785,13 +815,25 @@ export const startedOutcome =
           : `Aristotle started the ${NOUN[purpose]} of ${filesLine(files)}`
         : started.state === "refused"
           ? {
-              text: "Aristotle didn't start it",
-              points: [started.why, "Nothing was sent this time, so it used no credits."],
+              text: `${again ? "The second send" : "Aristotle"} didn't start it${short}`,
+              points: [started.why, "Nothing was sent this time, so it used no credits.", ...first],
             }
           : {
-              text: "Aristotle doesn't show whether it started",
-              points: ["If it did start, it may have used credits."],
+              text: never
+                ? again
+                  ? `Aristotle has no project of the second send, which didn't start it${short}`
+                  : `Aristotle has no such project, so it didn't start${short}`
+                : started.state === "absent"
+                  ? "Aristotle doesn't show it yet, so it's looked for again"
+                  : "Aristotle doesn't show whether it started",
+              points: [
+                ...(started.said === undefined ? [] : [`The send failed with: ${started.said}`]),
+                ...(never
+                  ? [`Nothing ran${again ? " this time" : ""}, so it used no credits.`, ...first]
+                  : ["If it did start, it may have used credits."]),
+              ],
             };
+  };
 
 /**
  * How far a proof is, from how its project's properties stand, as `since` splits a result. `before`

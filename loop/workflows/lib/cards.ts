@@ -3,9 +3,9 @@
 // its exact format, so explanations go in the title and the choices, never the body. An answer
 // counts only with the asking it answers, which the server stamps on it.
 
-import type { Pause } from "./aristotle.ts";
+import type { Pause, Short } from "./aristotle.ts";
 import { spelled, written } from "./briefs.ts";
-import { type Differs, type Purpose, startOf } from "./proof.ts";
+import { type Differs, type Purpose, shortOf, startOf } from "./proof.ts";
 
 /** The kinds of question, as a workflow's `asks` lists them. */
 export const ASKS = {
@@ -19,6 +19,7 @@ export const ASKS = {
   proofLate: "Proof still running",
   proofPaused: "Proof paused",
   proofLost: "Proof not found",
+  proofNotStarted: "Proof not started",
 } as const;
 
 /** The name of the run's `asking`th merge question for `head`: the warden reads the newest. */
@@ -800,6 +801,61 @@ export const proofPaused = (
       timeout: asked.timeout,
     }),
     said,
+  );
+};
+
+/** A proof that surely didn't start: true to send it once more. */
+export const proofNotStarted = (
+  name: string,
+  asked: {
+    readonly purpose: Purpose;
+    readonly ticket: string;
+    /** Whose credits ran out, if that is why. */
+    readonly short: Short | undefined;
+    /** What Aristotle's CLI said of the send, if it said anything. */
+    readonly said: string | undefined;
+    readonly timeout: Duration.Input;
+  },
+  label?: AskLabel,
+) => {
+  const { short, said } = asked;
+  return Effect.map(
+    T3.ask(name, {
+      kind: "proofNotStarted",
+      label: {
+        ...label,
+        outcome: (answer) =>
+          chosen(answer) === "Try again"
+            ? "Trying once more"
+            : `Went on without the ${NOUN[asked.purpose]}, which never started`,
+      },
+      title: cut(
+        `${asked.ticket}'s ${NOUN[asked.purpose]} didn't start${short === undefined ? "" : `: ${shortOf(short)}`}. Try again?`,
+        200,
+      ),
+      choices: [
+        {
+          value: "Try again",
+          description:
+            "Send it once more. This one never started, so that can't start a second run.",
+        },
+        {
+          value: "Go on without it",
+          description: `Send nothing more and go on to the ${NEXT[asked.purpose]}.`,
+        },
+      ],
+      data: {
+        ticket: asked.ticket,
+        body:
+          short === "organization"
+            ? "Add credits on Aristotle before you try again. Nothing ran, so nothing was charged."
+            : short === "member"
+              ? "An admin of your organization on Aristotle can raise that budget, and it starts anew each month. Nothing ran, so nothing was charged."
+              : `Aristotle answered that it has no such project, so nothing ran and nothing was charged.${said === undefined ? "" : `\n\nThe send failed with:\n${written(said)}`}`,
+      },
+      timeout: asked.timeout,
+    }),
+    (answer) => chosen(answer) === "Try again",
   );
 };
 

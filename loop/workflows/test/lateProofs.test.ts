@@ -377,41 +377,83 @@ describe("a restart while that card is open", () => {
     expect(lateCards(ended)).toEqual(["The proof finished"]);
   });
 
-  it("looks at a proof whose card an older version put up, and takes that back too", async () => {
-    const before = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-before-"));
+  /** The ticket workflow as before the looks: it only asked, and its card said nothing. */
+  const onlyAsked = (edits: ReadonlyArray<readonly [string, string, string]> = []) => {
+    const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-before-"));
+    const here = NodePath.join(import.meta.dirname, "..");
+    NodeFS.cpSync(NodePath.join(here, "lib"), NodePath.join(folder, "lib"), { recursive: true });
+    NodeFS.copyFileSync(NodePath.join(here, "ticket.ts"), NodePath.join(folder, "ticket.ts"));
+    for (const [file, now, then] of [
+      [
+        "proving.ts",
+        "  const [on, end] = yield* Effect.all(\n    [\n      ask,",
+        "  if (Date.now() > 0) return (yield* ask) ?? false;\n  const [on, end] = yield* Effect.all(\n    [\n      ask,",
+      ],
+      [
+        "cards.ts",
+        "        body: [\n          asked.far ??",
+        '        body: "", was: [\n          asked.far ??',
+      ],
+      ...edits,
+    ] as const) {
+      const path = NodePath.join(folder, "lib", file);
+      const source = NodeFS.readFileSync(path, "utf8");
+      if (!source.includes(now)) throw new Error(`${file} no longer has ${now}`);
+      NodeFS.writeFileSync(path, source.replace(now, then));
+    }
+    return folder;
+  };
+  const noRecords = [
+    "proving.ts",
+    "  const at = yield* nowIso;\n",
+    "  if (ctx !== undefined) return;\n  const at = yield* nowIso;\n",
+  ] as const;
+
+  it.each([
+    ["takes that back too", undefined, "The proof finished", "ended"],
+    ["shows its dispatcher the proof, which runs on", WITHOUT, WITHOUT, "started"],
+  ])("looks at a proof whose card an older version put up, and %s", async (_, says, end, state) => {
+    const before = onlyAsked([noRecords]);
     try {
-      const here = NodePath.join(import.meta.dirname, "..");
-      NodeFS.cpSync(NodePath.join(here, "lib"), NodePath.join(before, "lib"), { recursive: true });
-      NodeFS.copyFileSync(NodePath.join(here, "ticket.ts"), NodePath.join(before, "ticket.ts"));
-      for (const [file, now, then] of [
-        // As before the looks: it only asked, and its card said nothing.
-        [
-          "proving.ts",
-          "  const [on, end] = yield* Effect.all(\n    [\n      ask,",
-          "  if (Date.now() > 0) return (yield* ask) ?? false;\n  const [on, end] = yield* Effect.all(\n    [\n      ask,",
-        ],
-        [
-          "cards.ts",
-          "        body: [\n          asked.far ??",
-          '        body: "", was: [\n          asked.far ??',
-        ],
-      ] as const) {
-        const path = NodePath.join(before, "lib", file);
-        const source = NodeFS.readFileSync(path, "utf8");
-        if (!source.includes(now)) throw new Error(`${file} no longer has ${now}`);
-        NodeFS.writeFileSync(path, source.replace(now, then));
-      }
       const ended = await runTicket(
         scenario({
-          task: long({ endsAtLook: 3 }),
+          task: long(says === undefined ? { endsAtLook: 3 } : {}),
+          answer: async (name, world) => {
+            if (!LATE.test(name) || says === undefined) return undefined;
+            await once(() => looksAt(world) >= 1);
+            return says;
+          },
           upgrade: { from: NodePath.join(before, "ticket.ts"), at: "proof/1/late/1" },
         }),
       );
-      counted(ended);
-      expect(lateCards(ended)).toEqual(["The proof finished"]);
+      if (says === undefined) counted(ended);
+      expect(ended.run.status).toBe("completed");
+      expect(lateCards(ended)).toEqual([end]);
+      expect(ended.proofs).toMatchObject([{ "proof/1": { state, on: { project: "p-1" } } }]);
       // It stayed up as it was asked.
       const { request } = ended.steps.find(({ name }) => LATE.test(name))!;
       expect(request).toMatchObject({ data: { body: "" } });
+    } finally {
+      NodeFS.rmSync(before, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves a proof as it ended where an older version's card was answered before", async () => {
+    const before = onlyAsked();
+    try {
+      const ended = await runTicket(
+        scenario({
+          task: long({ endOnWatch: 4 }),
+          answer: (name) => (LATE.test(name) ? ON : undefined),
+          upgrade: { from: NodePath.join(before, "ticket.ts"), at: `merge/${H1}` },
+        }),
+      );
+      counted(ended);
+      expect(new Set(lateCards(ended))).toEqual(new Set([ON]));
+      expect(ended.steps.find(({ name }) => name === "proof/1/late/1/look")).toMatchObject({
+        result: "answered",
+      });
+      expect(ended.proofs).toMatchObject([{ "proof/1": { state: "ended" } }]);
     } finally {
       NodeFS.rmSync(before, { recursive: true, force: true });
     }
