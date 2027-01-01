@@ -10,12 +10,19 @@ export interface SettingsPageLink {
   readonly page: StudioPage;
   /** The project whose workflow settings the page opens at. */
   readonly project?: string;
+  /** The part of the page to show, which the phone has as a page of its own. */
+  readonly section?: "notifications";
 }
 
 const PREFIX = "/settings/";
 
 /** A relative link to one settings page of a server, as the web app's own route spells it. */
-export const settingsPageHref = ({ environmentId, page, project }: SettingsPageLink): string =>
+export const settingsPageHref = ({
+  environmentId,
+  page,
+  project,
+  section,
+}: SettingsPageLink): string =>
   `${PREFIX}${page}?${new URLSearchParams({
     machine: environmentId,
     ...(project === undefined ? {} : { entry: project }),
@@ -23,15 +30,21 @@ export const settingsPageHref = ({ environmentId, page, project }: SettingsPageL
     .toString()
     // A bare parenthesis would end the Markdown link it is in.
     .replaceAll("(", "%28")
-    .replaceAll(")", "%29")}`;
+    .replaceAll(")", "%29")}${section === undefined ? "" : `#${section}`}`;
 
 /** The page a `settingsPageHref` opens. Without its server it may be a path in someone's project. */
 export function parseSettingsPageHref(href: string): SettingsPageLink | null {
   if (!href.startsWith(PREFIX)) return null;
   const [page = "", query = ""] = href.slice(PREFIX.length).split("?", 2);
-  const params = new URLSearchParams(query.split("#", 1)[0]);
+  const [search = "", section] = query.split("#", 2);
+  const params = new URLSearchParams(search);
   const environmentId = params.get("machine");
   const project = params.get("entry");
   if (!isPage(page) || !isEnvironmentId(environmentId)) return null;
-  return { environmentId, page, ...(project ? { project } : {}) };
+  return {
+    environmentId,
+    page,
+    ...(project ? { project } : {}),
+    ...(section === "notifications" ? { section } : {}),
+  };
 }

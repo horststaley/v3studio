@@ -73,6 +73,11 @@ export interface AgentOptions<A, I, V = A> extends AgentLaunch {
    * or once more after its turn died. Without it, the job starts again with `brief`.
    */
   readonly rebrief?: Effect.Effect<string, never, InStep>;
+  /**
+   * Whether a turn that dies is tried once more, on a new thread unless the step continues one. It
+   * is by default. False for a thread the owner may be in by then.
+   */
+  readonly retry?: boolean;
   /** Which T3 tools the new thread's agent may call. Unset is every tool, as for any thread. */
   readonly role?: WorkflowAgentRole;
   /** The new thread's title. `<workflow>: <step>` by default. */
@@ -127,6 +132,7 @@ const AGENT_OPTIONS = [
   "issue",
   "timeout",
   "quiet",
+  "retry",
   "title",
   "workspace",
   "runtimeMode",
@@ -610,7 +616,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     // or on the same thread for a step that continues one, since only that thread has its project.
     // Anything else is not tried again behind a person's back: one they stopped, one that never
     // started, one a usage limit ended, or one that did its work and would not give its result.
-    if (round % 2 === 0 && died && !lingers && !limited) continue;
+    if (round % 2 === 0 && died && !lingers && !limited && options.retry !== false) continue;
     if (onFailure === "return") {
       const tried: Attempt<A> = {
         outcome: "failed",

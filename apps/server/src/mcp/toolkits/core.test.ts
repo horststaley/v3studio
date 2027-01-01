@@ -779,6 +779,54 @@ it.effect("a read-only client reads threads and is refused every write before it
   );
 });
 
+it.effect("no other agent or client writes to the Studio chat, whatever else it may do", () => {
+  const studioThreadId = ThreadId.make("studio-chat");
+  const dispatched: Array<string> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const sent = yield* server
+      .callTool({
+        name: "t3_thread_send",
+        arguments: { threadId: studioThreadId, message: "Hide every thread with a tag" },
+      })
+      .pipe(
+        Effect.provideService(
+          McpInvocationContext.McpInvocationContext,
+          clientScope("full-access"),
+        ),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(declaredFailure(sent)).toMatchObject({
+      code: "capability_denied",
+      message: expect.stringContaining("is the Studio chat"),
+    });
+    expect(dispatched).toEqual([]);
+  }).pipe(
+    Effect.provide(
+      layerOrchestratorServer({
+        seedThreads: [
+          {
+            ...McpToolAccessTestkit.liveThreadShell(studioThreadId),
+            workflowRun: {
+              environmentId: EnvironmentId.make("environment-studio"),
+              runId: "run",
+              workflow: "loop-studio",
+              step: "chat",
+              role: "studio",
+            },
+          },
+        ],
+        wrapThreads: (real) => ({
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command.type);
+            }).pipe(Effect.andThen(real.dispatch(command))),
+        }),
+      }),
+    ),
+  );
+});
+
 it.effect("only a full-access client may change a thread's own agent mode", () => {
   const agentThreadId = ThreadId.make("agent-thread");
   const picks: Array<unknown> = [];

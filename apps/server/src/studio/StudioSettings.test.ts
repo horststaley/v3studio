@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -81,10 +82,10 @@ const LOOP: SettingsInput = {
         ? [{ entry, field: "dispatcher_digest_times", message: "25:00 is no time of day." }]
         : [],
     ),
-  outside: () => ({
+  outside: ({ entries }) => ({
     title: "Set on the server",
     change: "",
-    problem: null,
+    problem: entries["tailspin"]?.values["rounds"] === 7 ? "It couldn't be read" : null,
     shared: [],
     entries: {
       tailspin: { items: [{ label: "Daily spending limit", value: "$20" }], checklist: [] },
@@ -211,6 +212,20 @@ describe("the app's settings", () => {
       }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("says it when only the rows' height changes", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const setting = "defaultSidebarRowLayout";
+      const value = DEFAULT_STORED_SIDEBAR_ROW_LAYOUT;
+      yield* studio.change({ setting, value });
+      const change = yield* studio.change({
+        setting,
+        value: { ...value, keep: ["middle", "bottom"] },
+      });
+      assert.equal(change?.after, `${change?.before}. Every row has the same height`);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("refuses every other one, and says where it is", () =>
     Effect.gen(function* () {
       const studio = yield* StudioSettings.StudioSettings;
@@ -271,6 +286,32 @@ describe("a project's settings", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("says so when what the server sets couldn't be read", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const service = yield* WorkflowSettings.WorkflowSettings;
+      assert.notInclude(JSON.stringify(yield* studio.project("tailspin")), "couldn't be read");
+      yield* service.setField(
+        { name: "loop", entry: "tailspin", field: "rounds", value: 7 },
+        phone,
+      );
+      assert.include(JSON.stringify(yield* studio.project("tailspin")), "It couldn't be read");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("undoes nothing that may only be changed on its page since", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const sql = yield* SqlClient.SqlClient;
+      const setting = "dispatcher_digest_times";
+      const change = (yield* studio.change({ project: "tailspin", setting, value: "18:00" }))!;
+      // As if the list had left it out since: the row is of a setting that isn't the chat's.
+      yield* sql`UPDATE studio_changes SET target_json = json_set(target_json, '$.field', 'merge_method')`;
+      const error = yield* studio.undo({ id: change.id }, phone).pipe(Effect.flip);
+      assert.include(error.message, "only be changed on its page");
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("changes the digest time at once, sets it back, and tells both", () =>
     Effect.gen(function* () {
       const studio = yield* StudioSettings.StudioSettings;
@@ -286,6 +327,16 @@ describe("a project's settings", () => {
         ["Phone", "Studio chat"],
       );
       assert.include(JSON.stringify(yield* studio.history("tailspin")), '"after":"18:00"');
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("makes no row of a change that changes nothing", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const setting = "dispatcher_digest_times";
+      for (const value of [null, "08:30"]) {
+        assert.isNull(yield* studio.change({ project: "tailspin", setting, value }));
+      }
     }).pipe(Effect.provide(layer)),
   );
 
@@ -363,6 +414,8 @@ describe("a project's settings", () => {
       const why = (setting: string, value: Schema.Json) =>
         Effect.map(Effect.flip(ask(setting, value)), (error) => error.message);
       assert.include(yield* why("rounds", 3), "already is so");
+      // Left empty it would be its default, which is what the card has to say.
+      assert.include(yield* why("rounds", null), "already is so");
       assert.include(yield* why("rounds", 50), "at most 20");
       assert.include(yield* why("dispatcher_digest", true), "needs no card");
       assert.include(yield* why("merge_method", "merge"), "can't be changed from this chat");

@@ -33,12 +33,15 @@ const modelWords = (providers: Providers, value: unknown): string => {
 const layoutWords = (value: unknown): string => {
   const layout = value as Readonly<Record<string, ReadonlyArray<string>>>;
   if (Object.keys(layout).length === 0) return "The standard layout";
-  return SIDEBAR_ROW_LINES.flatMap((line) => {
+  const lines = SIDEBAR_ROW_LINES.flatMap((line) => {
     const items = layout[line] ?? [];
     return items.length === 0
       ? []
       : [`${line[0]!.toUpperCase()}${line.slice(1)}: ${items.join(", ")}`];
-  }).join(". ");
+  });
+  return [...lines, ...(layout["keep"]?.length ? ["Every row has the same height"] : [])].join(
+    ". ",
+  );
 };
 
 /** An app setting's value. */

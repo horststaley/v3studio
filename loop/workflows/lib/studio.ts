@@ -68,6 +68,8 @@ export const studioWorkflows = (loop: Loop) => {
         project,
         model,
         title: "Studio",
+        // The owner is in the thread by then, and a second one would be a second chat.
+        retry: false,
         brief:
           "The owner has just opened this chat. Say in one or two short sentences what you can do here, without reading anything first.",
         headline: "The Studio chat was opened",

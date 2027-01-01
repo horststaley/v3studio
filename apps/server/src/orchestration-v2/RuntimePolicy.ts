@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import { runsInBox } from "../studio/studioAgent.ts";
 import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -51,13 +52,13 @@ export class RuntimePolicyAboveCeilingError extends Schema.TaggedError<RuntimePo
   }
 }
 
-/** The Studio chat's agent is held to the chat's own actions, which only Claude's program can be. */
+/** The Studio chat's agent is held to the chat's own actions, which only Claude's program can be, outside a box. */
 export class RuntimePolicyStudioProviderError extends Schema.TaggedError<RuntimePolicyStudioProviderError>()(
   "RuntimePolicyStudioProviderError",
   { threadId: ThreadId, providerInstanceId: ProviderInstanceId },
 ) {
   override get message(): string {
-    return "The Studio chat runs only on a Claude model. Pick one for this chat to go on.";
+    return "The Studio chat runs only on a Claude model whose account isn't in a box. Pick one for this chat to go on.";
   }
 }
 
@@ -163,7 +164,23 @@ export const layerFromProjectStore: Layer.Layer<
         yield* refuseAboveCeiling(managedPolicy, input.thread);
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
         const studio = input.thread.workflowRun?.role === "studio";
-        if (studio && instance !== undefined && instance.driverKind !== CLAUDE) {
+        if (
+          studio &&
+          ((instance !== undefined && instance.driverKind !== CLAUDE) ||
+            runsInBox(
+              yield* serverSettings.getSettings.pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new RuntimePolicyResolveError({
+                      projectId: input.thread.projectId,
+                      providerInstanceId: input.modelSelection.instanceId,
+                      cause,
+                    }),
+                ),
+              ),
+              input.modelSelection.instanceId,
+            ))
+        ) {
           return yield* new RuntimePolicyStudioProviderError({
             threadId: input.thread.id,
             providerInstanceId: input.modelSelection.instanceId,

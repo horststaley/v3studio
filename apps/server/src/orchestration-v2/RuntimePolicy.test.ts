@@ -71,6 +71,7 @@ function makeThread(input: {
 }
 
 const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+const boxedInstanceId = ProviderInstanceId.make("claude-box");
 const grokInstanceId = ProviderInstanceId.make("grok");
 const antigravityInstanceId = ProviderInstanceId.make("antigravity");
 const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArray<RuntimeMode>>([
@@ -79,7 +80,9 @@ const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArra
 ]);
 const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   ({
-    driverKind: ProviderDriverKind.make(instanceId),
+    driverKind: ProviderDriverKind.make(
+      instanceId === boxedInstanceId ? claudeInstanceId : instanceId,
+    ),
     snapshot: {
       getSnapshot: Effect.succeed({
         supportedRuntimeModes: supportedRuntimeModesByInstance.get(instanceId),
@@ -311,7 +314,25 @@ it.effect("gives the Studio chat no folders and no token, and runs it on Claude 
     assert.deepEqual(given, []);
     const refused = yield* Effect.flip(policy.resolve({ thread, modelSelection }));
     assert.include(refused.message, "only on a Claude model");
-  }).pipe(Effect.provide(layerWithPolicy(undefined, { agentEnvironment })));
+    // A model picked on the phone may be an account's whose agents run in a box.
+    const boxed = { instanceId: boxedInstanceId, model: "claude-opus-5-6" };
+    const inBox = yield* Effect.flip(policy.resolve({ thread, modelSelection: boxed }));
+    assert.include(inBox.message, "isn't in a box");
+  }).pipe(
+    Effect.provide(
+      layerWithPolicy(undefined, {
+        agentEnvironment,
+        settings: {
+          providerInstances: {
+            [boxedInstanceId]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              config: { binaryPath: "/usr/local/bin/loop-box-claude" },
+            },
+          },
+        },
+      }),
+    ),
+  );
 });
 
 it.layer(layerTest)("RuntimePolicyV2", (it) => {

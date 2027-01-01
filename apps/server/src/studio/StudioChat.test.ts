@@ -16,6 +16,7 @@ import * as StudioChat from "./StudioChat.ts";
 interface Shell {
   archivedAt: string | null;
   deletedAt: string | null;
+  latestRunId: string | null;
   role?: string;
 }
 
@@ -36,6 +37,8 @@ const world = (
     readonly providers?: ReadonlyArray<ServerProvider>;
     /** How the workflow ends without a thread. */
     readonly stops?: string;
+    /** Whether the workflow's first message never reaches the thread it makes. */
+    readonly unsent?: boolean;
   } = {},
 ) => {
   const shells = new Map<string, Shell>();
@@ -56,8 +59,14 @@ const world = (
                 started.push({ workflow, payload });
                 const runId = `run-${started.length}`;
                 const thread = options.stops === undefined ? `thread-${started.length}` : null;
-                if (thread !== null) shells.set(thread, { archivedAt: null, deletedAt: null });
-                runs.set(runId, { thread, endedAt: thread === null ? "now" : null });
+                if (thread !== null) {
+                  const latestRunId = options.unsent ? null : "turn-1";
+                  shells.set(thread, { archivedAt: null, deletedAt: null, latestRunId });
+                }
+                runs.set(runId, {
+                  thread,
+                  endedAt: thread === null || options.unsent ? "now" : null,
+                });
                 return { runId } as never;
               }),
             get: (runId) =>
@@ -146,6 +155,14 @@ it.effect("two devices that open it at once get one chat, and the same one ever 
     // Deleted, it is made anew.
     w.shells.get("thread-1")!.deletedAt = "today";
     assert.deepEqual(yield* open, { threadId: ThreadId.make("thread-2") });
+  }).pipe(Effect.provide(w.layer));
+});
+
+it.effect("doesn't open a thread its workflow couldn't write in, which it wouldn't keep", () => {
+  const w = world({ unsent: true });
+  return Effect.gen(function* () {
+    const error = yield* Effect.flip(open);
+    assert.include(error.message, "couldn't be opened");
   }).pipe(Effect.provide(w.layer));
 });
 

@@ -295,13 +295,20 @@ export const writesThreads = <P, A, E, R>(
 
 /**
  * A workflow step's thread changes no thread that may do more than it may: a builder no thread
- * without a role, a reviewer or dispatcher no builder. A role it can't read counts as none.
+ * without a role, a reviewer or dispatcher no builder. A role it can't read counts as none. The
+ * Studio chat changes settings on its owner's word, so no other agent or client writes to it.
  */
 const assertRoleReaches = Effect.fn("McpToolAccess.assertRoleReaches")(function* (
   caller: Caller,
   target: OrchestrationV2ThreadShell,
 ) {
   const role = caller.scope.thread?.workflowRole;
+  if (target.workflowRun?.role === "studio") {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: `Thread ${target.id} is the Studio chat, which changes settings. Only its owner writes to it, in the app.`,
+    });
+  }
   if (role === undefined) return;
   const origin = yield* workflowOriginOf(target, (threadId) =>
     caller.threads.getThreadRecords(threadId, []).pipe(Effect.map(({ thread }) => thread)),

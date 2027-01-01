@@ -2,12 +2,24 @@
 // and what it is told. The server sets both, whatever the account, its launch arguments or the
 // owner's own Claude settings say.
 import type { Options as ClaudeQueryOptions } from "@anthropic-ai/claude-agent-sdk";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import * as Predicate from "effect/Predicate";
+
+import { BOXED_CLAUDE } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 
 /** The server that gives a thread its T3 tools, of which this chat has only its own. */
 const T3_SERVER = "t3-code";
 
 /** How much the chat holds before its older part is summed up, as in a project dispatcher's. */
 export const STUDIO_COMPACT_WINDOW = "125000";
+
+/** Whether an account's agents run in a loop box, which has no place for this chat. */
+export const runsInBox = (settings: ServerSettings, instanceId: ProviderInstanceId): boolean => {
+  const config = settings.providerInstances[instanceId]?.config;
+  const program = Predicate.hasProperty(config, "binaryPath") ? config.binaryPath : undefined;
+  return typeof program === "string" && program.split("/").at(-1) === BOXED_CLAUDE;
+};
 
 /** What the chat's program is started with of what any chat's is; the rest is left out. */
 const KEPT = [

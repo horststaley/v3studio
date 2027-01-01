@@ -776,7 +776,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
         );
         // Read back, as a field left unset can take its default.
         const after = entryOf(at.declared.handle.now(), change.entry)?.values[change.field];
-        return { changed: true, before, after };
+        return { changed: !same(before, after), before, after };
       }, inTurn),
       problemWith: Effect.fn("WorkflowSettings.problemWith")((name, entry, fields, nameOf) =>
         Effect.sync(() => {

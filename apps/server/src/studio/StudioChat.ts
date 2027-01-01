@@ -9,16 +9,14 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Predicate from "effect/Predicate";
 import * as Semaphore from "effect/Semaphore";
 
-import { BOXED_CLAUDE } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
-import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as Workflows from "../workflows/Workflows.ts";
+import { runsInBox } from "./studioAgent.ts";
 
 /** Where that workflow keeps the chat's thread (`STUDIO_THREAD` in `loop/workflows/lib/keys.ts`). */
 const STUDIO_THREAD = "engine/studio/thread";
@@ -69,13 +67,13 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  /** The thread a run is making, once it is there. */
+  /** The thread a run is making, once its first message is in it: without one, it isn't kept. */
   const made = Effect.fn("StudioChat.made")(function* (runId: string) {
     for (;;) {
       const { run, steps } = yield* workflows.get(runId).pipe(Effect.mapError(() => fail(NOT_NOW)));
       const id = steps.find(({ threadId }) => threadId !== null)?.threadId;
       const shell = id == null ? undefined : yield* here(id);
-      if (shell !== undefined) return shell;
+      if (shell !== undefined && shell.latestRunId !== null) return shell;
       if (run.endedAt !== null || run.status === "paused") {
         return yield* fail(`The Studio chat couldn't be opened: ${run.detail ?? "it was stopped"}`);
       }
@@ -90,19 +88,13 @@ const make = Effect.gen(function* () {
    */
   const model = Effect.gen(function* () {
     const current = yield* settings.getSettings.pipe(Effect.mapError(() => fail(NOT_NOW)));
-    const configs = deriveProviderInstanceConfigMap(current);
-    const boxed = (instanceId: string) => {
-      const config = configs[instanceId as keyof typeof configs]?.config;
-      const program = Predicate.hasProperty(config, "binaryPath") ? config.binaryPath : undefined;
-      return typeof program === "string" && program.split("/").at(-1) === BOXED_CLAUDE;
-    };
     const usable = (yield* registry.getProviders).filter(
       (provider) =>
         provider.driver === CLAUDE &&
         provider.enabled &&
         isProviderAvailable(provider) &&
         provider.models.length > 0 &&
-        !boxed(provider.instanceId),
+        !runsInBox(current, provider.instanceId),
     );
     const chosen = current.defaultModelSelection;
     if (chosen !== null && usable.some(({ instanceId }) => instanceId === chosen.instanceId)) {

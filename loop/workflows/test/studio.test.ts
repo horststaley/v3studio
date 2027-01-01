@@ -159,6 +159,27 @@ describe("the Studio chat", () => {
     );
     expect(w.turns).toMatchObject([{ step: "chat", role: "studio", thread: undefined }]);
   });
+
+  it("is one thread, and kept, when its first turn dies", async () => {
+    const failed = new Map([["chat", "The provider is overloaded"]]);
+    const w = world(undefined, { saves: true, failed });
+    const kept = await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        let thread: unknown;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            expect((yield* open(workflows)).status).toBe("completed");
+            thread = (yield* workflows.stored("engine/studio/thread"))[0]?.value;
+          }),
+        );
+        return thread;
+      }),
+    );
+    expect(w.starts).toEqual(["chat"]);
+    expect(kept).toBe("thread-1");
+  });
 });
 
 describe("a card for a project's settings", () => {

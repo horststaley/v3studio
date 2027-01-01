@@ -17,7 +17,7 @@ import type {
   WorkflowSettingsField,
   WorkflowSettingsGroup,
 } from "@t3tools/contracts/workflowSettings";
-import { settingsPageHref } from "@t3tools/shared/settingsPageLinks";
+import { settingsPageHref, type SettingsPageLink } from "@t3tools/shared/settingsPageLinks";
 import {
   DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
   SIDEBAR_ROW_LAYOUT_GUIDE,
@@ -166,8 +166,18 @@ const make = Effect.gen(function* () {
     after_json AS "after", before_text AS "beforeText", after_text AS "afterText",
     changed_at AS "changedAt", undone_at AS "undoneAt", undone_by AS "undoneBy"`;
 
-  const link = (page: StudioPage, title: string, project?: string) =>
-    `[${title}](${settingsPageHref({ environmentId, page, ...(project === undefined ? {} : { project }) })})`;
+  const link = (
+    page: StudioPage,
+    title: string,
+    project?: string,
+    section?: SettingsPageLink["section"],
+  ) =>
+    `[${title}](${settingsPageHref({
+      environmentId,
+      page,
+      ...(project === undefined ? {} : { project }),
+      ...(section === undefined ? {} : { section }),
+    })})`;
   const providers = registry.getProviders;
   const nameIn =
     (known: ReadonlyArray<ServerProvider>): ModelName =>
@@ -228,6 +238,10 @@ const make = Effect.gen(function* () {
       ? Effect.fail(fail(`A project has no setting "${key}". Read the project first.`))
       : Effect.succeed(field);
   };
+
+  /** What a field holds once it is set to `value`: left empty, it takes its default. */
+  const given = (field: WorkflowSettingsField, value: Schema.Json): Schema.Json =>
+    value ?? field.default ?? null;
 
   const refused = (way: StudioWay, title: string, where: string) =>
     fail(
@@ -358,7 +372,12 @@ const make = Effect.gen(function* () {
       after,
     } = yield* workflowSettings
       .setField(
-        { name: LOOP_SETTINGS, entry: project, field: key, value: value ?? undefined },
+        {
+          name: LOOP_SETTINGS,
+          entry: project,
+          field: key,
+          value: given(field, value) ?? undefined,
+        },
         STUDIO,
         nameIn(known),
       )
@@ -400,8 +419,12 @@ const make = Effect.gen(function* () {
       const again = fail(
         `${row.title} was changed again since, so nothing was undone. It stays as it is now.`,
       );
+      // A setting taken off the list since is the owner's to change on its page.
+      const onPage = fail(`${row.title} can only be changed on its page now.`);
       const { target } = row;
       if (target.kind === "project") {
+        const field = yield* fieldIn(yield* loop, target.field);
+        if (workflowWay(LOOP_SETTINGS, field) !== "now") return yield* onPage;
         const known = yield* providers;
         const { changed: wrote } = yield* workflowSettings
           .setField(
@@ -418,10 +441,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError((error) => fail(error.message)));
         if (!wrote) return yield* again;
       } else {
-        // A setting taken off the list since is the owner's to change on its page.
-        if (appSetting(target.key)?.way !== "now") {
-          return yield* fail(`${row.title} can only be changed on its page now.`);
-        }
+        if (appSetting(target.key)?.way !== "now") return yield* onPage;
         let wrote = false;
         const at = DateTime.formatIso(yield* DateTime.now);
         yield* writeApp(
@@ -472,7 +492,10 @@ const make = Effect.gen(function* () {
       }
       return {
         pages: [...pages].map(([page, held]) => ({ link: link(page, page), settings: held })),
-        onEachDevice: DEVICE_SETTINGS.map(({ title, page }) => ({ title, link: link(page, page) })),
+        onEachDevice: DEVICE_SETTINGS.map(({ title, page, section }) => ({
+          title,
+          link: link(page, section ?? page, undefined, section),
+        })),
         projects: groups
           .filter(({ declaration }) => declaration.name === LOOP_SETTINGS)
           .flatMap(({ values }) =>
@@ -535,6 +558,8 @@ const make = Effect.gen(function* () {
             ? outside.entries[project]!.items
             : []),
         ].map(({ label, value }) => ({ title: label, value })),
+        // Without it, a limit that couldn't be read would look like none.
+        ...(outside?.problem ? { setOnTheServerProblem: outside.problem } : {}),
         runsUnderWay: group.runsUnderWay,
       };
     }),
@@ -648,11 +673,12 @@ const make = Effect.gen(function* () {
             );
           }
           const before = entry.values[setting] ?? null;
-          if (same(before, value)) return yield* fail(`${field.title} already is so.`);
+          const after = given(field, value);
+          if (same(before, after)) return yield* fail(`${field.title} already is so.`);
           return {
             field: setting,
             before,
-            after: value,
+            after,
           } satisfies AskedField;
         }),
       );

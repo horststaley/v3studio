@@ -3,6 +3,7 @@
 // so what isn't on it is only linked to, and its value isn't shown.
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { STUDIO_PROJECT_FIELDS, type StudioPage } from "@t3tools/contracts/studio";
+import type { SettingsPageLink } from "@t3tools/shared/settingsPageLinks";
 
 /**
  * How the chat may change a setting: `now`, at once, with an Undo; `yes`, once the owner says yes
@@ -166,10 +167,12 @@ export const appSetting = (key: string): AppSetting | undefined =>
 export const DEVICE_SETTINGS: ReadonlyArray<{
   readonly title: string;
   readonly page: StudioPage;
+  readonly section?: SettingsPageLink["section"];
 }> = [
   {
     title: "Notifications on this device: which threads notify, when, and how they sound",
     page: "general",
+    section: "notifications",
   },
   { title: "The look: theme, colors, fonts and text size", page: "appearance" },
   { title: "How the sidebar sorts and groups threads and projects", page: "general" },

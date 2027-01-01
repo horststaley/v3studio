@@ -9,6 +9,7 @@ describe("settings page links", () => {
   it("opens the page and the project it was written for", () => {
     for (const link of [
       { environmentId, page: "appearance" as const },
+      { environmentId, page: "general" as const, section: "notifications" as const },
       { environmentId, page: "workflows" as const, project: "Tail (spin) & co" },
     ]) {
       const href = settingsPageHref(link);
