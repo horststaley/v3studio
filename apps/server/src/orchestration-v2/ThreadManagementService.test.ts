@@ -490,7 +490,7 @@ it.effect("sendToThread steer starts one turn when no turn is running", () => {
     expect(started.delivery).toBe("started");
     const retried = yield* send(idle, "steer", "steer");
     expect(retried).toMatchObject({ delivery: "started", dispatch: { replayed: true } });
-    expect(retried.run.id).toBe(started.run.id);
+    expect(retried.run!.id).toBe(started.run!.id);
     // The new turn has not reached its provider, so the next steer waits behind it.
     expect((yield* send(idle, "steer", "second")).delivery).toBe("queued");
     const projection = yield* orchestrator.getThreadProjection(idle);
@@ -523,7 +523,7 @@ it.effect("sendToThread steer starts one turn when no turn is running", () => {
     );
     const late = yield* send(ending, "steer", "late");
     expect(late.delivery).toBe("started");
-    expect(late.run.id).not.toBe(run.id);
+    expect(late.run!.id).not.toBe(run.id);
   }).pipe(Effect.provide(makeLayer()));
 });
 

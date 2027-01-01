@@ -34,6 +34,8 @@ export interface TurnItemPositionStoreV2Shape {
     item: OrchestrationV2TurnItem,
     runOrdinal?: number,
     moveToEnd?: boolean,
+    /** Places an item of no run as news, whatever its type. */
+    isNews?: boolean,
   ) => Effect.Effect<OrchestrationV2TurnItem, TurnItemPositionStoreError>;
 }
 
@@ -129,7 +131,7 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
     return TurnItemPositionStoreV2.of({
       allocate,
       // Per-event normalization shares the enclosing orchestration span.
-      normalize: Effect.fnUntraced(function* (item, runOrdinal, moveToEnd = false) {
+      normalize: Effect.fnUntraced(function* (item, runOrdinal, moveToEnd = false, isNews = false) {
         return yield* allocate({
           threadId: item.threadId,
           turnItemId: item.id,
@@ -142,11 +144,12 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           // news. Clients would take a position ahead of the first run for history they have not
           // loaded, and drop it.
           ...(item.runId === null &&
-          item.nodeId !== null &&
-          (item.type === "approval_request" ||
-            item.type === "user_input_request" ||
-            item.type === "user_message" ||
-            item.type === "error")
+          (isNews ||
+            (item.nodeId !== null &&
+              (item.type === "approval_request" ||
+                item.type === "user_input_request" ||
+                item.type === "user_message" ||
+                item.type === "error")))
             ? { placement: "newest_run" as const }
             : {}),
         }).pipe(Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })));
