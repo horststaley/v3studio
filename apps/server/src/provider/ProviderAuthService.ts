@@ -18,6 +18,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
+import { isSignInChanging, sharingSignIn } from "./sharedSignIn.ts";
 import type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 
@@ -70,6 +71,8 @@ export class ProviderAuthService extends Context.Service<
         readonly sentByPerson: boolean;
       },
     ) => Effect.Effect<boolean, ProviderSetupError>;
+    /** Whether the instance opens no session now, as its sign-in, or one it shares, is changing. */
+    readonly isChanging: (instanceId: ProviderInstanceId) => Effect.Effect<boolean>;
   }
 >()("t3/provider/ProviderAuthService") {}
 
@@ -236,6 +239,13 @@ export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(
   });
 
   return ProviderAuthService.of({
+    isChanging: Effect.fnUntraced(function* (instanceId) {
+      const instance = yield* registry.getInstance(instanceId);
+      return (
+        instance !== undefined &&
+        (yield* isSignInChanging(sharingSignIn(instance, yield* registry.listInstances)))
+      );
+    }),
     reconnectProfile: Effect.fnUntraced(function* (input) {
       const auth = yield* getController(input.instanceId, "export");
       if (!auth.reconnectProfile)

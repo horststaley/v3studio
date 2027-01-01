@@ -2920,6 +2920,8 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
       },
     }) as never;
 
+  const boxFailure =
+    "This agent's box didn't start: its workflow run is paused. The server's log has the details.";
   const foldedRunId = RunId.make("failed-folded-run");
   const foldedEntries = deriveTimelineEntriesFromVisibleTurnItems({
     visibleTurnItems: [
@@ -2944,7 +2946,7 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
         status: "failed",
         failure: {
           class: "provider_error",
-          message: "The provider stopped this turn.",
+          message: boxFailure,
           code: null,
           retryable: true,
         },
@@ -2967,7 +2969,7 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
       isWorking={false}
     />,
   );
-  await expect.element(screen.getByText("The provider stopped this turn.")).toBeVisible();
+  await expect.element(screen.getByText(boxFailure)).toBeVisible();
   expect(screen.container.querySelector('[data-work-entry-id="cmd-before-error"]')).toBeNull();
 
   await click(screen.button(/^Worked/));
