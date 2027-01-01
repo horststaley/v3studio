@@ -73,6 +73,7 @@ export const demo = workflow(
       design: "Is the design right?",
       naming: "Naming",
       prove: "Prove part of a pull request",
+      proofPaused: "Proof paused",
     },
   },
   Effect.fn(function* ({ kind, project, ticket: known }) {
@@ -232,6 +233,18 @@ export const demo = workflow(
         properties: ["Every season ends before the next one starts."],
         why: "",
         project: "It starts a new Aristotle project of its own.",
+        broke: true,
+        timeout: "7 days",
+      });
+    } else if (kind === "paused") {
+      yield* ticket(project, "DEMO-31", "Close the valves in order");
+      yield* loopCards.proofPaused("paused", {
+        purpose: "proof",
+        ticket: "DEMO-31",
+        why: "credits",
+        credits: "none",
+        far: "So far: 5 proved, 1 refuted and 12 still open.",
+        url: "https://example.com/valves",
         timeout: "7 days",
       });
     } else if (kind === "advised") {

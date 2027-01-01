@@ -115,6 +115,109 @@ describe("Aristotle's CLI, as the client reads it", () => {
     }),
   );
 
+  it.live("tells a paused proof, and why it paused, from an ended one", () =>
+    Effect.gen(function* () {
+      for (const [summary, scope, why] of [
+        ["Aristotle paused because your organization ran out of credits.", undefined, "credits"],
+        ["Paused.", "organization", "credits"],
+        ["Aristotle paused: you reached your monthly credit budget.", undefined, "budget"],
+        ["Paused.", "member", "budget"],
+        ["Aristotle paused at a credit check-in after using 500 credits.", undefined, "check-in"],
+        ["Paused.", undefined, null],
+      ] as const) {
+        const { config, project, task } = yield* started(
+          [
+            {
+              ...proved,
+              pauses: [
+                {
+                  looks: 4,
+                  summary,
+                  ...(scope === undefined ? {} : { scope }),
+                  properties: [{ name: "p", outcome: "in_progress" }],
+                },
+              ],
+            },
+          ],
+          { conversation: "new" },
+        );
+        const watch = aristotle.watch(config, project, task, 5000);
+        const paused = yield* watch;
+        if (paused.state !== "paused") return yield* Effect.die(`It reads as ${paused.state}`);
+        expect([summary, scope, paused.why]).toEqual([summary, scope, why]);
+        expect(paused.result.properties.map(({ name }) => name)).toEqual(["p"]);
+        // No answer goes to it, as that would set it going.
+        expect(yield* aristotle.answerWorking(config, project, task, "q-1", "So.")).toBe("paused");
+        const { updated } = paused.result;
+        expect(yield* aristotle.wentOn(config, project, task, updated)).toBe(false);
+        // The fourth look is the last that finds it paused.
+        expect(yield* aristotle.wentOn(config, project, task, updated)).toBe(false);
+        expect(yield* aristotle.wentOn(config, project, task, updated)).toBe(true);
+        expect((yield* watch).state).toBe("ended");
+      }
+    }),
+  );
+
+  it.live(
+    "tells a pause's look that fails for good from one that passes, as the next watch does",
+    () =>
+      Effect.gen(function* () {
+        for (const [code, went, known] of [
+          [2, null, "fails"],
+          [3, false, "running"],
+          [4, null, "fails"],
+          [5, null, "fails"],
+          [6, false, "running"],
+        ] as const) {
+          const { config, project, task } = yield* started(
+            [
+              {
+                ...proved,
+                pauses: [
+                  {
+                    looks: 9,
+                    summary: "Paused.",
+                    properties: [],
+                    exits: { 2: code, 3: code, 4: code },
+                  },
+                ],
+              },
+            ],
+            { conversation: "new" },
+          );
+          const watch = (seen?: boolean) =>
+            aristotle.watch(config, project, task, 5000, undefined, seen).pipe(
+              Effect.map(({ state }) => state),
+              Effect.orElseSucceed(() => "fails"),
+            );
+          expect(yield* watch()).toBe("paused");
+          expect([code, yield* aristotle.wentOn(config, project, task, null)]).toEqual([
+            code,
+            went,
+          ]);
+          expect([code, yield* watch(true)]).toEqual([code, known]);
+          // A run just started may not be there yet.
+          if (code === 4) expect(yield* watch()).toBe("running");
+        }
+      }),
+  );
+
+  it.live("says whether there are credits left, or nothing where it can't tell", () =>
+    Effect.gen(function* () {
+      for (const [credits, left] of [
+        [0, "none"],
+        [1, "some"],
+        ["out_of_credits", "none"],
+        ["low", "some"],
+        ["disabled", null],
+        ["unread", null],
+      ] as const) {
+        const { config } = yield* started([proved], { credits: [credits] });
+        expect([credits, yield* aristotle.creditsLeft(config)]).toEqual([credits, left]);
+      }
+    }),
+  );
+
   it.live("counts no proof as finished by its old reply and results once it works again", () =>
     Effect.gen(function* () {
       const questions = ["q-1", "q-2"].map((id) => ({ id, content: `${id}?` }));

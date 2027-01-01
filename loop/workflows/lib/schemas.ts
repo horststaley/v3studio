@@ -324,7 +324,7 @@ export const ProofMissing = Schema.NullOr(
       /** Aristotle never said, at the last look, what the project holds. */
       unread: Schema.Boolean,
       /** Whether the proof still worked at the last look, and its page if that gave it. */
-      stands: Schema.Literals(["working", "ended", "unknown"]),
+      stands: Schema.Literals(["working", "ended", "paused", "unknown"]),
       url: Schema.NullOr(Schema.String),
     }),
   ]),
@@ -347,8 +347,24 @@ export const ProofProgress = Schema.Struct({
 });
 export type ProofProgress = typeof ProofProgress.Type;
 
-/** What every watch keeps: how long it waited, and, since watches kept it, how long it might. */
-const watchedFor = { waited: Schema.Number, given: Schema.optional(Schema.Number) };
+/** Whether Aristotle's credits are used up; null when it didn't tell. */
+export const CreditsLeft = Schema.NullOr(Schema.Literals(["some", "none"]));
+
+/**
+ * What ended a look at a paused proof: it `went on`, credits `came` that its card didn't tell of, the
+ * owner's card about it was `answered` or ran out, or its state stays `unsaid`, as with the login gone.
+ */
+export const PauseOver = Schema.Literals(["went on", "came", "answered", "unsaid"]);
+
+/**
+ * What every watch keeps: how long it waited, and, since watches kept it, how long it might. `seen`
+ * where it saw the run paused, so that a later one which doesn't find the run is an error.
+ */
+const watchedFor = {
+  waited: Schema.Number,
+  given: Schema.optional(Schema.Number),
+  seen: Schema.optional(Schema.Literal(true)),
+};
 /** How far the proof was after a watch that didn't end it, when Aristotle said. */
 const progress = Schema.optional(ProofProgress);
 
@@ -373,6 +389,20 @@ export const ProofWatched = Schema.Union([
     progress,
   }),
   Schema.Struct({ state: Schema.Literal("ended"), result: ProofResult, ...watchedFor }),
+  /**
+   * Aristotle paused it, with what it had by then. A watch from before the owner was asked about a
+   * pause has it as `ended`, which its run goes on from.
+   */
+  Schema.Struct({
+    state: Schema.Literal("paused"),
+    result: ProofResult,
+    why: Schema.NullOr(Schema.Literals(["credits", "budget", "check-in"])),
+    /** Whether any credits were left, where Aristotle said and they can be what it waits for. */
+    credits: CreditsLeft,
+    /** Aristotle gave no properties, so the result says nothing of them. */
+    unread: Schema.optional(Schema.Literal(true)),
+    ...watchedFor,
+  }),
   /** Not looked at: another ticket's run went into the project while this one was paused. */
   Schema.Struct({ state: Schema.Literal("overtaken") }),
   Schema.Struct({
