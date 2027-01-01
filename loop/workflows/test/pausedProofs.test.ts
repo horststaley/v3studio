@@ -402,6 +402,27 @@ describe("a proof Aristotle pauses", () => {
     expect(pauseCards(ended)).toHaveLength(1);
   });
 
+  it.each([
+    ["while it waits", WAIT, [4, 6]],
+    ["while the card is open", null, [4, 4, 4, 6]],
+    ["while its properties are read again", null, [4]],
+  ])("says that the project is gone %s, also after a rate limit", async (when, choice, first) => {
+    const exits = Object.fromEntries(
+      Array.from({ length: 50 }, (_, at) => [at + 2, first[at] ?? 4]),
+    );
+    const unreadFor = when.includes("properties") ? FOR_GOOD : 0;
+    const ended = await runTicket(
+      scenario({
+        script: [pausing({ ...noCredits(FOR_GOOD), unreadFor, exits })],
+        answer: (name) =>
+          PAUSED.test(name) ? choice : name.includes("/late/") ? "Go on without it" : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("paused");
+    expect(ended.run.detail).toContain("Aristotle's CLI show exited 4");
+    expect(ended.steps.filter((step) => step.name.includes("/late/"))).toEqual([]);
+  });
+
   it("keeps the card through a single look that fails", async () => {
     let looks = 0;
     const ended = await runTicket(
