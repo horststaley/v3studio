@@ -760,14 +760,19 @@ export const orchestratorMcpQueueSendNext = (
     ? `Not delivered yet: the thread is mid-turn and will finish that turn without seeing this. If the turn is waiting for it, or it changes or informs what the turn is doing (a go-ahead, a release, an answer, a contract, a correction), call \`t3_queue\` with ${JSON.stringify({ action: "promote_to_steer", ...promote })} now. Leave it queued only if it is separate, later work. Omit \`mode\` on your next message, so a running turn sees it, unless that one is later work too.`
     : "The thread was idle, so this started at once and `queue` had no effect. Omit `mode` on your next message, unless it is later work: `queue` hides it from a running turn until that turn ends.";
 
+/** What a sender is told of a message that waits for a project's dispatcher to wake. */
+export const ORCHESTRATOR_MCP_WAITING_SEND_NEXT =
+  "Kept in the dispatcher's chat: it reads this with its next wake, within about two minutes, or later if it is at work or has had its messages for the hour. It started no run, so don't wait for one or send it again.";
+
 export const OrchestratorMcpThreadSendResult = Schema.Struct({
   threadId: ThreadId,
   link: Schema.optional(Schema.String),
   messageId: MessageId,
-  runId: RunId,
+  /** Absent with `waiting`, which starts no run. */
+  runId: Schema.optional(RunId),
   taskId: Schema.optional(NodeId),
   status: OrchestrationV2RunStatus,
-  delivery: Schema.Literals(["started", "queued", "steered", "restarted"]),
+  delivery: Schema.Literals(["started", "queued", "steered", "restarted", "waiting"]),
   /** With `steered`: whether the provider has read the message yet. */
   read: Schema.optional(Schema.Boolean),
   next: Schema.optional(Schema.String),

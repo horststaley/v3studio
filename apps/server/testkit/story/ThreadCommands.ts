@@ -124,6 +124,8 @@ interface SendOptions {
   readonly notification?: OrchestrationV2Notification;
   readonly explicitQueue?: true;
   readonly outputSchema?: OrchestrationV2Run["outputSchema"];
+  /** The owner wrote it in an app they signed in to, as the server marks it. */
+  readonly fromSignedInApp?: true;
 }
 
 const dispatchMessage = (
@@ -153,6 +155,7 @@ const dispatchMessage = (
   ...(options.notification === undefined ? {} : { notification: options.notification }),
   ...(options.explicitQueue === undefined ? {} : { explicitQueue: options.explicitQueue }),
   ...(options.outputSchema === undefined ? {} : { outputSchema: options.outputSchema }),
+  ...(options.fromSignedInApp === undefined ? {} : { fromSignedInApp: true }),
   dispatchMode,
   createdBy: options.createdBy ?? "user",
   creationSource: options.creationSource ?? "web",
@@ -217,7 +220,7 @@ export const Thread = {
       ),
   }),
 
-  continue: (threadId: ThreadId): CommandBuilder => ({
+  continue: (threadId: ThreadId, options: SendOptions = {}): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "resume last interrupted or failed run",
     threadId,
@@ -228,7 +231,7 @@ export const Thread = {
         `Thread.continue: ${tid} has no interrupted or failed run`,
       );
       return {
-        ...dispatchMessage(ctx, tid, "continue", "", { type: "start_immediately" }, {}),
+        ...dispatchMessage(ctx, tid, "continue", "", { type: "start_immediately" }, options),
         manualContinuationOfRunId: source.id,
       };
     }),

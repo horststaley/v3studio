@@ -1416,7 +1416,8 @@ const threadSendCommand = Command.make("send", {
             },
             OrchestratorMcpThreadSendResult,
           );
-          if (flags.wait) {
+          // A project's dispatcher reads it when it next wakes: no run answers it, to wait for.
+          if (flags.wait && sent.runId !== undefined) {
             return yield* finishRun(tools, {
               threadId,
               runId: sent.runId,
@@ -1426,7 +1427,13 @@ const threadSendCommand = Command.make("send", {
           }
           yield* flags.json
             ? printJson(sent)
-            : Console.log(sent.delivery === "queued" ? "Queued." : "Sent.");
+            : Console.log(
+                sent.delivery === "waiting"
+                  ? "Kept: the dispatcher reads it when it next wakes."
+                  : sent.delivery === "queued"
+                    ? "Queued."
+                    : "Sent.",
+              );
         }),
       );
     }).pipe(reportThreadErrors),

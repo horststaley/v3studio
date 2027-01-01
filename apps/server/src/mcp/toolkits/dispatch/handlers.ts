@@ -353,7 +353,7 @@ const message = Effect.fn("dispatch.message")(function* (
               () => Effect.succeed(null),
             ),
           );
-        if (reply === null) return false;
+        if (reply === null || reply.runId === undefined) return false;
         if (reply.delivery === "steered") return true;
         begun = true;
         yield* orchestrator.interruptThread(scope, { threadId, runId: reply.runId }).pipe(
