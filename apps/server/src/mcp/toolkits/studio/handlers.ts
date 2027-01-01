@@ -24,7 +24,7 @@ const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
 const refused = (error: Workflows.WorkflowError | StudioError) => invalid(error.message);
 
-/** The Studio chat's own thread, which is the only caller there is. */
+/** The calling thread, which has the role `studio`: of the loop's workflows only the Studio chat's give it. */
 const studioThread = Effect.gen(function* () {
   const { thread } = yield* McpInvocationContext.McpInvocationContext;
   return thread?.workflowRole === "studio"
