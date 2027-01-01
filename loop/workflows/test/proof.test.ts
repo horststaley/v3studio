@@ -1735,6 +1735,9 @@ describe("proving a PR with Aristotle", () => {
       expect(merge(ended)).toContain(
         "No proof: Aristotle had no credits left, and the first send may have reached Aristotle.",
       );
+      expect(result(ended, "proof/1/again")?.outcome).toBe(
+        "The second send didn't start it: Aristotle had no credits left",
+      );
       expect(result(ended, "proof/1/again")?.points).toContain(
         "The first send may still have started it, and used credits.",
       );

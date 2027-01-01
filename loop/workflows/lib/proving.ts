@@ -485,7 +485,7 @@ const noteStart = (
   offer: proof.Offered,
   plan: Plan,
   started: typeof ProofStarted.Type,
-  { settled, again }: { readonly settled: boolean; readonly again: boolean },
+  { settled, again }: proof.Try,
 ) => {
   const never = Effect.suspend(() => {
     const why = whyNot(started) ?? "it was refused before it started, and its step says why";
@@ -1361,7 +1361,7 @@ const runs = Effect.fn("runs")(function* (
     ...rows,
     ...(FOLDS ? { section: proof.provingSection(offer.files, purpose) } : {}),
   };
-  const asks = (as: { readonly settled: boolean; readonly again: boolean }) => ({
+  const asks = (as: proof.Try) => ({
     ...inProof,
     task: proof.proveTask(offer, purpose),
     outcome: proof.startedOutcome(offer.files, purpose, as),
@@ -1369,24 +1369,26 @@ const runs = Effect.fn("runs")(function* (
   /** One try to start it or to find it started, as its step keeps it. */
   const starting = <E, R>(
     to: Plan,
-    as: { readonly settled: boolean; readonly again: boolean },
+    as: proof.Try,
     start: Effect.Effect<aristotle.Started | { readonly state: "changed" }, E, R>,
   ) => Effect.tap(begun(start), (started) => noteStart(ctx, job, offer, to, started, as));
   /** Sends it, and if Aristotle doesn't show that it started, looks again for some minutes. */
   const startStep = Effect.fn("startStep")(function* (stepName: string, to: Plan, again = false) {
     // A new project, or a continued one's prompt, can take a few minutes to show on Aristotle.
     const looks = to.kind === "continue" && to.named !== undefined ? 0 : LOOKS;
+    const first: proof.Try = { settled: looks === 0, again };
     let started = yield* step(
       stepName,
       {
         returns: ProofStarted,
-        label: { title: "Sending it to Aristotle", ...asks({ settled: looks === 0, again }) },
+        label: { title: "Sending it to Aristotle", ...asks(first) },
       },
-      starting(to, { settled: looks === 0, again }, send(ctx, stepName, job, offer, changed, to)),
+      starting(to, first, send(ctx, stepName, job, offer, changed, to)),
     );
     const said = "said" in started ? started.said : undefined;
     const open = () => started.state === "unknown" || started.state === "absent";
     for (let look = 1; look <= looks && open(); look++) {
+      const as: proof.Try = { settled: look === looks, again };
       yield* sleep(`${stepName}/look/${look}/wait`, pause(LOOK_WAIT), {
         label: { title: "Waiting before looking again", ...inProof, ...kept },
       });
@@ -1394,14 +1396,11 @@ const runs = Effect.fn("runs")(function* (
         `${stepName}/look/${look}`,
         {
           returns: ProofStarted,
-          label: {
-            title: "Looking for it on Aristotle",
-            ...asks({ settled: look === looks, again }),
-          },
+          label: { title: "Looking for it on Aristotle", ...asks(as) },
         },
         starting(
           to,
-          { settled: look === looks, again },
+          as,
           Effect.map(lookFor(ctx, job, stepName, to), (found) => withSaid(found, said)),
         ),
       );
@@ -1492,18 +1491,16 @@ const runs = Effect.fn("runs")(function* (
     if (!again) return { kind: "failed", why } satisfies Came;
     if (started.state === "absent") {
       // The owner may take a while: one that showed up meanwhile is this proof.
+      const as: proof.Try = { settled: true, again: false };
       started = yield* step(
         nth("absent/look"),
         {
           returns: ProofStarted,
-          label: {
-            title: "Looking for it on Aristotle once more",
-            ...asks({ settled: true, again: false }),
-          },
+          label: { title: "Looking for it on Aristotle once more", ...asks(as) },
         },
         starting(
           plan,
-          { settled: true, again: false },
+          as,
           Effect.map(lookFor(ctx, job, startName, plan), (found) => withSaid(found, tried.said)),
         ),
       );

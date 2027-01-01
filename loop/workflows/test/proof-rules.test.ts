@@ -713,7 +713,7 @@ describe("how a proof reads in the Workflows tab", () => {
     const first = "The first send may still have started it, and used credits.";
     expect(says(true, false)).toEqual([never, "Nothing ran, so it used no credits."]);
     expect(says(true, true)).toEqual([
-      never,
+      "Aristotle has no project of the second send, which didn't start it",
       "Nothing ran this time, so it used no credits.",
       first,
     ]);

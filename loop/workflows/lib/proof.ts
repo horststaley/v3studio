@@ -767,15 +767,20 @@ export const shortOf = (short: Short) =>
     : "Aristotle had no credits left";
 
 /**
+ * One try to start a proof, or to find it started: `settled` when nothing looks for it after this,
+ * and `again` for a second send, as the first may have started it.
+ */
+export interface Try {
+  readonly settled: boolean;
+  readonly again: boolean;
+}
+
+/**
  * Whether and how a proof started. A `refused` one surely sent nothing. One that is `absent` may
- * still show, until the last look for it, `settled`. Of one sent `again`, the first may have started.
+ * still show until the try is `settled`.
  */
 export const startedOutcome =
-  (
-    files: ReadonlyArray<string>,
-    purpose: Purpose,
-    { settled, again }: { readonly settled: boolean; readonly again: boolean },
-  ) =>
+  (files: ReadonlyArray<string>, purpose: Purpose, { settled, again }: Try) =>
   (
     started:
       | {
@@ -793,6 +798,8 @@ export const startedOutcome =
   ) => {
     const never = started.state === "absent" && settled;
     const first = again ? ["The first send may still have started it, and used credits."] : [];
+    const short =
+      "short" in started && started.short !== undefined ? `: ${shortOf(started.short)}` : "";
     return started.state === "changed"
       ? "Nothing sent: the Aristotle project changed since it was looked at, so it's looked at again"
       : started.state === "started"
@@ -804,12 +811,14 @@ export const startedOutcome =
           : `Aristotle started the ${NOUN[purpose]} of ${filesLine(files)}`
         : started.state === "refused"
           ? {
-              text: `Aristotle didn't start it${started.short === undefined ? "" : `: ${shortOf(started.short)}`}`,
+              text: `${again ? "The second send" : "Aristotle"} didn't start it${short}`,
               points: [started.why, "Nothing was sent this time, so it used no credits.", ...first],
             }
           : {
               text: never
-                ? `Aristotle has no such project, so it didn't start${started.short === undefined ? "" : `: ${shortOf(started.short)}`}`
+                ? again
+                  ? `Aristotle has no project of the second send, which didn't start it${short}`
+                  : `Aristotle has no such project, so it didn't start${short}`
                 : started.state === "absent"
                   ? "Aristotle doesn't show it yet, so it's looked for again"
                   : "Aristotle doesn't show whether it started",
