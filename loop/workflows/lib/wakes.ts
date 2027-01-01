@@ -173,6 +173,8 @@ export const Watched = Schema.Struct({
       n: Schema.Number,
       from: Schema.Number,
       upTo: Schema.Number,
+      /** While its message goes into the thread, and after: a run cancelled then has told it. */
+      sending: Schema.optional(Schema.Boolean),
     }),
   ),
 });
@@ -490,6 +492,12 @@ export const takenBy = (state: Watched, run: string, n: number): ReadonlyArray<W
     .filter(({ seq }) => seq > batch.from && seq <= batch.upTo)
     .map(({ event }) => event);
 };
+
+/** `state` with batch `n` of run `run` on its way into the thread, or, tried in vain, not. */
+export const sends = (state: Watched, run: string, n: number, sending: boolean): Watched =>
+  state.batch?.run === run && state.batch.n === n
+    ? { ...state, batch: { ...state.batch, sending } }
+    : state;
 
 /** The most wakes an hour the settings allow, so the times kept of the last ones are enough. */
 const WAKES_KEPT = 60;

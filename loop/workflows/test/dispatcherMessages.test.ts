@@ -216,6 +216,53 @@ describe("a message from another agent", () => {
     expect(told[1]?.runId).not.toBe(told[0]?.runId);
   });
 
+  it.each(["turned off", "cancelled by hand"])(
+    "isn't told again by the next run, after a wake cut off as its run was %s",
+    async (how) => {
+      const on = { runs: 1, wakes: 6 };
+      const w = world(on, { endless: new Set(["wake/2/0"]) });
+      await w.run(
+        Effect.gen(function* () {
+          yield* w.migrate;
+          yield* w.serve(
+            Effect.gen(function* () {
+              const workflows = yield* Workflows.Workflows;
+              yield* w.watch;
+              yield* w.restsAt("events/2");
+              yield* w.store(`${WAITING}m1`, kept("Look at the cart."));
+              yield* w.watch;
+              yield* w.restsAt("agent wake/2/0");
+              expect(yield* waiting).toEqual(["m1"]);
+              if (how === "turned off") return;
+              yield* workflows.cancel((yield* w.dispatcherRun)?.runId ?? "", "Stopped by hand");
+            }),
+          );
+          if (how === "turned off") {
+            w.write(undefined);
+            yield* w.serve(w.watch);
+            w.write(on);
+          }
+          yield* w.serve(
+            Effect.gen(function* () {
+              yield* w.watch;
+              yield* w.restsAt("events/1");
+              expect(yield* waiting).toEqual([]);
+              // What comes next is told by the new run, alone.
+              yield* w.store(`${WAITING}m2`, kept("Look at the till."));
+              yield* w.watch;
+              yield* w.restsAt("events/2");
+              expect(yield* waiting).toEqual([]);
+            }),
+          );
+        }),
+      );
+      const told = (text: string) =>
+        w.turns.filter((turn) => turn.prompt.includes(text)).map((turn) => turn.step);
+      expect(told("Look at the cart.")).toEqual(["wake/2/0"]);
+      expect(told("Look at the till.")).toEqual(["wake/1/0"]);
+    },
+  );
+
   it("counts to the hour's wakes, as other news does", async () => {
     // The first brief and the first wake are the hour's two.
     const w = world({ runs: 1, wakes: 2 });

@@ -47,7 +47,7 @@ const Waiting = Schema.Struct({
   at: Schema.String,
   from: Schema.Struct({
     kind: Schema.Literals(["thread", "schedule", "guest", "program"]),
-    /** The sending thread's title; null for any other sender, or when it can't be read. */
+    /** The sending thread's title or the guest's name; null for any other, or one not read. */
     title: Schema.NullOr(Schema.String),
   }),
   text: Schema.String,

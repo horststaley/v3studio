@@ -23,6 +23,14 @@ import { agentMessageId } from "../src/workflows/WorkflowAgents.ts";
 import type { StoryOptions } from "../testkit/story/Runner.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
+/** As the owner writes in a dispatcher's chat: any other message waits there for its next wake. */
+const OWNERS = { fromSignedInApp: true } as const;
+const ownerSends = (
+  thread: ThreadId,
+  text: string,
+  options: Parameters<typeof Thread.send>[2] = {},
+) => Thread.send(thread, text, { ...options, ...OWNERS });
+
 describe("Spec: Provider turn startup", () => {
   const story = Story.make({
     name: "provider-turn-start",
@@ -105,7 +113,7 @@ describe("Spec: Provider turn startup", () => {
         Story.when(Thread.updateMetadata(thread, { worktreePath: cwd })),
         Story.when(Thread.continue(thread)),
         Story.rejected("OrchestratorDispatchError", /can no longer be resumed/),
-        Story.when(Thread.send(thread, "How is it going?")),
+        Story.when(ownerSends(thread, "How is it going?")),
         Story.turnStarts(thread, /^(?![\s\S]*2 runs ended)[\s\S]*How is it going\?$/),
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -391,7 +399,7 @@ describe("Spec: Provider turn startup", () => {
 
         // The owner writes first: the wake they see unread is not told here, as it is sent again.
         Story.advance("5 minutes"),
-        Story.when(Thread.send(thread, "How is it going?")),
+        Story.when(ownerSends(thread, "How is it going?")),
         Story.turnStarts(thread, /^(?![\s\S]*2 runs ended)[\s\S]*How is it going\?$/),
         Story.emit(Provider.turnCompleted(thread)),
         Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/2"))),
@@ -420,7 +428,7 @@ describe("Spec: Provider turn startup", () => {
         const { codex, claude } = switchStory.providers;
         return switchStory(
           Story.when(stepThread(thread, "dispatcher")),
-          Story.when(Thread.send(thread, "Ship the parser first")),
+          Story.when(ownerSends(thread, "Ship the parser first")),
           Story.turnStarts(thread, "Ship the parser first", { provider: codex }),
           Story.emit(Provider.turnCompleted(thread)),
           Story.advance("1 minute"),
@@ -429,7 +437,7 @@ describe("Spec: Provider turn startup", () => {
           Story.runs(thread, ["completed", "failed"]),
           Story.advance("4 minutes"),
           Story.when(Thread.switchProvider(thread, claudeModel)),
-          Story.when(Thread.send(thread, "How is it going?")),
+          Story.when(ownerSends(thread, "How is it going?")),
           Story.turnStarts(thread, untold("Ship the parser first[\\s\\S]*How is it going\\?"), {
             provider: claude,
             model: claudeModel.model,
@@ -443,13 +451,13 @@ describe("Spec: Provider turn startup", () => {
         const { codex, claude } = switchStory.providers;
         return switchStory(
           Story.when(stepThread(thread, "dispatcher")),
-          Story.when(Thread.send(thread, "Ship the parser first")),
+          Story.when(ownerSends(thread, "Ship the parser first")),
           Story.turnStarts(thread, "Ship the parser first", { provider: codex }),
           Story.emit(Provider.turnCompleted(thread)),
           Story.advance("1 minute"),
           Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/1"))),
           Story.advance("1 minute"),
-          Story.when(Thread.send(thread, "How is it going?", { modelSelection: claudeModel })),
+          Story.when(ownerSends(thread, "How is it going?", { modelSelection: claudeModel })),
           Story.runs(thread, ["completed", "starting", "queued"]),
           Story.advance("15 minutes"),
           Story.turnStarts(thread, untold("Ship the parser first[\\s\\S]*How is it going\\?"), {
@@ -465,7 +473,7 @@ describe("Spec: Provider turn startup", () => {
         const { codex, claude } = switchStory.providers;
         return switchStory(
           Story.when(stepThread(thread, "dispatcher")),
-          Story.when(Thread.send(thread, "Ship the parser first")),
+          Story.when(ownerSends(thread, "Ship the parser first")),
           Story.turnStarts(thread, "Ship the parser first", { provider: codex }),
           Story.emit(Provider.turnCompleted(thread)),
           Story.advance("1 minute"),
@@ -473,9 +481,11 @@ describe("Spec: Provider turn startup", () => {
           Story.advance("15 minutes"),
           Story.runs(thread, ["completed", "failed"]),
           Story.advance("1 minute"),
-          Story.when(Thread.send(thread, "How is it going?")),
+          Story.when(ownerSends(thread, "How is it going?")),
           Story.turnStarts(thread, untold("How is it going\\?"), { provider: codex }),
-          Story.when(Thread.restart(thread, "Go on here", { modelSelection: claudeModel })),
+          Story.when(
+            Thread.restart(thread, "Go on here", { modelSelection: claudeModel, ...OWNERS }),
+          ),
           Story.turnInterrupts(thread),
           Story.call(codex.unloadThread, { threadId: thread }),
           Story.succeed(codex.unloadThread),
@@ -494,7 +504,7 @@ describe("Spec: Provider turn startup", () => {
           const { codex, claude } = switchStory.providers;
           return switchStory(
             Story.when(stepThread(thread, "dispatcher")),
-            Story.when(Thread.send(thread, "Ship the parser first")),
+            Story.when(ownerSends(thread, "Ship the parser first")),
             Story.turnStarts(thread, "Ship the parser first", { provider: codex }),
             Story.emit(Provider.turnCompleted(thread)),
             Story.advance("1 minute"),
@@ -506,7 +516,7 @@ describe("Spec: Provider turn startup", () => {
             Story.advance("15 minutes"),
             Story.runs(thread, ["completed", "failed"]),
             Story.advance("3 minutes"),
-            Story.when(Thread.send(thread, "How is it going?")),
+            Story.when(ownerSends(thread, "How is it going?")),
             Story.turnStarts(thread, untold("Ship the parser first[\\s\\S]*How is it going\\?"), {
               provider: claude,
               model: claudeModel.model,
@@ -532,7 +542,7 @@ describe("Spec: Provider turn startup", () => {
         Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/1"))),
         Story.advance("20 minutes"),
         Story.runs(thread, ["failed"]),
-        Story.when(Thread.send(thread, "How is it going?")),
+        Story.when(ownerSends(thread, "How is it going?")),
         Story.turnStarts(thread, /2 runs ended[\s\S]*How is it going\?$/),
       );
     });
@@ -563,7 +573,7 @@ describe("Spec: Provider turn startup", () => {
         Story.runs(thread, ["cancelled"]),
         Story.projection(thread, ({ runs }) => assert.isTrue(runs[0]?.promptNeverSent)),
         Story.advance("5 minutes"),
-        Story.when(Thread.send(thread, "How is it going?")),
+        Story.when(ownerSends(thread, "How is it going?")),
         Story.turnStarts(thread, /^(?![\s\S]*2 runs ended)[\s\S]*How is it going\?$/),
       );
     });
@@ -593,11 +603,11 @@ describe("Spec: Provider turn startup", () => {
       const thread = Thread.ref("owner-gives-up");
       return signIn(20)(
         Story.when(stepThread(thread, "dispatcher")),
-        Story.when(Thread.send(thread, "Ship the parser first")),
+        Story.when(ownerSends(thread, "Ship the parser first")),
         Story.advance("15 minutes"),
         Story.runs(thread, ["failed"]),
         Story.advance("5 minutes"),
-        Story.when(Thread.send(thread, "Did you see that?")),
+        Story.when(ownerSends(thread, "Did you see that?")),
         Story.turnStarts(thread, /Ship the parser first[\s\S]*Did you see that\?$/),
       );
     });
@@ -608,7 +618,7 @@ describe("Spec: Provider turn startup", () => {
         Story.when(stepThread(thread, "dispatcher")),
         Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/1"))),
         Story.advance("1 minute"),
-        Story.when(Thread.send(thread, "How is it going?")),
+        Story.when(ownerSends(thread, "How is it going?")),
         Story.runs(thread, ["starting", "queued"]),
         Story.advance("4 minutes"),
         Story.turnStarts(thread, "2 runs ended"),
@@ -624,7 +634,7 @@ describe("Spec: Provider turn startup", () => {
         Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/1"))),
         Story.turnStarts(thread, "2 runs ended"),
         Story.advance("1 minute"),
-        Story.when(Thread.restart(thread, "Look at the parser first")),
+        Story.when(Thread.restart(thread, "Look at the parser first", OWNERS)),
         Story.turnInterrupts(thread),
         Story.advance("15 minutes"),
         Story.runs(thread, ["failed"]),

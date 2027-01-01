@@ -255,6 +255,8 @@ export interface EventSinkV2Shape {
     readonly cancelUnsettledEffects?: EffectCancellation;
     /** Like writeWithEffects' updateDelegatedCompletionOnly, for this run's run.updated only. */
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
+    /** An item of no run that is news: it goes after the newest run's items, not before them all. */
+    readonly newsTurnItemId?: OrchestrationV2TurnItem["id"];
     /** Written in the same transaction, only when this call commits the command. */
     readonly alongside?: Effect.Effect<void>;
   }) => Effect.Effect<
@@ -712,6 +714,7 @@ const layerBase: Layer.Layer<
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
       keepStoredContextUsage = false,
+      newsTurnItemId?: OrchestrationV2TurnItem["id"],
     ) => {
       const runOrdinals = new Map(
         events.flatMap((event) =>
@@ -733,6 +736,7 @@ const layerBase: Layer.Layer<
               event.payload,
               event.payload.runId === null ? undefined : runOrdinals.get(event.payload.runId),
               event.payload.id === moveTurnItemToEnd,
+              event.payload.id === newsTurnItemId,
             );
             return { ...event, payload };
           }),
@@ -1434,6 +1438,9 @@ const layerBase: Layer.Layer<
             runId === undefined
               ? events
               : yield* updateDelegatedCompletionOnly(events, (id) => id === runId),
+            undefined,
+            false,
+            input.newsTurnItemId,
           );
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,

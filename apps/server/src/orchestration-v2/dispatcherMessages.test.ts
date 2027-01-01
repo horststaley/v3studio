@@ -1,24 +1,33 @@
 // What others than the owner write in a project's dispatcher's chat, on the server's side: each
 // waits for the loop's next wake. `loop/workflows/test/dispatcherMessages.test.ts` has the wake.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
   EventId,
+  GuestMessageId,
+  GuestShareId,
   MessageId,
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import { applyOrchestrationV2ProjectionEvent } from "../../../../packages/client-runtime/src/state/orchestrationV2Projection.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ownerTurnOf } from "../workflows/http.ts";
 import { KeyValues, layerKeyValues } from "../workflows/stepServices.ts";
@@ -29,6 +38,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 
 const projectId = ProjectId.make("project-1");
 const dispatcher = ThreadId.make("thread-dispatcher");
@@ -64,6 +74,11 @@ const layer = Effect.sync(() => {
     Layer.provideMerge(NodeCrypto.layer),
   );
 }).pipe(Layer.unwrap);
+
+/** What a send with files needs besides. */
+const layerIntake = ServerConfig.layerTest(process.cwd(), { prefix: "dispatcher-messages-" }).pipe(
+  Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+);
 
 /** The loop's settings with the project's dispatcher on, as saved in the app. */
 const turnOn = Effect.gen(function* () {
@@ -288,6 +303,104 @@ describe("a message in a dispatcher's chat", () => {
       expect(after.waiting).toHaveLength(5);
       expect(yield* ownerTurnOf(threads, dispatcher)).toBe(true);
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("comes last in a chat with a history, also one an app has loaded only in part", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* turnOn;
+      yield* createThread(dispatcher, "dispatcher");
+      for (const id of ["owner-1", "owner-2"]) {
+        yield* write(id, { fromSignedInApp: true });
+        const run = (yield* orchestrator.getThreadProjection(dispatcher)).runs.at(-1)!;
+        const now = yield* DateTime.now;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`${id}:done`),
+              type: "run.updated",
+              threadId: dispatcher,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+      }
+      const before = yield* orchestrator.getThreadProjection(dispatcher);
+      const { storedEvents } = yield* write("m1");
+      yield* write("m2");
+      // The next turn comes after both.
+      yield* write("wake", { createdBy: "system", creationSource: "server" });
+      const after = yield* orchestrator.getThreadProjection(dispatcher);
+      const order = ["owner-1", "owner-2", "m1", "m2", "wake"];
+      expect(after.messages.map(({ id }) => id)).toEqual(order);
+      expect(
+        after.visibleTurnItems.flatMap(({ item }) =>
+          item.type === "user_message" ? [item.messageId] : [],
+        ),
+      ).toEqual(order);
+
+      // An app with only the newest rows takes an older place for history it hasn't loaded.
+      const live = storedEvents.reduce<OrchestrationV2ThreadProjection>(
+        (shown, { event }) =>
+          applyOrchestrationV2ProjectionEvent(shown, event, {
+            partialTimeline: true,
+            latestLocalTurnOrdinal: Math.max(...before.turnItems.map((item) => item.ordinal)),
+          }) ?? shown,
+        { ...before, visibleTurnItems: before.visibleTurnItems.slice(-1) },
+      );
+      expect(live.visibleTurnItems.at(-1)?.item).toMatchObject({ messageId: "m1" });
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps a guest's own words and name for the wake, not the owner's wrapper", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* turnOn;
+      yield* createThread(dispatcher, "dispatcher");
+      const shareId = GuestShareId.make("share-1");
+      const guestMessageId = GuestMessageId.make("guest-1");
+      const share = { threadId: dispatcher, shareId };
+      const expiresAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 24 }));
+      for (const command of [
+        { ...share, type: "thread.guest-share.open", host: "env.t3.test", expiresAt },
+        { ...share, type: "thread.guest-share.redeem", guestName: "Robin" },
+        { ...share, type: "thread.guest-message.submit", guestMessageId, text: "Is it done?" },
+      ] as const) {
+        yield* orchestrator.dispatch({ ...command, commandId: CommandId.make(command.type) });
+      }
+      yield* write("m1", { guestMessageId });
+      const { messages } = yield* orchestrator.getThreadProjection(dispatcher);
+      expect(messages[0]?.text).toContain("sent by the owner");
+      expect((yield* chat()).waiting).toMatchObject([
+        { from: { kind: "guest", title: "Robin" }, text: "Is it done?" },
+      ]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("is the same message when a send with files is tried again", () =>
+    Effect.gen(function* () {
+      yield* turnOn;
+      yield* createThread(dispatcher, "dispatcher");
+      const send = yield* ThreadMessageIntake.makeAttachmentSender;
+      const sent = send({
+        retryable: true,
+        projectId,
+        threadId: dispatcher,
+        commandId: CommandId.make("send:m1"),
+        messageId: MessageId.make("m1"),
+        text: "The pictures",
+        attachments: [],
+        mode: "auto",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      expect((yield* sent).run).toBeNull();
+      expect((yield* sent).run).toBeNull();
+      expect((yield* chat()).waiting).toHaveLength(1);
+    }).pipe(Effect.provide(layer.pipe(Layer.provideMerge(layerIntake)))),
   );
 
   it.effect("is refused at once while the dispatcher is off, and nothing waits", () =>

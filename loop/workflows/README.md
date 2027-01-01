@@ -785,8 +785,9 @@ A message in the dispatcher's chat from anyone but you in a signed-in app (an ag
 token, a schedule or a guest) wakes it too, within the same look and the same hourly limit, quoted
 as information and never as your word. The server keeps each under
 `dispatcher-messages/<project id>/` in the write that puts it in the chat, and the wake that tells
-it removes it as it counts as sent, so each is told once. With the dispatcher off the sender is
-refused at once, and nothing waits.
+it removes it as it counts as sent, so each is told once. A wake cut off because its run was
+cancelled, as when you turn the dispatcher off, counts as sent, as a turn you stop does. With the
+dispatcher off the sender is refused at once, and nothing waits.
 
 A round's reviews are one event, which the run queues itself (`told/<round>`, by `reviewsIn` in
 `lib/tellDispatcher.ts`) once the round's reviews are done and the PR is read again: a round whose head was

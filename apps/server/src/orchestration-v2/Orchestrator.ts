@@ -478,6 +478,11 @@ export class OrchestratorSteerBlockedByQuestionError extends Schema.TaggedError<
   }
 }
 
+/** What commits with a message that waits for a dispatcher's wake. */
+type WaitingMessageCommit = Required<
+  Pick<Parameters<EventSinkV2["Service"]["commitCommand"]>[0], "newsTurnItemId" | "alongside">
+>;
+
 /** A message only a wake can bring to a project's dispatcher, which has none while it is off. */
 export class OrchestratorDispatcherOffError extends Schema.TaggedError<OrchestratorDispatcherOffError>()(
   "OrchestratorDispatcherOffError",
@@ -9157,7 +9162,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * Puts a message in a dispatcher's chat with no turn, which its box would refuse to start for, and
-   * returns the write that has the loop's next wake tell it.
+   * returns what commits with it: its place, and the write that has the loop's next wake tell it.
    */
   const keepForDispatcher = Effect.fn("Orchestrator.keepForDispatcher")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
@@ -9214,6 +9219,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.context ? { context: command.context } : {}),
       updatedAt: now,
     };
+    const turnItemId = idAllocator.derive.userTurnItem({ messageId: command.messageId });
     const emitEvent = emit(events, command);
     yield* emitEvent({
       type: "message.updated",
@@ -9233,7 +9239,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: {
         ...shared,
-        id: idAllocator.derive.userTurnItem({ messageId: command.messageId }),
+        id: turnItemId,
         type: "user_message",
         messageId: command.messageId,
         inputIntent: "turn_start",
@@ -9248,19 +9254,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         completedAt: now,
       },
     });
-    return dispatcherMessages.keep(thread.projectId, command.messageId, {
+    const guest = command.context?.guest;
+    const keep = dispatcherMessages.keep(thread.projectId, command.messageId, {
       at: DateTime.formatIso(now),
       from:
-        command.context?.guest !== undefined
-          ? { kind: "guest", title: null }
+        guest !== undefined
+          ? { kind: "guest", title: guest.name }
           : command.scheduledTaskId !== undefined
             ? { kind: "schedule", title: null }
             : command.senderThreadId !== undefined || command.linkedSender !== undefined
               ? { kind: "thread", title: sender?.title ?? command.linkedSender?.title ?? null }
               : { kind: "program", title: null },
-      text: command.text,
+      // The chat's text of a guest's message says it comes from the owner, which the wake must not.
+      text: guest?.text ?? command.text,
       files: command.attachments.length,
     });
+    return { newsTurnItemId: turnItemId, alongside: keep };
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
@@ -20042,7 +20051,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       };
       readonly updateDelegatedCompletionOnlyRunId?: RunId;
       readonly startsQueuedRun?: boolean;
-      readonly alongside?: Effect.Effect<void>;
+      readonly waiting?: WaitingMessageCommit;
     },
     OrchestratorV2Error
   > {
@@ -20063,7 +20072,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       | undefined;
     let updateDelegatedCompletionOnlyRunId: RunId | undefined;
     const startsQueuedRun = yield* Ref.make(false);
-    let alongside: Effect.Effect<void> | undefined;
+    let waiting: WaitingMessageCommit | undefined;
     switch (command.type) {
       case "thread.create": {
         yield* dispatchThreadCreate(command, events);
@@ -20443,7 +20452,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 context: { version: 1 as const, records: [], guest: guestSend.guest },
               };
         if (DispatcherMessages.waitsForWake(thread, dispatched)) {
-          alongside = yield* keepForDispatcher(dispatched, thread, events);
+          waiting = yield* keepForDispatcher(dispatched, thread, events);
           break;
         }
         cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects);
@@ -20702,7 +20711,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { updateDelegatedCompletionOnlyRunId }),
       startsQueuedRun: yield* Ref.get(startsQueuedRun),
-      ...(alongside === undefined ? {} : { alongside }),
+      ...(waiting === undefined ? {} : { waiting }),
     };
   });
 
@@ -21046,7 +21055,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(plan.updateDelegatedCompletionOnlyRunId === undefined
           ? {}
           : { updateDelegatedCompletionOnlyRunId: plan.updateDelegatedCompletionOnlyRunId }),
-        ...(plan.alongside === undefined ? {} : { alongside: plan.alongside }),
+        ...plan.waiting,
       })
       .pipe(
         Effect.mapError(

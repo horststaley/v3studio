@@ -60,7 +60,7 @@ describe("waking a project's dispatcher", () => {
     const kept = new Map([
       ["m1", message("thread", 'Studio "help"', 2)],
       ["m2", message("schedule", null)],
-      ["m3", message("guest", null, 1)],
+      ["m3", message("guest", "Robin", 1)],
     ]);
     const first = look(undefined, kept);
     const events = first.state.queue.map(({ event }) => event);
@@ -76,7 +76,7 @@ describe("waking a project's dispatcher", () => {
     for (const said of [
       `1. The agent of another thread, "Studio \\"help\\"", wrote in your chat: "Ship it", with 2 files, which the chat shows the owner${end}`,
       `2. A scheduled task wrote in your chat: "Ship it"${end}`,
-      `3. A guest wrote in your chat: "Ship it", with 1 file, which the chat shows the owner${end}`,
+      `3. A guest, "Robin", wrote in your chat: "Ship it", with 1 file, which the chat shows the owner${end}`,
     ]) {
       expect(text).toContain(said);
     }

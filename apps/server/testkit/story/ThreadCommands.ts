@@ -124,6 +124,8 @@ interface SendOptions {
   readonly notification?: OrchestrationV2Notification;
   readonly explicitQueue?: true;
   readonly outputSchema?: OrchestrationV2Run["outputSchema"];
+  /** The owner wrote it in an app they signed in to, as the server marks it. */
+  readonly fromSignedInApp?: true;
 }
 
 const dispatchMessage = (
@@ -153,6 +155,7 @@ const dispatchMessage = (
   ...(options.notification === undefined ? {} : { notification: options.notification }),
   ...(options.explicitQueue === undefined ? {} : { explicitQueue: options.explicitQueue }),
   ...(options.outputSchema === undefined ? {} : { outputSchema: options.outputSchema }),
+  ...(options.fromSignedInApp === undefined ? {} : { fromSignedInApp: true }),
   dispatchMode,
   createdBy: options.createdBy ?? "user",
   creationSource: options.creationSource ?? "web",
