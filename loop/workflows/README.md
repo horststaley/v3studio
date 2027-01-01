@@ -567,9 +567,10 @@ asks Aristotle with the loop's login, on the server. So the key reaches no box, 
 project, and nothing there is started, answered or stopped. A proof that ended before runs kept this
 isn't listed. What a run took as a proof's result stands, and isn't asked about again, but for a paused
 one and a conversation project's that left a question: either may have gone on since. Once a later
-proof went into the same Aristotle project, whatever V3 Studio project sent it, an earlier one's
-properties can't be told from that one's: the view says so, and gives only what the earlier run took as
-its result.
+proof went into the same Aristotle project, whatever V3 Studio project sent it, the view says so of an
+earlier one. Of one it asks about again it then gives no properties, as they can't be told from the
+later one's; of one that ended it gives what its run took as the result, with what each property states
+now.
 
 In `t3_workflow` it also lists, reads, resumes and cancels its own project's runs, and lists their open
 questions: the runs about the project's tickets, and those it started for itself, such as a card, a

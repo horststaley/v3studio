@@ -406,6 +406,11 @@ describe("Aristotle's CLI, as the client reads it", () => {
         state: "unknown",
         said: expect.stringContaining("credits"),
       });
+      // Nor from any other refusal of the last try.
+      const blocked = (proxiedAfter: string) =>
+        Effect.map(sending([], { proxiedAfter, conversation: "new" }), ({ sent }) => sent);
+      expect(yield* blocked("ReadTimeout on POST /projects")).toMatchObject({ state: "unknown" });
+      expect(yield* blocked("429 on GET /project/p-1")).toMatchObject({ state: "refused" });
       // A read or an upload starts nothing, however often it is made.
       for (const harmless of [
         "429 on GET /project/p-1: Too many",

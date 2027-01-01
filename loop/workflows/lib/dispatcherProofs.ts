@@ -69,6 +69,7 @@ const UNREAD = "Aristotle didn't give its properties just now";
 const UNLISTED = "Aristotle didn't say just now whether it has open questions";
 const OVERTAKEN = "a later proof went into its Aristotle project since";
 const MIXED = `${OVERTAKEN}, so its own properties can't be told`;
+const RESTATED = `${OVERTAKEN}, so what its properties state is as they read now`;
 
 type Kept = ProofRecord & { readonly runId: string };
 
@@ -146,13 +147,6 @@ const shown = Effect.fn("shown")(function* (
   const stands = standing(record, live, later);
   const seen = live === null || live.stands === "unknown" ? null : live;
   const unread = seen !== null && (followed || seen.unread);
-  const why = [
-    stands.why,
-    unread ? (followed ? MIXED : UNREAD) : undefined,
-    seen?.unlisted === true ? UNLISTED : undefined,
-  ]
-    .filter((each) => each !== undefined)
-    .join("; ");
   const result =
     seen === null ? record.result : unread ? { ...seen.result, properties: [] } : seen.result;
   const stated =
@@ -160,6 +154,14 @@ const shown = Effect.fn("shown")(function* (
       ? null
       : yield* aristotle.statedNow(config, on.project);
   const states = new Map(stated?.map((each) => [`${each.id} ${each.mark}`, each.states]));
+  const why = [
+    stands.why,
+    unread ? (followed ? MIXED : UNREAD) : undefined,
+    followed && seen === null && states.size > 0 ? RESTATED : undefined,
+    seen?.unlisted === true ? UNLISTED : undefined,
+  ]
+    .filter((each) => each !== undefined)
+    .join("; ");
   const of = (outcome: string) =>
     result?.properties.filter((property) => property.outcome === outcome).length ?? 0;
   const [refuted, unresolved, proved] = [of("refuted"), of("unresolved"), of("proved")];

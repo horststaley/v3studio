@@ -301,7 +301,7 @@ describe("a dispatcher's look at its project's proofs", () => {
       { state: "ended", found: "1 refuted", properties: [{ name: "pop_in_bounds" }] },
       {
         state: "ended",
-        why: "it doesn't count for this version: it holds another version of src/ring.h",
+        why: "it doesn't count for this version: it holds another version of src/ring.h; a later proof went into its Aristotle project since, so what its properties state is as they read now",
         found: "2 proved",
       },
     ]);
@@ -374,6 +374,38 @@ describe("a dispatcher's look at its project's proofs", () => {
       expect(given(run).proofs[0]).not.toHaveProperty("properties");
       expect(given(run).proofs[0]).not.toHaveProperty("found");
     }
+  });
+
+  it("says that an ended proof's properties may have been restated by a later one", async () => {
+    const [run] = await look(
+      ([first, second], [marks]) => ({
+        "project-1": {
+          "run-1": {
+            "proof/1": record({
+              state: "ended",
+              on: first!,
+              result: {
+                status: "COMPLETE",
+                updated: null,
+                summary: "",
+                url: null,
+                properties: [{ ...marks![0]!, name: "push_in_bounds", outcome: "proved", why: "" }],
+              },
+            }),
+            "proof/2": record({ on: second!, at: "2026-12-20T11:00:00.000Z" }),
+          },
+        },
+      }),
+      [{ runId: "run-1" }],
+      [{ result: RESULT }, { result: RESULT }],
+      { continues: true },
+    );
+    expect(given(run).proofs[1]).toMatchObject({
+      state: "ended",
+      why: "a later proof went into its Aristotle project since, so what its properties state is as they read now",
+      found: "1 proved",
+      properties: [{ name: "push_in_bounds", states: "push never writes past data." }],
+    });
   });
 
   it("gives the latest ten in brief, and all of one run's", async () => {

@@ -292,6 +292,13 @@ if (
   print({ outcome: "not_processed", error: state.refusesSends });
   process.exit(6);
 }
+if (["submit", "continue"].includes(command) && state.proxiedAfter !== undefined) {
+  process.stderr.write(`Retrying in 1.2 s after ${state.proxiedAfter}\n`);
+  process.stderr.write("Error: request blocked by a proxy (403 Forbidden, via proxy.test)\n");
+  delete state.proxiedAfter;
+  write(state);
+  process.exit(4);
+}
 const wanting = state.outOfCredits;
 if (
   ["submit", "continue"].includes(command) &&

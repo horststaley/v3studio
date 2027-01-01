@@ -1291,7 +1291,8 @@ const runs = Effect.fn("runs")(function* (
   let startName: string;
   let started: typeof ProofStarted.Type;
   let changes = 0;
-  // What the owner said yes to beyond the offer: files that differ since are asked about again.
+  // What the owner said yes to beyond the offer: another project, or files that differ since, are
+  // asked about again.
   let agreed: string | undefined;
   for (let attempt = 1; ; attempt++) {
     const nth = (rest: string) => name(attempt === 1 ? rest : `${rest}/${attempt}`);
@@ -1302,7 +1303,8 @@ const runs = Effect.fn("runs")(function* (
     if (found.kind === "refused" || found.kind === "failed") return found;
     plan = found;
     const named = plan.kind === "continue" ? plan.named : undefined;
-    const shown = named === undefined ? "" : asShown(named);
+    const shown =
+      named !== undefined ? asShown(named) : plan.kind === "fresh" ? "" : plan.earlier.project;
     if (agreed !== shown) {
       const yes = yield* cards.prove(
         nth("ask"),

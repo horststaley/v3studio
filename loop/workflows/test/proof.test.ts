@@ -1451,6 +1451,36 @@ describe("proving a PR with Aristotle", () => {
     expect(ended.world.github.merges).toEqual([{ number: 7, sha: H3, method: "squash" }]);
   });
 
+  it("asks again where trying again would start another project than the owner said yes to", async () => {
+    const ended = await runTicket(
+      proving({
+        aristotle: {
+          script: [refuted, proved()],
+          outOfCredits: { sends: 1 },
+          refusesAfter: 1,
+          // The last project reads before the first try of round 2, and not before the second.
+          propertiesLimitedFrom: 2,
+        },
+        agent: fixing,
+        prove: { watch: "1 second" },
+        answer: (name) =>
+          /^proof\/\d+\/ask(\/\d+)?$/.test(name)
+            ? name === "proof/2/ask/2"
+              ? "Skip"
+              : "Prove it"
+            : name === "proof/2/absent"
+              ? "Try again"
+              : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(asked(ended.world, "proof/2/ask").data.body).toContain("continues the last run's");
+    expect(asked(ended.world, "proof/2/ask/2").data.body).toContain(
+      "starts a new Aristotle project",
+    );
+    expect(ended.world.aristotle()!.projects).toHaveLength(1);
+  });
+
   it("sends a lost continue again to a new project only on the owner's word, and reads it as a new project", async () => {
     const ended = await runTicket(
       proving({

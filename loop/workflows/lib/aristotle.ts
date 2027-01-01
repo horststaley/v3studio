@@ -473,12 +473,14 @@ const notStarted = (
       ...(short === undefined ? {} : { short }),
     };
   }
+  // Of a send the CLI repeated, the first try may have gone in, whatever came of the last.
+  const once = !SENT_AGAIN.test(exit.stderr);
   // A refusal for credits starts nothing, but exits as a rate limit does (6), and on an account of
-  // conversation projects says so on stderr alone. After a try sent again, the first may have gone in.
-  const short = exit.code === 6 && !SENT_AGAIN.test(exit.stderr) ? shortIn(exit.stderr) : undefined;
+  // conversation projects says so on stderr alone.
+  const short = exit.code === 6 ? shortIn(exit.stderr) : undefined;
   // A usage error (2), a project the key can't see or an action Aristotle refused (4), or a
   // credential problem (5) sends nothing. Exit 7, or any answer that doesn't say, may have.
-  if (short !== undefined || exit.code === 2 || exit.code === 4 || exit.code === 5) {
+  if (once && (short !== undefined || [2, 4, 5].includes(exit.code ?? 0))) {
     return {
       state: "refused",
       why: failure(what, exit).message,

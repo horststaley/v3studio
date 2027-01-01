@@ -316,6 +316,8 @@ export interface Scenario {
       readonly scope?: "member";
       readonly again?: string;
     };
+    /** The first send is refused by a proxy (exit 4), once the CLI repeated a request after this. */
+    readonly proxiedAfter?: string;
     /** What `balance` says: none left, as a number or to an account that may not see it, or nothing. */
     readonly credits?: "none" | "restricted" | "unread";
     /** The last proof's project is gone by the time of a continue (exit 4). */
