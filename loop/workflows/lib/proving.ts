@@ -90,6 +90,8 @@ const RESEND = "20 seconds";
 const CARD_LOOK = 5000;
 /** Why the run takes that card back, in the run's history. */
 const WENT_ON = "Aristotle went on with the run";
+/** Why a later proof starts a new project where the last one was left paused. */
+const PAUSED_THERE = "the last run there is paused";
 /** How many times a proof asks to send to a project that changed between the look and the send. */
 const TRIES = 5;
 
@@ -1846,9 +1848,11 @@ const keepLast = (proofs: Proofs, proven: Proven, untold: boolean) => {
   if (proven.named === true) return;
   // A later proof continues this one's project only if the run knows what it holds.
   if (proven.kind === "ended") {
-    proofs.last = proven.result.status === "PAUSED" ? "the last run there is paused" : proven.sent;
+    proofs.last = proven.result.status === "PAUSED" ? PAUSED_THERE : proven.sent;
   }
-  if (proven.kind === "left") proofs.last = "the last run there may still be going";
+  if (proven.kind === "left") {
+    proofs.last = proven.paused === true ? PAUSED_THERE : "the last run there may still be going";
+  }
   if (proven.kind === "older") {
     proofs.last =
       proven.on === "older"

@@ -54,8 +54,8 @@ const scenario = ({
   readonly script: ReadonlyArray<FakeTask>;
   readonly aristotle?: Omit<NonNullable<Scenario["aristotle"]>, "script">;
   readonly prove?: Record<string, string>;
-  /** The ticket asks for a check before the build. */
-  readonly asks?: boolean;
+  /** The ticket asks for a check before the build, in place of the builder's offer or beside it. */
+  readonly asks?: boolean | "too";
 }): Scenario => {
   let gates = 0;
   return {
@@ -63,7 +63,7 @@ const scenario = ({
       turn.step === "dispatch"
         ? {
             ...dispatches(),
-            ...(asks === true
+            ...(asks === true || asks === "too"
               ? {
                   spec: { files: ["src/ring.c"], context: [], properties: ["It stays in bounds."] },
                 }
@@ -254,6 +254,21 @@ describe("a proof Aristotle pauses", () => {
     expect(told).toContain("paused");
     expect(told).toContain("what it found couldn't be read");
     expect(comments(ended.world)).toEqual([]);
+  });
+
+  it("starts a new project after a check left paused and unread, and says why", async () => {
+    const ended = await runTicket(
+      scenario({
+        asks: "too",
+        script: [pausing({ ...noCredits(FOR_GOOD), unreadFor: FOR_GOOD }), pausing()],
+        answer: (name) => (PAUSED.test(name) ? WITHOUT : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(card(ended.world, "proof/1/ask").data.body).toContain(
+      "It starts a new Aristotle project: the last run there is paused.",
+    );
+    expect(card(ended.world, `merge/${H1}`).title).toContain("Aristotle: 3 proved.");
   });
 
   it("takes the card back once the run works again, and watches on", async () => {
