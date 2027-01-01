@@ -501,25 +501,36 @@ describe("a restart while a proof is paused", () => {
     onlyLooked(ended.world);
   };
 
-  it("keeps the card up, which its owner can still answer", async () => {
-    let restarted = false;
-    const ended = await runTicket(
-      scenario({
-        script: [pausing(noCredits(FOR_GOOD))],
-        // Left open until the restart.
-        answer: (name) => (PAUSED.test(name) ? (restarted ? WITHOUT : null) : undefined),
-        restart: {
-          when: (_, world) => {
-            restarted ||= (task(world)?.pausedLooks ?? 0) >= 3;
-            return restarted;
+  const checkIn = (looks: number) => ({ looks, summary: CHECK_IN, properties: HALF });
+  const budget = (looks: number) =>
+    ({ looks, summary: "Aristotle paused.", scope: "member", properties: HALF }) as const;
+
+  it.each([
+    ["for credits", noCredits, "the credits were used up"],
+    ["at a check-in", checkIn, "at a credit check-in"],
+  ])(
+    "keeps the card of a pause %s up, which its owner can still answer",
+    async (_, pause, title) => {
+      let restarted = false;
+      const ended = await runTicket(
+        scenario({
+          script: [pausing(pause(FOR_GOOD))],
+          // Left open until the restart.
+          answer: (name) => (PAUSED.test(name) ? (restarted ? WITHOUT : null) : undefined),
+          restart: {
+            when: (_, world) => {
+              restarted ||= (task(world)?.pausedLooks ?? 0) >= 3;
+              return restarted;
+            },
           },
-        },
-      }),
-    );
-    once(ended);
-    expect(pauseCards(ended)).toHaveLength(1);
-    expect(card(ended.world, `merge/${H1}`).title).toContain("stopped before its end");
-  });
+        }),
+      );
+      once(ended);
+      expect(pauseCards(ended)).toHaveLength(1);
+      expect(card(ended.world, PAUSED).title).toContain(title);
+      expect(card(ended.world, `merge/${H1}`).title).toContain("stopped before its end");
+    },
+  );
 
   it("still takes the card back once the run works again", async () => {
     const ended = await runTicket(
@@ -546,18 +557,27 @@ describe("a restart while a proof is paused", () => {
     expect(card(ended.world, `merge/${H1}`).title).toContain("Aristotle: 3 proved.");
   });
 
-  it("asks nothing again while it waits on the owner's word", async () => {
-    const ended = await runTicket(
-      scenario({
-        script: [pausing(noCredits(8))],
-        answer: (name) => (PAUSED.test(name) ? WAIT : undefined),
-        restart: { when: (_, world) => (task(world)?.pausedLooks ?? 0) >= 6 },
-      }),
-    );
-    once(ended);
-    expect(pauseCards(ended)).toHaveLength(1);
-    expect(card(ended.world, `merge/${H1}`).title).toContain("Aristotle: 3 proved.");
-  });
+  it.each([
+    ["for credits", noCredits, 0],
+    // There are credits all along, which is no news of either.
+    ["at a check-in", checkIn, 1000],
+    ["at a monthly budget", budget, 1000],
+  ])(
+    "asks nothing again of a pause %s while it waits on the owner's word",
+    async (_, pause, left) => {
+      const ended = await runTicket(
+        scenario({
+          script: [pausing(pause(8))],
+          aristotle: { credits: [1000, left] },
+          answer: (name) => (PAUSED.test(name) ? WAIT : undefined),
+          restart: { when: (_, world) => (task(world)?.pausedLooks ?? 0) >= 6 },
+        }),
+      );
+      once(ended);
+      expect(pauseCards(ended)).toHaveLength(1);
+      expect(card(ended.world, `merge/${H1}`).title).toContain("Aristotle: 3 proved.");
+    },
+  );
 
   it("looks again soon after it, however long the time between looks is", async () => {
     const ended = await runTicket(

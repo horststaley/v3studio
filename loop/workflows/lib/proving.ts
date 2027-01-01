@@ -882,7 +882,7 @@ const pauseOver = Effect.fn("pauseOver")(function* (
 ) {
   yield* onPage(sent.url);
   const every = Duration.toMillis(span(ctx.watch));
-  const pause = Math.min(CARD_LOOK, every);
+  const pause = Math.max(1000, Math.min(CARD_LOOK, every));
   const broke = paused.why !== "budget" && paused.credits !== "some";
   // The first look comes soon, as a restart starts this over: it must not put the look off.
   for (let since = every; ; since += pause) {
