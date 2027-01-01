@@ -299,6 +299,23 @@ describe("a proof Aristotle pauses", () => {
     onlyLooked(ended.world);
   });
 
+  it("takes the card back once its owner cancels the run, and says that it was canceled", async () => {
+    const ended = await runTicket(
+      scenario({
+        script: [
+          {
+            pauses: [noCredits(3)],
+            result: { status: "CANCELED", summary: "Canceled.", properties: HALF },
+          },
+        ],
+        answer: (name) => (PAUSED.test(name) ? null : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(pauseCards(ended)).toHaveLength(1);
+    expect(card(ended.world, `merge/${H1}`).title).toContain("Aristotle: run ended canceled;");
+  });
+
   it("asks again only for another pause", async () => {
     const ended = await runTicket(
       scenario({
@@ -367,11 +384,13 @@ describe("a proof Aristotle pauses", () => {
   });
 
   it.each([
-    ["it waits", WAIT],
+    ["the login is gone while it waits", 5, WAIT],
     // Its time would run out, and then the run would go on with half a proof.
-    ["the card is open", null],
-  ])("says so when the login is gone while %s, instead of waiting on", async (_, choice) => {
-    const exits = Object.fromEntries(Array.from({ length: 50 }, (_, at) => [at + 4, 5]));
+    ["the login is gone while the card is open", 5, null],
+    ["the project is gone while it waits", 4, WAIT],
+    ["the project is gone while the card is open", 4, null],
+  ])("says so when %s, instead of waiting on", async (_, code, choice) => {
+    const exits = Object.fromEntries(Array.from({ length: 50 }, (_, at) => [at + 4, code]));
     const ended = await runTicket(
       scenario({
         script: [pausing({ ...noCredits(FOR_GOOD), exits })],
@@ -379,7 +398,7 @@ describe("a proof Aristotle pauses", () => {
       }),
     );
     expect(ended.run.status).toBe("paused");
-    expect(ended.run.detail).toContain("Not signed in");
+    expect(ended.run.detail).toContain(`Aristotle's CLI show exited ${code}`);
     expect(pauseCards(ended)).toHaveLength(1);
   });
 
@@ -602,6 +621,56 @@ describe("a restart while a proof is paused", () => {
       expect(card(ended.world, `merge/${H1}`).title).toContain("Aristotle: 3 proved.");
     },
   );
+
+  it("goes on without the rest once, where it came right after that answer", async () => {
+    const answered = (world: World) => world.answered.some(({ name }) => PAUSED.test(name));
+    const ended = await runTicket(
+      scenario({
+        asks: "too",
+        // The second goes on in the first's project, where the run reads what it changed after the answer.
+        script: [pausing(), pausing(noCredits(FOR_GOOD))],
+        answer: (name) => (PAUSED.test(name) ? WITHOUT : undefined),
+        restart: { when: (_, world) => answered(world) },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(pauseCards(ended).map(({ name }) => name)).toEqual(["proof/1/paused/1"]);
+    expect(comments(ended.world)).toHaveLength(1);
+    expect(card(ended.world, `merge/${H1}`).title).toContain("stopped before its end, paused");
+  });
+
+  it.each([
+    ["its card is open", 3, null],
+    ["it waits", 6, WAIT],
+    ["it goes on without the rest", 0, WITHOUT],
+  ] as const)("keeps a check before the build as it was while %s", async (_, looks, before) => {
+    let restarted = false;
+    const ended = await runTicket(
+      scenario({
+        asks: true,
+        script: [pausing(noCredits(before === WAIT ? 8 : FOR_GOOD))],
+        answer: (name) =>
+          PAUSED.test(name) ? (restarted && before === null ? WITHOUT : before) : undefined,
+        restart: {
+          when: (_, world) => {
+            restarted ||=
+              before === WITHOUT
+                ? world.answered.some(({ name }) => PAUSED.test(name))
+                : (task(world)?.pausedLooks ?? 0) >= looks;
+            return restarted;
+          },
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.aristotle()!.projects.map(({ tasks }) => tasks.length)).toEqual([1]);
+    onlyLooked(ended.world);
+    expect(pauseCards(ended).map(({ name }) => name)).toEqual(["spec/paused/1"]);
+    const builds = ended.world.turns.filter((turn) => turn.step === "build");
+    expect(builds).toHaveLength(1);
+    expect(builds[0]!.prompt).toContain("ring_push_in_bounds");
+    expect(builds[0]!.prompt.includes("Its run ended as paused")).toBe(before !== WAIT);
+  });
 
   it("looks again soon after it, however long the time between looks is", async () => {
     const ended = await runTicket(

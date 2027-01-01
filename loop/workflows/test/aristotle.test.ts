@@ -158,6 +158,50 @@ describe("Aristotle's CLI, as the client reads it", () => {
     }),
   );
 
+  it.live(
+    "tells a pause's look that fails for good from one that passes, as the next watch does",
+    () =>
+      Effect.gen(function* () {
+        for (const [code, went, known] of [
+          [2, null, "fails"],
+          [3, false, "running"],
+          [4, null, "fails"],
+          [5, null, "fails"],
+          [6, false, "running"],
+        ] as const) {
+          const { config, project, task } = yield* started(
+            [
+              {
+                ...proved,
+                pauses: [
+                  {
+                    looks: 9,
+                    summary: "Paused.",
+                    properties: [],
+                    exits: { 2: code, 3: code, 4: code },
+                  },
+                ],
+              },
+            ],
+            { conversation: "new" },
+          );
+          const watch = (seen?: boolean) =>
+            aristotle.watch(config, project, task, 5000, undefined, seen).pipe(
+              Effect.map(({ state }) => state),
+              Effect.orElseSucceed(() => "fails"),
+            );
+          expect(yield* watch()).toBe("paused");
+          expect([code, yield* aristotle.wentOn(config, project, task, null)]).toEqual([
+            code,
+            went,
+          ]);
+          expect([code, yield* watch(true)]).toEqual([code, known]);
+          // A run just started may not be there yet.
+          if (code === 4) expect(yield* watch()).toBe("running");
+        }
+      }),
+  );
+
   it.live("says whether there are credits left, or nothing where it can't tell", () =>
     Effect.gen(function* () {
       for (const [credits, left] of [

@@ -153,6 +153,8 @@ interface Exit {
 const PROXY = /request (blocked by a proxy|refused) \(/;
 /** Exits after which a read is worth trying again: an error, a proxy, a rate limit, a signal. */
 const LOOK_AGAIN: ReadonlyArray<number | null> = [3, 4, 6, 130, null];
+/** Aristotle's own exit 4: the login can't see the project or the run, if there is one. */
+const unseen = (exit: Exit) => exit.code === 4 && !PROXY.test(exit.stderr);
 
 const cut = (text: string, max: number) =>
   text.length <= max ? text : `${startOf(text, max - 1)}…`;
@@ -746,7 +748,7 @@ export const projectNow = (config: AristotleConfig, project: string) =>
     const reply = json(exit);
     const about = field(reply, "project");
     if (reply === undefined || typeof about !== "object" || about === null) {
-      return exit.code === 4 && !PROXY.test(exit.stderr)
+      return unseen(exit)
         ? { state: "gone", why: "Aristotle doesn't show that project to the loop's login" }
         : { state: "unread", why: said(exit) || `Aristotle's CLI exited ${exit.code ?? "early"}` };
     }
@@ -1036,9 +1038,9 @@ export const openIds = (config: AristotleConfig, project: string, task: string |
   );
 
 /**
- * Follows the task for at most `ms`, only reading: it returns at once when Aristotle waits on
- * questions or the task ends, whatever that left unanswered. `before` is the project a proof
- * continues, as it stood: it keeps every proof's properties and questions, with none told apart.
+ * Follows the task for at most `ms`, only reading, until Aristotle waits on questions or it ends.
+ * `before` is the project a proof continues, as it stood: it keeps every proof's properties and
+ * questions, with none told apart. A run not `known` to be there may only not be listed yet.
  */
 export const watch = (
   config: AristotleConfig,
@@ -1046,6 +1048,7 @@ export const watch = (
   task: string | null,
   ms: number,
   before?: Before,
+  known = false,
 ) =>
   attempt(async (signal): Promise<Watched> => {
     const earlier = before === undefined ? [] : before.questions;
@@ -1058,7 +1061,7 @@ export const watch = (
     const reply = json(exit);
     // An error (3), a rate limit (6), a proxy's refusal (4), or the wait's end, by its own
     // handler (130) or before it (a signal): look again later.
-    if (reply === undefined && LOOK_AGAIN.includes(exit.code)) {
+    if (reply === undefined && LOOK_AGAIN.includes(exit.code) && !(known && unseen(exit))) {
       return { state: "running" };
     }
     if (reply === undefined) throw failure("show", exit);
@@ -1132,8 +1135,9 @@ export const watch = (
 
 /**
  * Whether a task Aristotle paused, last changed at `updated`, went on since, also where it has
- * paused again. An error that passes, such as a rate limit, reads as still paused; null is for a
- * lasting one, such as a login or a project that is gone. It only reads.
+ * paused again, or ended. An error that passes, such as a rate limit, reads as still paused; null is
+ * for one that lasts, such as a login or a project that is gone, and on which `watch` fails for a run
+ * it knows. It only reads.
  */
 export const wentOn = (
   config: AristotleConfig,
@@ -1143,11 +1147,16 @@ export const wentOn = (
 ) =>
   attempt(async (signal) => {
     const exit = await shown(config, project, task, signal);
-    const now = field(json(exit), "task");
+    const reply = json(exit);
+    const now = field(reply, "task");
     const status = text(field(now, "status"));
     if (status === "PAUSED") return newer(text(field(now, "last_updated_at")) || null, updated);
     if (WORKING.has(status) || ENDED.has(status)) return true;
-    return exit.code !== 4 && LOOK_AGAIN.includes(exit.code) ? false : null;
+    const passes =
+      reply === undefined
+        ? LOOK_AGAIN.includes(exit.code) && !unseen(exit)
+        : (status !== "" || now === null) && exit.code !== 2 && exit.code !== 5;
+    return passes ? false : null;
   }).pipe(Effect.orElseSucceed(() => null));
 
 /**

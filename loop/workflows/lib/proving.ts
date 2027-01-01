@@ -93,7 +93,7 @@ const RESEND = "20 seconds";
 const CARD_LOOK = 5000;
 /** Why the run takes that card back, in the run's history, by what the looks beside it found. */
 const TAKEN_BACK = {
-  "went on": "Aristotle went on with the run",
+  "went on": "Aristotle went on with the run, or it ended",
   unsaid: "Aristotle's CLI doesn't say how the run is any more",
 } as const;
 /** Why a later proof starts a new project where the last one was left paused. */
@@ -836,9 +836,12 @@ const timed = Effect.fn("timed")(function* (
   reported: ReadonlyArray<{ readonly id: string; readonly mark: string }>,
   before: aristotle.Before | undefined,
   ms: number,
+  known: boolean,
 ) {
   yield* onPage(sent.url);
-  const look = Effect.timed(aristotle.watch(ctx.config, sent.project, sent.task, ms, before));
+  const look = Effect.timed(
+    aristotle.watch(ctx.config, sent.project, sent.task, ms, before, known),
+  );
   let [took, watched] = yield* look;
   // A pause without its properties is read again before the owner hears of it. Like the rest of the
   // pause, that is no time of the wait.
@@ -1378,6 +1381,8 @@ const runs = Effect.fn("runs")(function* (
   // Whether this wait already ran past its time once for a look after a question.
   let looked = false;
   let asked = 0;
+  /** Whether looks at a pause ended in an error that lasts, which the next watch then tells. */
+  let unsaid = false;
   const quietMs = Duration.toMillis(pause(QUIET));
   const quiet = (name: string) =>
     sleep(name, pause(QUIET), {
@@ -1401,9 +1406,10 @@ const runs = Effect.fn("runs")(function* (
       },
       Effect.gen(function* () {
         if (yield* overtaken(ctx, to)) return { state: "overtaken" as const };
-        return yield* timed(ctx, sent, reported, before, most(watchMs));
+        return yield* timed(ctx, sent, reported, before, most(watchMs), unsaid);
       }),
     );
+    unsaid = false;
     if (watched.state === "overtaken") return { kind: "lost", why: OVERTAKEN } satisfies Came;
     const given = watched.given ?? most(beforeMs);
     waited += watched.waited;
@@ -1472,7 +1478,8 @@ const runs = Effect.fn("runs")(function* (
         ],
         { concurrency: "unbounded" },
       );
-      if (said === "wait") yield* over(`${card.name}/wait`);
+      const last = said === "wait" ? yield* over(`${card.name}/wait`) : end;
+      unsaid = last === "unsaid";
       if (said === "wait" || (said === undefined && end !== "answered")) continue;
       if (watched.unread === true) return { kind: "left", sent, paused: true } satisfies Came;
     }
