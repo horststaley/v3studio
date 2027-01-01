@@ -141,21 +141,25 @@ fn git_npm_and_cargo_reach_their_hosts_through_the_routes_alone() {
     );
     assert!(clone.join("README").exists());
 
-    // git again: a file at a named commit, older than the branch's tip, by the command the
-    // agents' briefs give (`BOX_RULES`).
+    // git again: a file at a named commit, where it reads otherwise than at the branch's tip, by
+    // the commands the agents' briefs give (`BOX_RULES`).
     let briefs = std::fs::read_to_string(BRIEFS).unwrap();
-    let fetch = "git fetch -q --depth 1 https://github.com/OWNER/NAME COMMIT";
-    assert!(briefs.contains(&format!("`{fetch}`")), "not in {BRIEFS}");
-    let fetch = fetch
-        .replace("OWNER/NAME", "octocat/Hello-World")
-        .replace("COMMIT", "762941318ee16e59dabbacb1b4049eec22f0d303");
     let other = home.join("other");
     std::fs::create_dir_all(&other).unwrap();
     let mut shown = Vec::new();
-    for line in ["git init -q", &fetch, "git show FETCH_HEAD:README"] {
+    for given in [
+        "git init -q",
+        "git fetch -q --depth 1 https://github.com/OWNER/NAME COMMIT",
+        "git show FETCH_HEAD:PATH",
+    ] {
+        assert!(briefs.contains(&format!("`{given}`")), "{given}: {BRIEFS}");
+        let line = given
+            .replace("OWNER/NAME", "octocat/Hello-World")
+            .replace("COMMIT", "553c2077f0edc3d5dc5d17262f6aa498e69d6f8e")
+            .replace("PATH", "README");
         let mut words = line.split(' ');
         shown = ran(
-            line,
+            &line,
             tool(words.next().unwrap(), &proxy, &home)
                 .current_dir(&other)
                 .args(words)
@@ -163,7 +167,8 @@ fn git_npm_and_cargo_reach_their_hosts_through_the_routes_alone() {
         )
         .stdout;
     }
-    assert_eq!(String::from_utf8_lossy(&shown), "Hello World!\n");
+    // The tip's ends with a newline.
+    assert_eq!(String::from_utf8_lossy(&shown), "Hello World!");
 
     // npm: an install, the package's document and its tarball both through npm's route.
     let app = home.join("app");
