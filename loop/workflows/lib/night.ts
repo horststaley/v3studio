@@ -118,7 +118,7 @@ export const cameOf = (
     total: found.properties.length,
     proved: found.properties.filter(({ outcome }) => outcome === "proved").length,
     faults,
-    asks: (ended.counted?.errors ?? 0) > 0 || (!ended.passed && faults.length === 0),
+    asks: found.asks || (ended.counted?.errors ?? 0) > 0 || (!ended.passed && faults.length === 0),
     summary: found.summary,
   };
 };
@@ -136,7 +136,7 @@ type Faults = Readonly<Record<string, typeof KnownFault.Type>>;
 /** What a project's nights found so far. */
 export const Known = Schema.Struct({
   /**
-   * When the newest night compared was made on GitHub, in epoch milliseconds. One made before, read
+   * When the newest whole night compared was made on GitHub, in epoch milliseconds. One made before, read
    * late as its first reads failed, changes nothing: the newer one reviewed that code too.
    */
   upTo: Schema.Number,
@@ -175,7 +175,10 @@ export const compared = (known: Faults, faults: ReadonlyArray<Fault>, run: strin
       .filter(({ key }) => next[key]?.told === null)
       .map(({ place, ...fault }): Untold => ({
         ...fault,
-        before: at(place).map(({ name }) => name),
+        // Only those it was told of: it can't have a ticket for another.
+        before: at(place)
+          .filter(({ told }) => told !== null)
+          .map(({ name }) => name),
       })),
   };
 };

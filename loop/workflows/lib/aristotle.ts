@@ -884,6 +884,8 @@ export type Elsewhere =
       readonly url: string | null;
       readonly properties: ReadonlyArray<Found>;
       readonly summary: string;
+      /** Whether Aristotle stopped it for decisions only its owner can make. */
+      readonly asks: boolean;
       /** When its project was made, as an ISO time. */
       readonly made: string | null;
     }
@@ -899,6 +901,8 @@ export type Elsewhere =
   | { readonly state: "several" }
   | { readonly state: "unread"; readonly why: string };
 
+/** What Aristotle ends the summary of a run with that it stopped for its owner's decisions. */
+const STOPPED_TO_ASK = /(?:^|\n)## Aristotle stopped before finishing\n/;
 /** Why a run stopped short, by the status it ended at. */
 const SHORT: Readonly<Record<string, "budget" | "failed" | "cancelled">> = {
   OUT_OF_BUDGET: "budget",
@@ -935,6 +939,9 @@ export const endedNamed = (config: AristotleConfig, name: string) =>
       state: "ended",
       url,
       made,
+      asks:
+        status === "COMPLETE_WITH_ERRORS" &&
+        STOPPED_TO_ASK.test(text(field(field(reply, "task"), "output_summary"))),
       summary: cut(scrub(text(field(field(reply, "task"), "output_summary"))), SUMMARY_MAX),
       properties: listed
         .filter(

@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import "./globals.ts";
 import * as keys from "../lib/keys.ts";
-import { functionAt, lookedAt } from "../lib/night.ts";
+import { compared, functionAt, lookedAt } from "../lib/night.ts";
 import { endsOf, FILE, folderIn, type Job, projectName } from "../lib/nightFile.ts";
 import { wakes, world } from "./dispatcher-harness.ts";
 import { type FakeProject, fakeGitHub, installAristotle, REPO, sha } from "./harness.ts";
@@ -560,13 +560,19 @@ describe("reading Aristotle's nights", () => {
               const many = Array.from({ length: 12 }, (_, at) =>
                 property(`Ring.n${at}`, "refuted"),
               );
-              yield* s.night(1, { how: 1, found: many });
+              // From a chosen commit, so an older night read later is no less news.
+              const title = "Aristotle nightly from a chosen commit";
+              yield* s.night(1, { how: 1, found: many, title });
               const [read] = yield* s.w.nights;
               expect(read?.detail).toMatch(/^12 faults, all at places known before\./);
               const { steps } = yield* (yield* Workflows.Workflows).get(read!.runId);
               const { points } = steps.find(({ name }) => name === "faults")!;
               expect(points).toHaveLength(12);
               expect(points?.at(-1)).toBe("And 1 more, on Aristotle");
+              const [kept] = yield* (yield* Workflows.Workflows).stored(
+                keys.nightFaults("example"),
+              );
+              expect(kept!.value).toMatchObject({ upTo: 0 });
               yield* s.w.restsAt("events/3");
             }),
           );
@@ -683,7 +689,14 @@ describe("reading Aristotle's nights", () => {
             Effect.gen(function* () {
               yield* s.night(1, { how: 1, found: PUSH, mute: true });
               yield* s.night(2, { how: 3, mute: true });
-              const [red, other] = ends(yield* s.w.nights).toSorted();
+              const output_summary = "push fails.\n## Aristotle stopped before finishing\n";
+              const asked = { ended: "COMPLETE_WITH_ERRORS", task: { output_summary } };
+              const queue = [property("Queue.take", "refuted", "src/queue.rs")];
+              yield* s.night(3, { how: 1, found: queue, mute: true, ...asked });
+              const [red, both, other] = ends(yield* s.w.nights).toSorted();
+              expect(both).toMatch(
+                /^stopped: 1 .*Aristotle stopped with questions only you can answer$/,
+              );
               expect(red).toMatch(/^completed: 1 new fault\./);
               expect(other).toBe(
                 "stopped: The night didn't finish. Changed code: not checked, as its job failed, and its log can't be read",
@@ -795,6 +808,21 @@ describe("the parts of reading a night", () => {
     expect(functionAt("bool Ring::push(int v) {\n  return v;\n}\n", 2)).toBe("push");
     expect(functionAt("module fifo #(parameter W = 8) (\n  input clk\n);\n", 3)).toBe("fifo");
     expect(functionAt("// fn\nconst A: u8 = 1;\n", 2)).toBe(null);
+  });
+
+  it("names a fault as found before only once the dispatcher was told of it", () => {
+    const fault = { name: "a", file: "r.rs", line: 1, within: "push", states: "", why: "" };
+    const first = compared({}, [fault], "run-1");
+    const other = { ...fault, name: "b" };
+    // Its dispatcher was off that night.
+    const second = compared(first.next, [fault, other], "run-2");
+    expect(second.untold.map(({ name, before }) => [name, before])).toEqual([
+      ["a", []],
+      ["b", []],
+    ]);
+    const told = { ...first.next["r.rs#push a"]!, told: "run-1" };
+    const third = compared({ "r.rs#push a": told }, [fault, other], "run-2");
+    expect(third.untold.map(({ name, before }) => [name, before])).toEqual([["b", ["a"]]]);
   });
 
   it("takes only the review's own exit code for what it came to", () => {

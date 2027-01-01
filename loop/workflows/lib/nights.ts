@@ -302,6 +302,8 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
             points: Schema.Array(Schema.String),
             /** How many of them the dispatcher was told of. */
             told: Schema.Number,
+            /** How many no dispatcher was told of yet: a later night that finds them tells it. */
+            left: Schema.Number,
             /** Whether the project had a dispatcher to tell. */
             on: Schema.Boolean,
             /** Whether a newer night was compared before this one. */
@@ -309,15 +311,15 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
           }),
           label: {
             title: "Comparing with the faults of earlier nights",
-            outcome: ({ count, points, told, on }) =>
+            outcome: ({ count, points, told, left, on }) =>
               count === 0
                 ? undefined
                 : {
                     text:
                       told === 0
-                        ? on
+                        ? left === 0
                           ? "Nothing new for the dispatcher"
-                          : "Told no one of its faults, as the project's dispatcher is off"
+                          : `Told no one of its new faults, as the project's dispatcher ${on ? "isn't ready yet" : "is off"}`
                         : `Told the dispatcher of ${told === 1 ? "a fault" : `${told} faults`} to look at`,
                     points,
                   },
@@ -329,7 +331,7 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
           const known = store.entry(keys.nightFaults(name), Known);
           const faults = came.changed.state === "checked" ? came.changed.faults : [];
           const madeAt = Date.parse(night.createdAt);
-          const none = { count: 0, fresh: 0, points: [], told: 0, on, late: false };
+          const none = { count: 0, fresh: 0, points: [], told: 0, left: 0, on, late: false };
           const done = yield* store.transaction(
             Effect.gen(function* () {
               const before = Option.getOrElse(yield* known.get, () => ({ upTo: 0, faults: {} }));
@@ -374,12 +376,15 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
                     ]),
                   )
                 : next;
-              yield* known.set({ upTo: madeAt, faults: marked });
+              // One from a chosen commit says nothing of what an older night covers.
+              const upTo = night.whole ? madeAt : before.upTo;
+              yield* known.set({ upTo, faults: marked });
               return {
                 count: faults.length,
                 fresh,
                 points: listed(faults),
                 told: Object.values(marked).filter(({ told }) => told === run.id).length,
+                left: reached ? 0 : untold.length,
                 on,
                 late: false,
               };
