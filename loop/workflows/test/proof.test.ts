@@ -103,8 +103,8 @@ const steps = (ended: { steps: ReadonlyArray<{ name: string }> }) =>
   ended.steps.map((step) => step.name);
 const commands = (world: World) =>
   (world.aristotle()?.calls ?? [])
-    // Less the dry run, and each read of the questions that answers none.
-    .filter((call) => !call.includes("--dry-run"))
+    // Less the dry run, and each read of the balance, or of the questions that answers none.
+    .filter((call) => !call.includes("--dry-run") && call[0] !== "balance")
     .filter((call) => call[0] !== "questions" || call.includes("--answer"))
     .map((call) => call[0]);
 const prComments = (world: World) => (world.github.comments.get(7) ?? []).map((c) => c.body);
@@ -1622,6 +1622,16 @@ describe("proving a PR with Aristotle", () => {
         "That run had ended by the last look.",
       ],
       [
+        "Aristotle paused",
+        {
+          second: {
+            ...proved(),
+            pauses: [{ looks: 1000, summary: "Aristotle paused.", properties: [] }],
+          },
+        },
+        "That run was paused on Aristotle at the last look.",
+      ],
+      [
         // It reads COMPLETE, over the first proof's settled properties.
         "stopped for an answer",
         {
@@ -2064,7 +2074,7 @@ const withoutProgress = () => {
       "const { url: _, ...old } = started; return old;",
     ],
     [
-      "const read = { ...watched, waited: Duration.toMillis(took), given: ms };",
+      "const read = { ...watched, waited: Duration.toMillis(took), given: ms, ...seen };",
       "const { url: _, ...old } = { url: null, ...watched }; const read = { ...old, waited: Duration.toMillis(took) };",
     ],
     ["const listed = yield* aristotle.standing(ctx.config, sent.project);", "const listed = null;"],
