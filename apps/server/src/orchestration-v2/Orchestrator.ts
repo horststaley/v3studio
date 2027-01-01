@@ -73,6 +73,7 @@ import {
   liveQuestionRequestIds,
   canStopNativeSubagent,
   isIntermediateCheckpointBaseline,
+  isStandingRole,
   repositoryRewindCheckpoint,
   parseGoalCommand,
   orchestrationV2RunWorkStartedAt,
@@ -3195,7 +3196,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * Only the newest completed run is checked, so every run that can end with nothing to show (a
-   * scheduled run, an idle compaction or a dispatcher's run) notes the last result as it starts.
+   * scheduled run, an idle compaction or a standing thread's run) notes the last result as it starts.
    * Behind an active run the queued start notes it instead, once that run has ended.
    */
   const threadWithLastResult = Effect.fn("Orchestrator.threadWithLastResult")(function* (
@@ -3207,7 +3208,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     message: Pick<OrchestrationV2ConversationMessage, "scheduledTaskId" | "idleCompaction">,
   ) {
     const previous = runs.findLast((run) => run.status === "completed");
-    const dispatches = thread.workflowRun?.role === "dispatcher";
+    const dispatches = isStandingRole(thread.workflowRun?.role);
     if (
       (message.scheduledTaskId === undefined &&
         message.idleCompaction === undefined &&
@@ -5334,8 +5335,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         parentThreadId: null,
         relationshipToParent: null,
         rootThreadId: command.threadId,
-        // A project's dispatcher is the owner's to find and talk to, so it is listed.
-        ...(command.workflowRun === undefined || command.workflowRun.role === "dispatcher"
+        // A project's dispatcher and the Studio chat are the owner's to find, so they are listed.
+        ...(command.workflowRun === undefined || isStandingRole(command.workflowRun.role)
           ? {}
           : { workflowStep: true }),
       },
@@ -6175,6 +6176,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Its tools act for the project its thread is in, while its own project goes on waking it.
       if (thread.workflowRun?.role === "dispatcher" && command.projectId !== thread.projectId) {
         return yield* reject("A dispatcher belongs to its project, so its thread stays there.");
+      }
+      if (thread.workflowRun?.role === "studio" && command.projectId !== thread.projectId) {
+        return yield* reject("The Studio chat belongs to no project, so it stays where it is.");
       }
       if (thread.archivedAt !== null || thread.lineage.relationshipToParent === "subagent") {
         return yield* reject(
@@ -9135,6 +9139,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  /** The Studio chat reads nothing from the disk, so no file reaches its agent, whoever sends it. */
+  const refuseStudioFiles = (
+    command: OrchestrationV2Command | QueuedRunEditCommand,
+    thread: Pick<OrchestrationV2AppThread, "workflowRun">,
+    attachments: ReadonlyArray<ChatAttachment>,
+  ) =>
+    thread.workflowRun?.role === "studio" && attachments.length > 0
+      ? Effect.fail(
+          new OrchestratorCommandRejectedError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "The Studio chat takes no files or pictures. Write it what you need.",
+          }),
+        )
+      : Effect.void;
+
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -9170,6 +9190,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    yield* refuseStudioFiles(command, projection.thread, command.attachments);
     // An answer declined as a steer comes back as a follow-up of its stored message.
     const askedOn =
       options?.askingProviderThreadId ??
@@ -15538,6 +15559,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       messageRoles: ["user"],
       firstUserMessageItemForMessageId: queuedRun.userMessageId,
     });
+    yield* refuseStudioFiles(command, projection.thread, command.attachments ?? []);
     const queuedMessage = projection.messages.find(
       (candidate) => candidate.id === queuedRun.userMessageId,
     );

@@ -80,6 +80,8 @@ import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
+import { StudioToolkit } from "./toolkits/studio/tools.ts";
+import * as StudioHandlers from "./toolkits/studio/handlers.ts";
 import { HomeWidgetToolkit } from "./toolkits/homeWidgets/tools.ts";
 import * as HomeWidgetHandlers from "./toolkits/homeWidgets/handlers.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
@@ -1456,6 +1458,8 @@ const layerDispatchToolkit = servedToolkitRegistration(
   DispatchHandlers.layer,
 ).pipe(Layer.provide(DispatcherSites.layer), Layer.provide(OrchestratorMcpService.layer));
 
+const layerStudioToolkit = servedToolkitRegistration(StudioToolkit, StudioHandlers.layer);
+
 const layerPicturesToolkit = Layer.mergeAll(
   servedToolkitRegistration(PictureSlotsToolkit, PictureHandlers.layerSlots),
   imageToolRegistration(registerPicturesView(), PictureHandlers.layerView),
@@ -1561,6 +1565,7 @@ export const layerTools = Layer.mergeAll(
   layerThreadToolkit,
   layerWorkflowToolkit,
   layerDispatchToolkit,
+  layerStudioToolkit,
   layerPicturesToolkit,
   layerAttachmentToolkit,
   layerProjectRegistration,

@@ -168,8 +168,21 @@ export const OrchestrationV2LinkedSender = Schema.Struct({
 export type OrchestrationV2LinkedSender = typeof OrchestrationV2LinkedSender.Type;
 
 /** Which T3 tools a workflow agent step's thread may call. The server enforces it. */
-export const WorkflowAgentRole = Schema.Literals(["builder", "reviewer", "dispatch", "dispatcher"]);
+export const WorkflowAgentRole = Schema.Literals([
+  "builder",
+  "reviewer",
+  "dispatch",
+  "dispatcher",
+  /** The chat about this server's settings. */
+  "studio",
+]);
 export type WorkflowAgentRole = typeof WorkflowAgentRole.Type;
+/**
+ * Whether a role's thread is the owner's to find and talk to, and stays where it was made: a
+ * project's dispatcher and the Studio chat. Any other role's thread does one step's job.
+ */
+export const isStandingRole = (role: WorkflowAgentRole | undefined): boolean =>
+  role === "dispatcher" || role === "studio";
 
 /**
  * A thread that something came from or is about. `environmentId` is absent for a thread in this
@@ -195,6 +208,15 @@ export const OrchestrationV2WorkflowOrigin = Schema.Struct({
   role: Schema.optional(WorkflowAgentRole),
 });
 export type OrchestrationV2WorkflowOrigin = typeof OrchestrationV2WorkflowOrigin.Type;
+
+/**
+ * The same of a step that runs here through a link. The Studio chat changes this server's own
+ * settings, so no other machine's run can start one or send to one.
+ */
+export const LinkedWorkflowOrigin = Schema.Struct({
+  ...OrchestrationV2WorkflowOrigin.fields,
+  role: Schema.optional(WorkflowAgentRole.pick(["builder", "reviewer", "dispatch", "dispatcher"])),
+});
 
 /** The git work a move sent with its import, so a retry confirms that import as sent. */
 const OrchestrationV2ThreadHandoffBundle = Schema.Struct({

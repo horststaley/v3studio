@@ -1,0 +1,131 @@
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { StudioError } from "@t3tools/contracts/studio";
+import { WorkflowReferenceKind } from "@t3tools/contracts/workflow";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import type * as Schema from "effect/Schema";
+
+import * as StudioSettings from "../../../studio/StudioSettings.ts";
+import * as Workflows from "../../../workflows/Workflows.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
+import { StudioToolkit } from "./tools.ts";
+
+/** The loop's workflow that asks the owner for a project's changes. */
+export const STUDIO_CHANGE = "loop-studio-change";
+/** How long a card is waited for to reach the owner. */
+const ASK_WAITS = "1 minute";
+/** How many of this chat's cards may wait for the owner at once. */
+const OPEN_MOST = 5;
+
+const invalid = (message: string) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message });
+const refused = (error: Workflows.WorkflowError | StudioError) => invalid(error.message);
+
+/** The Studio chat's own thread, which is the only caller there is. */
+const studioThread = Effect.gen(function* () {
+  const { thread } = yield* McpInvocationContext.McpInvocationContext;
+  return thread?.workflowRole === "studio"
+    ? thread.threadId
+    : yield* invalid("Only the Studio chat can use this tool.");
+});
+
+/** The cards of this chat that wait for the owner. */
+const openCards = (workflows: Workflows.Workflows["Service"], threadId: string) =>
+  workflows.list({ subject: threadId, status: "waiting" }).pipe(
+    Effect.map((runs) => runs.filter(({ workflow }) => workflow === STUDIO_CHANGE)),
+    Effect.mapError(refused),
+  );
+
+const ask = Effect.fn("studio.ask")(function* (
+  threadId: string,
+  project: string,
+  changes: ReadonlyArray<{ readonly setting: string; readonly value: Schema.Json }>,
+) {
+  const studio = yield* StudioSettings.StudioSettings;
+  const workflows = yield* Workflows.Workflows;
+  const asked = yield* studio.asked({ project, changes }).pipe(Effect.mapError(refused));
+  if ((yield* openCards(workflows, threadId)).length >= OPEN_MOST) {
+    return yield* invalid(
+      `The owner has ${OPEN_MOST} of your cards open, the most at once. Ask them to answer one first.`,
+    );
+  }
+  const key = yield* Effect.sync(SecureRandom.uuidV4Unsafe);
+  const { runId } = yield* workflows
+    .start(
+      STUDIO_CHANGE,
+      { project, changes: asked },
+      {
+        idempotencyKey: `studio/change/${key}/`,
+        // The chat shows the cards of the runs about its thread.
+        subject: {
+          kind: WorkflowReferenceKind.thread,
+          key: threadId,
+          address: { threadId },
+          title: "",
+        },
+      },
+    )
+    .pipe(Effect.mapError(refused));
+  const run = yield* workflows
+    .waitFor(runId, (now) => now.status !== "running")
+    .pipe(Effect.timeoutOption(ASK_WAITS));
+  const status = Option.isNone(run) ? "running" : run.value.status;
+  if (status === "waiting") {
+    return "The owner has it on a card. Nothing has changed yet: a message tells you how it ended.";
+  }
+  if (status === "running") {
+    return "It's still getting ready to ask the owner. Nothing has changed yet: a message tells you how it ended.";
+  }
+  return status === "completed"
+    ? "It was asked, and has ended: a message says how."
+    : yield* invalid(
+        `Not asked: ${(Option.isSome(run) ? run.value.detail : null) ?? "it ended first"}`,
+      );
+});
+
+export const layer = McpToolAccess.toLayer(StudioToolkit, {
+  t3_studio: McpToolAccess.writes((input) =>
+    Effect.gen(function* () {
+      const threadId = yield* studioThread;
+      const studio = yield* StudioSettings.StudioSettings;
+      const { project } = input;
+      switch (input.action) {
+        case "settings":
+          return { read: yield* studio.app.pipe(Effect.mapError(refused)) };
+        case "project":
+          return project === undefined
+            ? yield* invalid("project needs `project`, a project's name.")
+            : { read: yield* studio.project(project).pipe(Effect.mapError(refused)) };
+        case "history":
+          return { read: yield* studio.history(project).pipe(Effect.mapError(refused)) };
+        case "models":
+          return { read: yield* studio.models };
+        case "cards": {
+          const workflows = yield* Workflows.Workflows;
+          const open = yield* openCards(workflows, threadId);
+          return { read: open.map(({ title, startedAt }) => ({ title, askedAt: startedAt })) };
+        }
+        case "ask":
+          return project === undefined || input.changes === undefined
+            ? yield* invalid("ask needs `project` and `changes`.")
+            : { text: yield* ask(threadId, project, input.changes) };
+        case "change": {
+          if (input.setting === undefined || input.value === undefined) {
+            return yield* invalid("change needs `setting` and `value`.");
+          }
+          const change = yield* studio
+            .change({ setting: input.setting, project, value: input.value })
+            .pipe(Effect.mapError(refused));
+          return change === null
+            ? { text: "It already is so, so nothing changed." }
+            : {
+                text: `${change.title}: ${change.before} before, ${change.after} now.`,
+                studioChangeId: change.id,
+              };
+        }
+      }
+    }),
+  ),
+});

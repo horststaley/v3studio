@@ -1,0 +1,37 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { StudioPage } from "@t3tools/contracts/studio";
+import * as Schema from "effect/Schema";
+
+const isEnvironmentId = Schema.is(EnvironmentId);
+const isPage = Schema.is(StudioPage);
+
+export interface SettingsPageLink {
+  readonly environmentId: EnvironmentId;
+  readonly page: StudioPage;
+  /** The project whose workflow settings the page opens at. */
+  readonly project?: string;
+}
+
+const PREFIX = "/settings/";
+
+/** A relative link to one settings page of a server, as the web app's own route spells it. */
+export const settingsPageHref = ({ environmentId, page, project }: SettingsPageLink): string =>
+  `${PREFIX}${page}?${new URLSearchParams({
+    machine: environmentId,
+    ...(project === undefined ? {} : { entry: project }),
+  })
+    .toString()
+    // A bare parenthesis would end the Markdown link it is in.
+    .replaceAll("(", "%28")
+    .replaceAll(")", "%29")}`;
+
+/** The page a `settingsPageHref` opens. Without its server it may be a path in someone's project. */
+export function parseSettingsPageHref(href: string): SettingsPageLink | null {
+  if (!href.startsWith(PREFIX)) return null;
+  const [page = "", query = ""] = href.slice(PREFIX.length).split("?", 2);
+  const params = new URLSearchParams(query.split("#", 1)[0]);
+  const environmentId = params.get("machine");
+  const project = params.get("entry");
+  if (!isPage(page) || !isEnvironmentId(environmentId)) return null;
+  return { environmentId, page, ...(project ? { project } : {}) };
+}

@@ -39,7 +39,11 @@ import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
-import { callerIsDispatcher, hiddenFromThreadsButDispatchers } from "../mcp/workflowRoles.ts";
+import {
+  callerIsDispatcher,
+  callerIsStudio,
+  hiddenFromThreadsButDispatchers,
+} from "../mcp/workflowRoles.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import {
   CLAUDE_PROVIDER,
@@ -373,13 +377,14 @@ it.layer(layerAdvertisedTools)("AgentContextBudget", (it) => {
           JSON.stringify(
             mcp.tools
               // No agent in a thread is offered these, so they cost no agent any context. A project
-              // dispatcher's tools are offered to its thread alone, never to an ordinary one.
+              // dispatcher's tools, and the Studio chat's, are offered to its thread alone.
               .filter(({ annotations }) => {
                 const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
                 return (
                   enabledWhen !== McpInvocationContext.hiddenFromThreads &&
                   enabledWhen !== McpInvocationContext.linkedCallersOnly &&
                   enabledWhen !== callerIsDispatcher &&
+                  enabledWhen !== callerIsStudio &&
                   enabledWhen !== hiddenFromThreadsButDispatchers
                 );
               })

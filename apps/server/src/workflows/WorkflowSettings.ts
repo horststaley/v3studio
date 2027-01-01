@@ -6,6 +6,7 @@ import type { IssueScopeRef } from "@t3tools/contracts/issue";
 import type { VcsRemote } from "@t3tools/contracts/vcs";
 import {
   WorkflowSettingsChoices,
+  type WorkflowSettingsEntry,
   WorkflowSettingsError,
   type WorkflowSettingsFolderChoicesInput,
   type WorkflowSettingsGroup,
@@ -32,6 +33,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type { IssueService } from "../issue/IssueService.ts";
+import { workflowWay } from "../studio/settingsList.ts";
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { prefixUpperBound } from "./WorkflowStore.ts";
 import {
@@ -75,6 +77,19 @@ export interface SettingsRow extends Stored {
 export interface SavedBy {
   readonly label: string;
   readonly sessionId?: string | undefined;
+  /** The Studio chat, which signs in to nothing: only what `workflowWay` lets it change at once. */
+  readonly studio?: true;
+}
+
+/** One field of one entry, and what it becomes; undefined leaves it unset. */
+export interface FieldChange {
+  /** The settings' name, as in `T3.settings`. */
+  readonly name: string;
+  readonly entry: string;
+  readonly field: string;
+  readonly value: Schema.Json | undefined;
+  /** Change it only while it still holds this. */
+  readonly was?: { readonly value: Schema.Json | undefined };
 }
 
 export interface SettingsStore {
@@ -263,6 +278,29 @@ export class WorkflowSettings extends Context.Service<
       by: SavedBy,
       nameOf?: ModelName,
     ) => Effect.Effect<WorkflowSettingsSaveResult, WorkflowSettingsError>;
+    /**
+     * Sets one field and leaves the rest as it is now, for the Studio chat and the Undo of what it
+     * changed. Nothing is saved when the field already holds the value, or no longer holds `was`.
+     */
+    readonly setField: (
+      change: FieldChange,
+      by: SavedBy,
+      nameOf?: ModelName,
+    ) => Effect.Effect<
+      {
+        readonly changed: boolean;
+        readonly before: Schema.Json | undefined;
+        readonly after: Schema.Json | undefined;
+      },
+      WorkflowSettingsError
+    >;
+    /** What is wrong with these fields of an entry, said for the owner; undefined for nothing. */
+    readonly problemWith: (
+      name: string,
+      entry: string,
+      fields: WorkflowSettingsEntry["values"],
+      nameOf?: ModelName,
+    ) => Effect.Effect<string | undefined>;
     /** What the workflow lists for a field with `folders`. */
     readonly folderChoices: (
       input: WorkflowSettingsFolderChoicesInput,
@@ -544,7 +582,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
       note: string | null,
       nameOf?: ModelName,
     ) {
-      if (by.sessionId === undefined) {
+      if (by.sessionId === undefined && by.studio !== true) {
         return yield* refusal(
           "Only a signed-in app can change workflow settings: not an MCP client, a thread, a workflow run or a token issued from the command line.",
         );
@@ -560,6 +598,20 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
         );
       }
       const values = filled(declaration, given);
+      if (by.sessionId === undefined) {
+        // Whatever its agent asked, and whatever else this save would change beside it.
+        const more = changes(
+          declaration,
+          { shared: now.shared, entries: now.entries },
+          values,
+        ).some(
+          ({ entry, field }) =>
+            entry === null ||
+            workflowWay(name, declaration.fields.find(({ key }) => key === field) ?? null) !==
+              "now",
+        );
+        if (more) return yield* refusal("The Studio chat can't change this by itself.");
+      }
       // Until the app can ask for the owner's confirmation, a confirm field stays as
       // the files give it, or where they give nothing, as it is now (which `now` reads with the
       // files' values over the saved ones). An entry added or removed counts too: it sets or drops
@@ -690,6 +742,61 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
       save: Effect.fn("WorkflowSettings.save")(function* (input, by, nameOf) {
         return yield* keep(input.name, input.baseVersion, input.values, by, null, nameOf);
       }, inTurn),
+      setField: Effect.fn("WorkflowSettings.setField")(function* (change, by, nameOf) {
+        const at = declared.get(change.name);
+        if (at === undefined) {
+          return yield* refusal(`No loaded workflow declares settings("${change.name}").`);
+        }
+        const now = at.declared.handle.now();
+        const entry = entryOf(now, change.entry);
+        if (entry === undefined) return yield* refusal(`There is no ${change.entry} any more.`);
+        if (!at.declared.declaration.fields.some(({ key }) => key === change.field)) {
+          return yield* refusal(`${change.entry} has no setting "${change.field}".`);
+        }
+        const before = entry.values[change.field];
+        if (
+          same(before, change.value) ||
+          (change.was !== undefined && !same(before, change.was.value))
+        ) {
+          return { changed: false, before, after: before };
+        }
+        const { [change.field]: _was, ...others } = entry.values;
+        const values =
+          change.value === undefined ? others : { ...others, [change.field]: change.value };
+        yield* keep(
+          change.name,
+          now.version,
+          {
+            shared: now.shared,
+            entries: { ...now.entries, [change.entry]: { on: entry.on, values } },
+          },
+          by,
+          null,
+          nameOf,
+        );
+        // Read back, as a field left unset can take its default.
+        const after = entryOf(at.declared.handle.now(), change.entry)?.values[change.field];
+        return { changed: true, before, after };
+      }, inTurn),
+      problemWith: (name, entry, fields, nameOf) =>
+        Effect.sync(() => {
+          const one = declared.get(name)?.declared;
+          const now = one?.handle.now();
+          const was = now === undefined ? undefined : entryOf(now, entry);
+          if (one === undefined || now === undefined || was === undefined) {
+            return `There is no ${entry} any more.`;
+          }
+          const from = { shared: now.shared, entries: now.entries };
+          const values = filled(one.declaration, {
+            shared: now.shared,
+            entries: {
+              ...now.entries,
+              [entry]: { on: was.on, values: { ...was.values, ...fields } },
+            },
+          });
+          const found = problems(one, values, waitingIn(one, values), { nameOf, from });
+          return found.length === 0 ? undefined : found.map(({ message }) => message).join("; ");
+        }),
       undo: Effect.fn("WorkflowSettings.undo")(function* (input, by, nameOf) {
         const at = declared.get(input.name);
         if (at === undefined) {

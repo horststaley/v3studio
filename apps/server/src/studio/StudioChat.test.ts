@@ -1,0 +1,204 @@
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as Workflows from "../workflows/Workflows.ts";
+import * as StudioChat from "./StudioChat.ts";
+
+interface Shell {
+  archivedAt: string | null;
+  deletedAt: string | null;
+  role?: string;
+}
+
+const provider = (instanceId: string, driver = "claudeAgent") =>
+  ({
+    instanceId: ProviderInstanceId.make(instanceId),
+    driver: ProviderDriverKind.make(driver),
+    enabled: true,
+    installed: true,
+    status: "ready",
+    models: [{ slug: `${instanceId}-model`, name: instanceId }],
+  }) as unknown as ServerProvider;
+
+/** A server whose `loop-studio` makes a thread, as the loop's own does. */
+const world = (
+  options: {
+    readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
+    readonly providers?: ReadonlyArray<ServerProvider>;
+    /** How the workflow ends without a thread. */
+    readonly stops?: string;
+  } = {},
+) => {
+  const shells = new Map<string, Shell>();
+  const started: Array<{ readonly workflow: string; readonly payload: unknown }> = [];
+  const runs = new Map<string, { thread: string | null; endedAt: string | null }>();
+  let stored: string | undefined;
+  const layer = StudioChat.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(
+          Workflows.Workflows,
+          Workflows.Workflows.of({
+            ...Workflows.disabled,
+            start: (workflow, payload) =>
+              Effect.gen(function* () {
+                // As long as a start takes, in which another device's would come.
+                yield* Effect.yieldNow;
+                started.push({ workflow, payload });
+                const runId = `run-${started.length}`;
+                const thread = options.stops === undefined ? `thread-${started.length}` : null;
+                if (thread !== null) shells.set(thread, { archivedAt: null, deletedAt: null });
+                runs.set(runId, { thread, endedAt: thread === null ? "now" : null });
+                return { runId } as never;
+              }),
+            get: (runId) =>
+              Effect.succeed({
+                run: {
+                  endedAt: runs.get(runId)?.endedAt,
+                  status: "running",
+                  detail: options.stops,
+                },
+                steps: [{ threadId: runs.get(runId)?.thread ?? null }],
+                references: [],
+                questions: [],
+              } as never),
+            list: () =>
+              Effect.succeed(
+                [...runs]
+                  .map(([runId, run]) => ({ runId, status: "running", ...run }))
+                  .toReversed(),
+              ) as never,
+            stored: () =>
+              Effect.sync(() =>
+                stored === undefined ? [] : [{ key: "engine/studio/thread", value: stored }],
+              ),
+          }),
+        ),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: (id) =>
+            Effect.sync(() => {
+              const shell = shells.get(id);
+              return shell === undefined
+                ? null
+                : ({ id, ...shell, workflowRun: { role: shell.role ?? "studio" } } as never);
+            }),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              assert.equal(command.type, "thread.unarchive");
+              if ("threadId" in command) shells.get(command.threadId)!.archivedAt = null;
+              return {} as never;
+            }),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/projects",
+          ensureScratchProject: Effect.succeed({ projectId: ProjectId.make("scratch") }),
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed(options.providers ?? [provider("claudeAgent")]),
+        }),
+        ServerSettings.layerTest(options.settings ?? {}),
+      ),
+    ),
+  );
+  return {
+    layer,
+    shells,
+    started,
+    /** The chat's first turn is over, and its workflow has kept the thread. */
+    settle: () => {
+      for (const run of runs.values()) {
+        run.endedAt = "now";
+        stored = run.thread ?? undefined;
+      }
+    },
+  };
+};
+const open = Effect.flatMap(StudioChat.StudioChat, (chat) => chat.open);
+
+it.effect("two devices that open it at once get one chat, and the same one ever after", () => {
+  const w = world();
+  return Effect.gen(function* () {
+    const both = yield* Effect.all([open, open], { concurrency: 2 });
+    const same = { threadId: ThreadId.make("thread-1") };
+    assert.deepEqual(both, [same, same]);
+    assert.deepEqual(w.started, [
+      {
+        workflow: "loop-studio",
+        payload: {
+          project: "scratch",
+          model: { instanceId: "claudeAgent", model: "claudeAgent-model" },
+        },
+      },
+    ]);
+    w.settle();
+    w.shells.get("thread-1")!.archivedAt = "yesterday";
+    assert.deepEqual(yield* open, same);
+    assert.isNull(w.shells.get("thread-1")!.archivedAt);
+    assert.lengthOf(w.started, 1);
+    // Deleted, it is made anew.
+    w.shells.get("thread-1")!.deletedAt = "today";
+    assert.deepEqual(yield* open, { threadId: ThreadId.make("thread-2") });
+  }).pipe(Effect.provide(w.layer));
+});
+
+it.effect("never opens a thread that isn't held to the chat's own role", () => {
+  const w = world();
+  return Effect.gen(function* () {
+    yield* open;
+    w.settle();
+    w.shells.get("thread-1")!.role = "builder";
+    assert.deepEqual(yield* open, { threadId: ThreadId.make("thread-2") });
+  }).pipe(Effect.provide(w.layer));
+});
+
+it.effect("runs on the default model where that is Claude's own, and never in a box", () => {
+  const boxed = {
+    driver: ProviderDriverKind.make("claudeAgent"),
+    config: { binaryPath: "/usr/local/bin/loop-box-claude" },
+  };
+  const chosen = { instanceId: ProviderInstanceId.make("work"), model: "opus" };
+  const providers = [provider("codex", "codex"), provider("box"), provider("work")];
+  const modelOf = (defaultModelSelection: typeof chosen) => {
+    const w = world({
+      providers,
+      settings: { defaultModelSelection, providerInstances: { [boxedId]: boxed } },
+    });
+    return open.pipe(
+      Effect.provide(w.layer),
+      Effect.map(() => (w.started[0]!.payload as { readonly model: unknown }).model),
+    );
+  };
+  const boxedId = ProviderInstanceId.make("box");
+  return Effect.gen(function* () {
+    assert.deepEqual(yield* modelOf(chosen), chosen);
+    const other = { instanceId: "work", model: "work-model" };
+    assert.deepEqual(yield* modelOf({ ...chosen, instanceId: boxedId }), other);
+    assert.deepEqual(
+      yield* modelOf({ ...chosen, instanceId: ProviderInstanceId.make("codex") }),
+      other,
+    );
+  });
+});
+
+it.effect("says why it can't be opened", () =>
+  Effect.gen(function* () {
+    const why = (options: Parameters<typeof world>[0]) =>
+      Effect.flip(open).pipe(
+        Effect.provide(world(options).layer),
+        Effect.map(({ message }) => message),
+      );
+    assert.include(
+      yield* why({ providers: [provider("codex", "codex")] }),
+      "needs a Claude account",
+    );
+    assert.include(yield* why({ stops: "No such model" }), "No such model");
+  }),
+);

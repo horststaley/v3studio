@@ -76,6 +76,7 @@ import {
   TicketFacts,
   Verdict,
 } from "./lib/schemas.ts";
+import { studioWorkflows } from "./lib/studio.ts";
 import { reviewsIn } from "./lib/tellDispatcher.ts";
 import * as ticketChange from "./lib/ticketChange.ts";
 import * as warden from "./lib/warden.ts";
@@ -1612,6 +1613,9 @@ paidExperiments();
 // it proposes and starts.
 dispatcherWorkflow(loop, WORKFLOW);
 dispatcherActions(loop, ticket);
+
+// The Studio chat, and the card for a change of a project's settings it was asked for.
+studioWorkflows(loop);
 
 // Sets a project up for all of the above, on one Yes.
 projectProposal(loop);

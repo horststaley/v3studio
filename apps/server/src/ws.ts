@@ -172,6 +172,8 @@ import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.t
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
+import * as StudioChat from "./studio/StudioChat.ts";
+import * as StudioSettings from "./studio/StudioSettings.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
@@ -3462,6 +3464,8 @@ const layerWsRpc = (
         const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
+        const studioChat = yield* StudioChat.StudioChat;
+        const studioSettings = yield* StudioSettings.StudioSettings;
         const workflows = yield* Workflows.Workflows;
         const push = yield* PushNotifier.PushNotifier;
         const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
@@ -4087,6 +4091,10 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
               Effect.andThen(scheduledTasks.setEnabled(input)),
             ),
+          [WS_METHODS.studioOpen]: (_input) => studioChat.open,
+          [WS_METHODS.studioChanges]: (_input) => studioSettings.changes,
+          [WS_METHODS.studioUndo]: (input) =>
+            Effect.flatMap(signedInAs, (by) => studioSettings.undo(input, by)),
           [WS_METHODS.homeWidgetsSubscribe]: (_input) => homeWidgets.subscribeList(),
           [WS_METHODS.homeWidgetsApplyEdits]: (input) =>
             Effect.annotateCurrentSpan({ "home_widget.id": input.id }).pipe(

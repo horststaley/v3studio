@@ -5,9 +5,11 @@ import { dispatcherActions } from "../lib/dispatcherActions.ts";
 import * as messages from "../lib/messages.ts";
 import { paidExperiments, TIMES } from "../lib/paidExperiment.ts";
 import { LOOP } from "../lib/projects.ts";
+import { studioWorkflows } from "../lib/studio.ts";
 import { reviewsIn } from "../lib/tellDispatcher.ts";
 
 const loop = T3.settings("loop", LOOP);
+studioWorkflows(loop);
 
 T3.workflow(
   "stand-in-ticket",

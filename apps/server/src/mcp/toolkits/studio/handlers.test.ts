@@ -1,0 +1,152 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type StudioChange, StudioError } from "@t3tools/contracts/studio";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+
+import * as StudioSettings from "../../../studio/StudioSettings.ts";
+import * as Workflows from "../../../workflows/Workflows.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
+import * as StudioHandlers from "./handlers.ts";
+import { StudioToolkit } from "./tools.ts";
+
+const CHANGE: StudioChange = {
+  id: "studio-change:1" as StudioChange["id"],
+  title: "Daily digest",
+  project: "garden",
+  before: "On",
+  after: "Off",
+  page: "workflows",
+  changedAt: "2026-12-25T10:00:00.000Z",
+  undone: null,
+};
+const ROUNDS = { field: "rounds", before: 3, after: 5 };
+
+const handlersWith = (
+  workflows: Partial<Workflows.Workflows["Service"]>,
+  role: "studio" | "dispatcher" | "none" = "studio",
+) =>
+  McpToolAccess.HandlersLayer.layer(StudioHandlers.layer).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        McpToolAccessTestkit.liveThreadsLayer,
+        Layer.succeed(McpInvocationContext.McpInvocationContext, {
+          environmentId: EnvironmentId.make("environment:studio"),
+          requestNamespace: "thread:studio",
+          thread: {
+            threadId: ThreadId.make("thread-studio"),
+            providerSessionId: "session-studio",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            subagent: false,
+            ...(role === "none" ? {} : { workflowRole: role }),
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration" as const]),
+          issuedAt: 0,
+        }),
+        Layer.succeed(
+          Workflows.Workflows,
+          Workflows.Workflows.of({ ...Workflows.disabled, ...workflows }),
+        ),
+        Layer.mock(StudioSettings.StudioSettings)({
+          app: Effect.succeed({ pages: [] }),
+          models: Effect.succeed([]),
+          changes: Stream.empty,
+          change: ({ setting, value }) =>
+            setting !== "dispatcher_digest"
+              ? Effect.fail(new StudioError({ message: `${setting} can't be changed here.` }))
+              : Effect.succeed(value === true ? null : CHANGE),
+          asked: () => Effect.succeed([ROUNDS]),
+        }),
+      ),
+    ),
+  );
+
+const call = (input: Record<string, unknown>) =>
+  Effect.gen(function* () {
+    const toolkit = yield* StudioToolkit;
+    return yield* toolkit.handle("t3_studio", input as never).pipe(
+      Stream.unwrap,
+      Stream.runCollect,
+      Effect.map((parts) => parts.at(-1)?.result),
+    );
+  });
+const card = (n: number) =>
+  ({
+    runId: `run-${n}`,
+    workflow: "loop-studio-change",
+    title: "Settings of garden",
+    status: "waiting",
+    detail: "change",
+    startedAt: "2026-12-25T10:00:00.000Z",
+  }) as never;
+
+it.effect("changes a setting at once, and gives the chat's row the change", () =>
+  Effect.gen(function* () {
+    const change = { action: "change", setting: "dispatcher_digest", project: "garden" };
+    expect(yield* call({ ...change, value: false })).toEqual({
+      text: "Daily digest: On before, Off now.",
+      studioChangeId: "studio-change:1",
+    });
+    expect(yield* call({ ...change, value: true })).toEqual({
+      text: "It already is so, so nothing changed.",
+    });
+    expect(yield* call({ ...change, setting: "merge_method", value: "merge" })).toMatchObject({
+      message: "merge_method can't be changed here.",
+    });
+  }).pipe(Effect.provide(handlersWith({}))),
+);
+
+it.effect("puts a project's change on one card about its own thread, five at most", () => {
+  const starts: Array<unknown> = [];
+  let open = 0;
+  return Effect.gen(function* () {
+    const ask = {
+      action: "ask",
+      project: "garden",
+      changes: [{ setting: "rounds", value: 5 }],
+    };
+    expect(yield* call(ask)).toMatchObject({
+      text: expect.stringContaining("Nothing has changed yet"),
+    });
+    expect(starts).toMatchObject([
+      [
+        "loop-studio-change",
+        { project: "garden", changes: [ROUNDS] },
+        { subject: { kind: "thread", key: "thread-studio" } },
+      ],
+    ]);
+    open = 5;
+    expect(yield* call(ask)).toMatchObject({ message: expect.stringContaining("5 of your cards") });
+    expect(starts).toHaveLength(1);
+    expect(yield* call({ action: "cards" })).toMatchObject({
+      read: Array.from({ length: 5 }, () => ({ title: "Settings of garden" })),
+    });
+  }).pipe(
+    Effect.provide(
+      handlersWith({
+        start: (...input) =>
+          Effect.sync(() => {
+            starts.push(input);
+            return { runId: "run-1" } as never;
+          }),
+        waitFor: () => Effect.succeed(card(1)),
+        list: () => Effect.succeed(Array.from({ length: open }, (_, n) => card(n))),
+      }),
+    ),
+  );
+});
+
+it.effect("answers no thread but the Studio chat", () =>
+  Effect.forEach(["dispatcher", "none"] as const, (role) =>
+    call({ action: "settings" }).pipe(
+      Effect.provide(handlersWith({}, role)),
+      Effect.map((result) => expect(result).toBeInstanceOf(OrchestratorMcpFailure)),
+    ),
+  ),
+);

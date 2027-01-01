@@ -219,6 +219,11 @@ const make = Effect.gen(function* () {
           reason: "A dispatcher belongs to its project, so its thread stays there.",
         });
       }
+      if (thread.workflowRun?.role === "studio") {
+        return yield* new ThreadWorkspaceError({
+          reason: "The Studio chat belongs to no project, so it stays where it is.",
+        });
+      }
       const blocker = yield* threads
         .getThreadRecords(threadId, ["runs", "runtimeRequests"], UNFINISHED_WORK_RECORD_FILTER)
         .pipe(

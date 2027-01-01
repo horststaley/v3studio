@@ -1,0 +1,681 @@
+// What the Studio chat does with settings: reads them, changes the few the server's list lets it
+// change at once, and keeps each change with both values, so that the owner can undo it from any
+// device. `settingsList.ts` is the list, and every action here goes by it.
+import {
+  type ModelSelection,
+  ModelSelection as ModelSelectionSchema,
+} from "@t3tools/contracts/modelSelection";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { isProviderAvailable } from "@t3tools/contracts/server";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
+import {
+  type StudioChange,
+  type StudioChanges,
+  StudioError,
+  type StudioPage,
+  type StudioUndoInput,
+} from "@t3tools/contracts/studio";
+import type {
+  WorkflowSettingsEntry,
+  WorkflowSettingsField,
+  WorkflowSettingsGroup,
+} from "@t3tools/contracts/workflowSettings";
+import { settingsPageHref } from "@t3tools/shared/settingsPageLinks";
+import {
+  DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
+  SIDEBAR_ROW_LAYOUT_GUIDE,
+  sidebarRowLayoutProblem,
+} from "@t3tools/shared/sidebarRowLayout";
+import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { redactServerSettingsForClient, ServerSettingsService } from "../serverSettings.ts";
+import { type ModelName, same } from "../workflows/settings.ts";
+import * as WorkflowSettings from "../workflows/WorkflowSettings.ts";
+import {
+  APP_SETTINGS,
+  appSetting,
+  DEVICE_SETTINGS,
+  LOOP_SETTINGS,
+  type StudioWay,
+  workflowWay,
+} from "./settingsList.ts";
+import { appWords, fieldWords, modelProblem } from "./settingsWords.ts";
+
+/** As many rows as a client is given: a chat's older ones still show what its agent said. */
+const CHANGES_SHOWN = 300;
+/** How much of a brief or another long text the chat is given. */
+const TEXT_SHOWN = 2_000;
+/** Who made a change, in the project's history. */
+const STUDIO = { label: "Studio chat", studio: true } as const;
+
+const fail = (message: string) => new StudioError({ message });
+
+/** What a change was made to. */
+const Target = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("app"), key: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("project"), entry: Schema.String, field: Schema.String }),
+]);
+type Target = typeof Target.Type;
+const Value = Schema.NullOr(Schema.Json);
+const Row = Schema.Struct({
+  id: Schema.String,
+  target: Schema.fromJsonString(Target),
+  title: Schema.String,
+  page: Schema.String,
+  before: Schema.fromJsonString(Value),
+  after: Schema.fromJsonString(Value),
+  beforeText: Schema.String,
+  afterText: Schema.String,
+  changedAt: Schema.String,
+  undoneAt: Schema.NullOr(Schema.String),
+  undoneBy: Schema.NullOr(Schema.String),
+});
+const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row));
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
+const decodeModel = Schema.decodeUnknownEffect(ModelSelectionSchema);
+
+const toChange = (row: typeof Row.Type): StudioChange => ({
+  id: row.id as StudioChange["id"],
+  title: row.title,
+  ...(row.target.kind === "project" ? { project: row.target.entry } : {}),
+  before: row.beforeText,
+  after: row.afterText,
+  page: row.page as StudioPage,
+  changedAt: row.changedAt,
+  undone: row.undoneAt === null ? null : { at: row.undoneAt, by: row.undoneBy ?? "" },
+});
+
+/** One field of a project that the chat asks the owner about, as its card's run is given it. */
+export interface AskedField {
+  readonly field: string;
+  /** Null for a field with no value. */
+  readonly before: Schema.Json;
+  readonly after: Schema.Json;
+}
+
+export class StudioSettings extends Context.Service<
+  StudioSettings,
+  {
+    /** Every app setting by its page, those each device keeps, and the projects there are. */
+    readonly app: Effect.Effect<Schema.Json, StudioError>;
+    /** A project's workflow settings as they are now. */
+    readonly project: (project: string) => Effect.Effect<Schema.Json, StudioError>;
+    /** What changed: the projects' histories, or one's, and what this chat changed. */
+    readonly history: (project?: string) => Effect.Effect<Schema.Json, StudioError>;
+    /** The accounts that are on, with their models and each one's options. */
+    readonly models: Effect.Effect<Schema.Json>;
+    /** Changes one setting at once; null when it already is so. */
+    readonly change: (input: {
+      readonly setting: string;
+      readonly project?: string | undefined;
+      readonly value: Schema.Json;
+    }) => Effect.Effect<StudioChange | null, StudioError>;
+    /** Checks what the chat wants to ask the owner about a project, with what it is now. */
+    readonly asked: (input: {
+      readonly project: string;
+      readonly changes: ReadonlyArray<{ readonly setting: string; readonly value: Schema.Json }>;
+    }) => Effect.Effect<ReadonlyArray<AskedField>, StudioError>;
+    /** Sets a change back, unless the setting was changed again since. */
+    readonly undo: (
+      input: StudioUndoInput,
+      by: WorkflowSettings.SavedBy,
+    ) => Effect.Effect<StudioChange, StudioError>;
+    readonly changes: Stream.Stream<StudioChanges, StudioError>;
+  }
+>()("t3/studio/StudioSettings") {}
+
+const ON_CARD =
+  "It changes only on the owner's Yes: put it on a card with `ask`, and change nothing yourself.";
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const settings = yield* ServerSettingsService;
+  const workflowSettings = yield* WorkflowSettings.WorkflowSettings;
+  const registry = yield* ProviderRegistry.ProviderRegistry;
+  const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
+  // One change or Undo at a time: of two devices' Undo at once, the second finds it undone.
+  const inTurn = (yield* Semaphore.make(1)).withPermits(1);
+  const changed = yield* PubSub.sliding<void>(1);
+
+  // The fork's own table, kept outside upstream's numbered migrations so a sync never clashes.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS studio_changes (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      target_json TEXT NOT NULL,
+      title TEXT NOT NULL,
+      page TEXT NOT NULL,
+      before_json TEXT NOT NULL,
+      after_json TEXT NOT NULL,
+      before_text TEXT NOT NULL,
+      after_text TEXT NOT NULL,
+      changed_at TEXT NOT NULL,
+      undone_at TEXT,
+      undone_by TEXT
+    )
+  `.pipe(Effect.orDie);
+  const columns = sql`id, target_json AS "target", title, page, before_json AS "before",
+    after_json AS "after", before_text AS "beforeText", after_text AS "afterText",
+    changed_at AS "changedAt", undone_at AS "undoneAt", undone_by AS "undoneBy"`;
+
+  const link = (page: StudioPage, title: string, project?: string) =>
+    `[${title}](${settingsPageHref({ environmentId, page, ...(project === undefined ? {} : { project }) })})`;
+  const providers = registry.getProviders;
+  const nameIn =
+    (known: ReadonlyArray<ServerProvider>): ModelName =>
+    (chosen) =>
+      known
+        .find((provider) => provider.instanceId === chosen.instanceId)
+        ?.models.find((model) => model.slug === chosen.model)?.name ?? chosen.model;
+  const appNow = settings.getSettings.pipe(
+    Effect.mapError(() => fail("The app's settings couldn't be read just now.")),
+  );
+
+  const rows =
+    sql`SELECT ${columns} FROM studio_changes ORDER BY seq DESC LIMIT ${CHANGES_SHOWN}`.pipe(
+      Effect.flatMap(decodeRows),
+      Effect.mapError(() => fail("The chat's changes couldn't be read just now.")),
+    );
+  const list = Effect.map(rows, (found): StudioChanges => ({ changes: found.map(toChange) }));
+
+  const record = Effect.fn("StudioSettings.record")(function* (input: {
+    readonly target: Target;
+    readonly title: string;
+    readonly page: StudioPage;
+    readonly before: Schema.Json;
+    readonly after: Schema.Json;
+    readonly beforeText: string;
+    readonly afterText: string;
+  }) {
+    const id = `studio-change:${yield* Effect.sync(SecureRandom.uuidV4Unsafe)}`;
+    const at = DateTime.formatIso(yield* DateTime.now);
+    const made = yield* sql`
+      INSERT INTO studio_changes
+        (id, target_json, title, page, before_json, after_json, before_text, after_text, changed_at)
+      VALUES (${id}, ${yield* encodeJson(input.target)}, ${input.title}, ${input.page},
+        ${yield* encodeJson(input.before)}, ${yield* encodeJson(input.after)},
+        ${input.beforeText}, ${input.afterText}, ${at})
+      RETURNING ${columns}
+    `.pipe(Effect.flatMap(decodeRows));
+    yield* PubSub.publish(changed, undefined);
+    return toChange(made[0]!);
+  }, Effect.orDie);
+
+  const loop = Effect.gen(function* () {
+    const { groups } = yield* workflowSettings.list;
+    const group = groups.find(({ declaration }) => declaration.name === LOOP_SETTINGS);
+    return group ?? (yield* fail("This server has no workflow settings: workflows are off."));
+  });
+  const entryIn = (group: WorkflowSettingsGroup, project: string) =>
+    Object.hasOwn(group.values.entries, project)
+      ? Effect.succeed(group.values.entries[project]!)
+      : Effect.fail(
+          fail(
+            `There is no project "${project}". There are: ${Object.keys(group.values.entries).join(", ") || "none"}.`,
+          ),
+        );
+  const fieldIn = (group: WorkflowSettingsGroup, key: string) => {
+    const field = group.declaration.fields.find((one) => one.key === key);
+    return field === undefined
+      ? Effect.fail(fail(`A project has no setting "${key}". Read the project first.`))
+      : Effect.succeed(field);
+  };
+
+  const refused = (way: StudioWay, title: string, where: string) =>
+    fail(
+      way === "yes"
+        ? `${title}: ${ON_CARD}`
+        : `${title} can't be changed from this chat. Tell the owner where it is: ${where}.`,
+    );
+
+  /** The value an app setting would get, checked, as the settings file keeps it. */
+  const appValue = Effect.fn("StudioSettings.appValue")(function* (
+    key: string,
+    value: Schema.Json,
+    known: ReadonlyArray<ServerProvider>,
+  ): Effect.fn.Return<ServerSettingsPatch, StudioError> {
+    switch (key) {
+      case "defaultModelSelection": {
+        if (value === null) return { defaultModelSelection: null };
+        const model = yield* decodeModel(value).pipe(
+          Effect.mapError(() =>
+            fail('A model is { "instanceId", "model", "options": [{ "id", "value" }] }, or null.'),
+          ),
+        );
+        const problem = modelProblem(known, model);
+        return problem === undefined ? { defaultModelSelection: model } : yield* fail(problem);
+      }
+      case "defaultSidebarRowLayout": {
+        const lines =
+          typeof value === "object" && value !== null && !Array.isArray(value)
+            ? Object.entries(value)
+            : undefined;
+        if (
+          lines === undefined ||
+          !lines.every(
+            ([, items]) =>
+              Array.isArray(items) && items.every((item: unknown) => typeof item === "string"),
+          )
+        ) {
+          return yield* fail("A layout is an object of lines, each a list of items.");
+        }
+        const layout = Object.fromEntries(lines) as Record<string, ReadonlyArray<string>>;
+        const problem = sidebarRowLayoutProblem(layout);
+        return problem === null
+          ? {
+              defaultSidebarRowLayout: layout,
+              // Each client takes a layout once per time it is set.
+              defaultSidebarRowLayoutSetAt: DateTime.formatIso(yield* DateTime.now),
+            }
+          : yield* fail(problem);
+      }
+      case "hideTaggedThreads":
+        return typeof value === "boolean"
+          ? { hideTaggedThreads: value }
+          : yield* fail("It is true or false.");
+      case "hiddenThreadTags":
+        return Array.isArray(value) &&
+          value.every((tag: unknown) => typeof tag === "string" && tag.trim() !== "")
+          ? { hiddenThreadTags: (value as ReadonlyArray<string>).map((tag) => tag.trim()) }
+          : yield* fail("It is a list of tags.");
+      default:
+        // On the list with no way to set it: nothing is changed.
+        return yield* fail("This setting can't be changed from this chat.");
+    }
+  });
+
+  const writeApp = (patch: ServerSettingsPatch, guard: (current: ServerSettings) => boolean) =>
+    settings
+      .updateSettings(patch, guard)
+      .pipe(
+        Effect.mapError((error) =>
+          fail(
+            error.operation === "write-managed-setting" ||
+              error.operation === "use-disallowed-provider"
+              ? error.message
+              : "The setting couldn't be saved. The server's log says why.",
+          ),
+        ),
+      );
+
+  const changeApp = Effect.fn("StudioSettings.changeApp")(function* (
+    key: string,
+    value: Schema.Json,
+  ) {
+    const setting = appSetting(key);
+    if (setting === undefined) {
+      return yield* fail(`There is no setting "${key}" on this server. Read the settings first.`);
+    }
+    if (setting.way !== "now") {
+      return yield* refused(setting.way, setting.title, link(setting.page, setting.title));
+    }
+    const known = yield* providers;
+    const patch = yield* appValue(key, value, known);
+    const after = patch[key as keyof ServerSettingsPatch] as Schema.Json;
+    let before: Schema.Json = null;
+    let wrote = false;
+    yield* writeApp(patch, (current) => {
+      before = current[key as keyof ServerSettings] as Schema.Json;
+      wrote = !same(before, after);
+      return wrote;
+    });
+    if (!wrote) return null;
+    return yield* record({
+      target: { kind: "app", key },
+      title: setting.title,
+      page: setting.page,
+      before,
+      after,
+      beforeText: appWords(known, key, before),
+      afterText: appWords(known, key, after),
+    });
+  });
+
+  const changeProject = Effect.fn("StudioSettings.changeProject")(function* (
+    project: string,
+    key: string,
+    value: Schema.Json,
+  ) {
+    const group = yield* loop;
+    yield* entryIn(group, project);
+    const field = yield* fieldIn(group, key);
+    const way = workflowWay(LOOP_SETTINGS, field);
+    if (way !== "now") {
+      return yield* refused(way, field.title, link("workflows", `${project}'s settings`, project));
+    }
+    const known = yield* providers;
+    const {
+      changed: wrote,
+      before,
+      after,
+    } = yield* workflowSettings
+      .setField(
+        { name: LOOP_SETTINGS, entry: project, field: key, value: value ?? undefined },
+        STUDIO,
+        nameIn(known),
+      )
+      .pipe(Effect.mapError((error) => fail(error.message)));
+    if (!wrote) return null;
+    return yield* record({
+      target: { kind: "project", entry: project, field: key },
+      title: field.title,
+      page: "workflows",
+      before: before ?? null,
+      after: after ?? null,
+      beforeText: fieldWords(known, field, before),
+      afterText: fieldWords(known, field, after),
+    });
+  });
+
+  const fieldSaid = (
+    known: ReadonlyArray<ServerProvider>,
+    field: WorkflowSettingsField,
+    value: unknown,
+  ) =>
+    field.kind === "long-text" && typeof value === "string"
+      ? value.length > TEXT_SHOWN
+        ? `${value.slice(0, TEXT_SHOWN)}…`
+        : value || "None"
+      : fieldWords(known, field, value);
+
+  const undo = Effect.fn("StudioSettings.undo")(function* (
+    { id }: StudioUndoInput,
+    by: WorkflowSettings.SavedBy,
+  ) {
+    if (by.sessionId === undefined) {
+      return yield* fail("Only an app the owner signed in to can undo a change.");
+    }
+    const [row] = yield* sql`SELECT ${columns} FROM studio_changes WHERE id = ${id}`.pipe(
+      Effect.flatMap(decodeRows),
+      Effect.mapError(() => fail("The change couldn't be read just now.")),
+    );
+    if (row === undefined) return yield* fail("This change is no longer kept.");
+    if (row.undoneAt !== null) return toChange(row);
+    const again = fail(
+      `${row.title} was changed again since, so nothing was undone. It stays as it is now.`,
+    );
+    const { target } = row;
+    if (target.kind === "project") {
+      const known = yield* providers;
+      const { changed: wrote } = yield* workflowSettings
+        .setField(
+          {
+            name: LOOP_SETTINGS,
+            entry: target.entry,
+            field: target.field,
+            value: row.before ?? undefined,
+            was: { value: row.after ?? undefined },
+          },
+          { label: by.label, sessionId: by.sessionId },
+          nameIn(known),
+        )
+        .pipe(Effect.mapError((error) => fail(error.message)));
+      if (!wrote) return yield* again;
+    } else {
+      // A setting taken off the list since is the owner's to change on its page.
+      if (appSetting(target.key)?.way !== "now") {
+        return yield* fail(`${row.title} can only be changed on its page now.`);
+      }
+      let wrote = false;
+      const at = DateTime.formatIso(yield* DateTime.now);
+      yield* writeApp(
+        {
+          [target.key]: row.before,
+          ...(target.key === "defaultSidebarRowLayout" ? { defaultSidebarRowLayoutSetAt: at } : {}),
+        },
+        (current) => {
+          wrote = same(current[target.key as keyof ServerSettings], row.after);
+          return wrote;
+        },
+      );
+      if (!wrote) return yield* again;
+    }
+    const at = DateTime.formatIso(yield* DateTime.now);
+    yield* sql`
+      UPDATE studio_changes SET undone_at = ${at}, undone_by = ${by.label} WHERE id = ${id}
+    `.pipe(Effect.orDie);
+    yield* PubSub.publish(changed, undefined);
+    return toChange({ ...row, undoneAt: at, undoneBy: by.label });
+  });
+
+  return StudioSettings.of({
+    app: Effect.gen(function* () {
+      const current = redactServerSettingsForClient(yield* appNow, { secretReferences: true });
+      const known = yield* providers;
+      const { groups } = yield* workflowSettings.list;
+      const pages = new Map<StudioPage, Array<Schema.Json>>();
+      for (const [key, setting] of Object.entries(APP_SETTINGS)) {
+        if (setting === null) continue;
+        const value = current[key as keyof ServerSettings];
+        const held = pages.get(setting.page) ?? [];
+        pages.set(setting.page, held);
+        held.push({
+          title: setting.title,
+          ...(setting.hidden
+            ? { value: "Not shown to this chat" }
+            : { value: appWords(known, key, value) }),
+          ...(setting.way === "now"
+            ? { setting: key, changes: "at once", now: value as Schema.Json }
+            : {}),
+        });
+      }
+      return {
+        pages: [...pages].map(([page, held]) => ({ link: link(page, page), settings: held })),
+        onEachDevice: DEVICE_SETTINGS.map(({ title, page }) => ({ title, link: link(page, page) })),
+        projects: groups
+          .filter(({ declaration }) => declaration.name === LOOP_SETTINGS)
+          .flatMap(({ values }) =>
+            Object.entries(values.entries).map(([name, entry]) => ({ name, on: entry.on })),
+          ),
+        standardLayout: DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
+        layoutGuide: SIDEBAR_ROW_LAYOUT_GUIDE,
+      };
+    }),
+    project: Effect.fn("StudioSettings.project")(function* (project) {
+      const group = yield* loop;
+      const entry = yield* entryIn(group, project);
+      const known = yield* providers;
+      const said = (
+        fields: ReadonlyArray<WorkflowSettingsField>,
+        values: WorkflowSettingsEntry["values"],
+      ) =>
+        fields.map((field): Schema.Json => {
+          const way = workflowWay(
+            LOOP_SETTINGS,
+            fields === group.declaration.shared ? null : field,
+          );
+          const value = values[field.key];
+          return {
+            title: field.title,
+            value: fieldSaid(known, field, value),
+            ...(field.help === undefined ? {} : { help: field.help }),
+            ...(field.when === undefined
+              ? {}
+              : {
+                  onlyWith: field.when.map(
+                    (key) => fields.find((one) => one.key === key)?.title ?? key,
+                  ),
+                }),
+            ...(way === "link"
+              ? {}
+              : {
+                  setting: field.key,
+                  changes: way === "now" ? "at once" : "on the owner's Yes",
+                  kind: field.kind,
+                  now: value ?? null,
+                  ...(field.options === undefined ? {} : { options: field.options }),
+                  ...(field.models === undefined ? {} : { models: field.models }),
+                  ...(field.min === undefined ? {} : { min: field.min }),
+                  ...(field.max === undefined ? {} : { max: field.max }),
+                  ...(field.optional ? { mayBeEmpty: true } : {}),
+                }),
+          };
+        });
+      const outside = group.outside;
+      return {
+        project,
+        on: entry.on,
+        link: link("workflows", `${project}'s settings`, project),
+        settings: said(group.declaration.fields, entry.values),
+        forEveryProject: said(group.declaration.shared, group.values.shared),
+        setOnTheServer: [
+          ...(outside?.shared ?? []),
+          ...(outside !== undefined && Object.hasOwn(outside.entries, project)
+            ? outside.entries[project]!.items
+            : []),
+        ].map(({ label, value }) => ({ title: label, value })),
+        runsUnderWay: group.runsUnderWay,
+      };
+    }),
+    history: Effect.fn("StudioSettings.history")(function* (project) {
+      const { groups } = yield* workflowSettings.list;
+      const group = groups.find(({ declaration }) => declaration.name === LOOP_SETTINGS);
+      if (project !== undefined) yield* entryIn(yield* loop, project);
+      const known = yield* providers;
+      const { declaration } = group ?? {};
+      const made = (yield* list).changes;
+      return {
+        now: DateTime.formatIso(yield* DateTime.now),
+        projects: (group?.history ?? []).flatMap((version): ReadonlyArray<Schema.Json> => {
+          const changes = version.changes.filter(
+            ({ entry }) => project === undefined || entry === project,
+          );
+          if (changes.length === 0) return [];
+          return [
+            {
+              at: version.savedAt,
+              by: version.savedBy,
+              ...(version.note === null ? {} : { note: version.note }),
+              changes: changes.map(({ entry, field: key, before, after }) => {
+                const field = (entry === null ? declaration?.shared : declaration?.fields)?.find(
+                  (one) => one.key === key,
+                );
+                const words = (value: unknown) =>
+                  key === null
+                    ? value === undefined
+                      ? "Not there"
+                      : value === true
+                        ? "On"
+                        : "Off"
+                    : field === undefined
+                      ? "Not shown"
+                      : field.kind === "long-text"
+                        ? "Edited"
+                        : fieldWords(known, field, value);
+                return {
+                  ...(entry === null ? {} : { project: entry }),
+                  title: key === null ? "On or off" : (field?.title ?? key),
+                  before: words(before),
+                  after: words(after),
+                };
+              }),
+            },
+          ];
+        }),
+        byThisChat: made
+          .filter((one) => project === undefined || one.project === project)
+          .map(({ title, project: of, before, after, changedAt, undone }) => ({
+            at: changedAt,
+            title,
+            ...(of === undefined ? {} : { project: of }),
+            before,
+            after,
+            undone: undone !== null,
+          })),
+        note: "The server keeps a history of the projects' settings. Of the app's own settings it knows only what this chat changed.",
+      };
+    }),
+    models: Effect.map(providers, (known) =>
+      known
+        .filter((provider) => provider.enabled && isProviderAvailable(provider))
+        .map((provider) => ({
+          instanceId: provider.instanceId,
+          ...(provider.displayName === undefined ? {} : { name: provider.displayName }),
+          models: provider.models.map((model) => ({
+            model: model.slug,
+            name: model.name,
+            options: (model.capabilities?.optionDescriptors ?? []).map((option) => ({
+              id: option.id,
+              name: option.label,
+              values:
+                option.type === "select"
+                  ? option.options.map(({ id, label }) => ({ value: id, name: label }))
+                  : [true, false],
+            })),
+          })),
+        })),
+    ),
+    change: Effect.fn("StudioSettings.change")(
+      function* ({ setting, project, value }) {
+        return yield* project === undefined
+          ? changeApp(setting, value)
+          : changeProject(project, setting, value);
+      },
+      // A change that was made is recorded, whoever stopped waiting for it.
+      Effect.uninterruptible,
+      inTurn,
+    ),
+    asked: Effect.fn("StudioSettings.asked")(function* ({ project, changes }) {
+      const group = yield* loop;
+      const entry = yield* entryIn(group, project);
+      const known = yield* providers;
+      if (new Set(changes.map(({ setting }) => setting)).size < changes.length) {
+        return yield* fail("Name each setting once.");
+      }
+      const asked = yield* Effect.forEach(changes, ({ setting, value }) =>
+        Effect.gen(function* () {
+          const field = yield* fieldIn(group, setting);
+          const way = workflowWay(LOOP_SETTINGS, field);
+          if (way === "now") {
+            return yield* fail(`${field.title} needs no card: change it at once with \`change\`.`);
+          }
+          if (way === "link") {
+            return yield* refused(
+              way,
+              field.title,
+              link("workflows", `${project}'s settings`, project),
+            );
+          }
+          const before = entry.values[setting] ?? null;
+          if (same(before, value)) return yield* fail(`${field.title} already is so.`);
+          return {
+            field: setting,
+            before,
+            after: value,
+          } satisfies AskedField;
+        }),
+      );
+      const problem = yield* workflowSettings.problemWith(
+        LOOP_SETTINGS,
+        project,
+        Object.fromEntries(asked.map(({ field, after }) => [field, after])),
+        nameIn(known),
+      );
+      return problem === undefined ? asked : yield* fail(problem);
+    }),
+    undo: (input, by) => undo(input, by).pipe(Effect.uninterruptible, inTurn),
+    changes: Stream.unwrap(
+      Effect.gen(function* () {
+        // Subscribe before reading so a change between the two is not lost.
+        const subscription = yield* PubSub.subscribe(changed);
+        return Stream.concat(
+          Stream.fromEffect(list),
+          Stream.fromSubscription(subscription).pipe(Stream.mapEffect(() => list)),
+        );
+      }),
+    ),
+  });
+});
+
+export const layer = Layer.effect(StudioSettings, make);

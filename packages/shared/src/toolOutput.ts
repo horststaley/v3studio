@@ -69,6 +69,7 @@ interface CompactToolOutput {
   checks?: Array<{ rerun: boolean }>;
   sentMessage?: string;
   homeWidgetId?: string;
+  studioChangeId?: string;
 }
 
 function readResult(value: unknown, budget: ResultReadBudget, depth = 0): ResultEnvelope {
@@ -221,6 +222,8 @@ export function compactDynamicToolOutput(
       Predicate.isObject(data.widget) ? data.widget.id : data.homeWidgetId,
     );
     if (homeWidgetId !== undefined) output.homeWidgetId = homeWidgetId;
+    const studioChangeId = boundedId(data.studioChangeId);
+    if (studioChangeId !== undefined) output.studioChangeId = studioChangeId;
     const htmlRender = readHtmlRenderReference(data.htmlRender);
     if (htmlRender !== undefined) output.htmlRender = htmlRender;
     const mcpApp = readMcpAppReference(data[MCP_APP_OUTPUT_KEY]);
@@ -486,6 +489,16 @@ export function omitToolOutputImageData(value: unknown): unknown {
     return { ...value, content: value.content.map(omit) };
   }
   return omit(value);
+}
+
+/** The change `t3_studio` made, which clients show as a row with both values and its Undo. */
+export function studioChangeIdFromToolItem(item: {
+  readonly toolName: string | null | undefined;
+  readonly output?: unknown;
+}): string | undefined {
+  if (resolveT3McpToolId(item.toolName) !== "t3_studio") return undefined;
+  const output = compactDynamicToolOutput(item.output);
+  return output?.isError ? undefined : output?.studioChangeId;
 }
 
 /** The widget `t3_widget_set` saved, which clients show as a card the user can place. */

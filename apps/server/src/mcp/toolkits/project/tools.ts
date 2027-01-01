@@ -11,7 +11,7 @@ import {
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   OrchestrationV2DelegatedFrom,
-  OrchestrationV2WorkflowOrigin,
+  LinkedWorkflowOrigin,
   OrchestrationV2RunStatus,
 } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -244,7 +244,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
-    workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+    workflowRun: Schema.optional(LinkedWorkflowOrigin),
   }),
   success: Schema.Struct({
     threadId: ThreadId,

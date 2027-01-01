@@ -27,6 +27,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
+import { type ChatAttachment, ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -679,6 +680,79 @@ it.effect("a dispatcher's wake with nothing to report keeps an earlier message u
     assert.equal(yield* wake(dispatcher, 5, NOTHING_TO_DO), 4);
     // The same words end any other step's turn as they always did.
     assert.equal(yield* wake(yield* threadOf("reviewer"), 1, NOTHING_TO_DO), 1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("the Studio chat is listed, takes no files and stays in no project", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:studio");
+    const projectId = ProjectId.make("project:none");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create:studio"),
+      threadId,
+      projectId,
+      title: "Studio",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+      workflowRun: {
+        environmentId: EnvironmentId.make("environment:studio"),
+        runId: "run",
+        workflow: "loop-studio",
+        step: "chat",
+        role: "studio",
+      },
+    });
+    const { thread } = yield* projections.getThreadProjection(threadId);
+    assert.isUndefined(thread.lineage.workflowStep);
+
+    const send = (id: string, attachments: ReadonlyArray<ChatAttachment>) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(id),
+        threadId,
+        messageId: MessageId.make(id),
+        text: "What changed this week?",
+        attachments,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+    const refused = yield* Effect.flip(
+      send("message:studio-file", [
+        {
+          type: "file",
+          id: ChatAttachmentId.make("notes"),
+          name: "notes.txt",
+          mimeType: "text/plain",
+          sizeBytes: 5,
+        },
+      ]),
+    );
+    assert.include(String((refused as { readonly cause?: unknown }).cause), "takes no files");
+    assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 0);
+    const moved = yield* Effect.flip(
+      orchestrator.dispatch({
+        type: "thread.workspace.move",
+        commandId: CommandId.make("move:studio"),
+        threadId,
+        projectId: ProjectId.make("project:other"),
+        expectedProjectId: projectId,
+        expectedWorktreePath: null,
+        branch: null,
+        worktreePath: null,
+      } as never),
+    );
+    assert.include(JSON.stringify(moved), "belongs to no project");
+    yield* send("message:studio", []);
+    assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 1);
   }).pipe(Effect.provide(layerTest)),
 );
 

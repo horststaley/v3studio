@@ -1,0 +1,173 @@
+// The one Studio chat of this server: found again from whichever device opens it, and made the
+// first time. A workflow step starts its thread, as it does a dispatcher's, so the thread carries
+// the role that holds its agent to the Studio tool (`studioAgent.ts`).
+import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isProviderAvailable } from "@t3tools/contracts/server";
+import { StudioError, type StudioOpenResult } from "@t3tools/contracts/studio";
+import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
+import * as Semaphore from "effect/Semaphore";
+
+import { BOXED_CLAUDE } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import * as Workflows from "../workflows/Workflows.ts";
+
+/** The loop's workflow that makes the chat, which also tags its runs with this. */
+const STUDIO = "loop-studio";
+/** Where that workflow keeps the chat's thread (`STUDIO_THREAD` in `loop/workflows/lib/keys.ts`). */
+const STUDIO_THREAD = "engine/studio/thread";
+const CLAUDE = "claudeAgent";
+/** How long a new chat's thread is waited for, and how often it is looked for. */
+const OPENS_WITHIN = "45 seconds";
+const LOOK_EVERY = "200 millis";
+
+const fail = (message: string) => new StudioError({ message });
+const NOT_NOW = "The Studio chat couldn't be opened just now.";
+
+export class StudioChat extends Context.Service<
+  StudioChat,
+  {
+    /** The chat's thread, made now if there is none, and taken out of the archive. */
+    readonly open: Effect.Effect<StudioOpenResult, StudioError>;
+  }
+>()("t3/studio/StudioChat") {}
+
+const make = Effect.gen(function* () {
+  const workflows = yield* Workflows.Workflows;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+  const settings = yield* ServerSettingsService;
+  const registry = yield* ProviderRegistry.ProviderRegistry;
+  // Two devices that open it at once get one chat: the second finds what the first made.
+  const inTurn = (yield* Semaphore.make(1)).withPermits(1);
+
+  /** The thread as it is, unless it was deleted or has moved to another machine. */
+  const here = Effect.fn("StudioChat.here")(function* (id: string) {
+    const shell = yield* threads
+      .getThreadShell(ThreadId.make(id))
+      .pipe(Effect.mapError(() => fail(NOT_NOW)));
+    return shell === null ||
+      shell.deletedAt !== null ||
+      shell.handoff?.state === "departing" ||
+      shell.handoff?.state === "departed" ||
+      shell.workflowRun?.role !== "studio"
+      ? undefined
+      : shell;
+  });
+
+  const known = workflows.stored(STUDIO_THREAD).pipe(
+    Effect.mapError(() => fail(NOT_NOW)),
+    Effect.flatMap((entries) => {
+      const held = entries.find(({ key }) => key === STUDIO_THREAD)?.value;
+      return typeof held === "string" ? here(held) : Effect.undefined;
+    }),
+  );
+
+  /** The thread a run is making, once it is there. */
+  const made = Effect.fn("StudioChat.made")(function* (runId: string) {
+    for (;;) {
+      const { run, steps } = yield* workflows.get(runId).pipe(Effect.mapError(() => fail(NOT_NOW)));
+      const id = steps.find(({ threadId }) => threadId !== null)?.threadId;
+      const shell = id == null ? undefined : yield* here(id);
+      if (shell !== undefined) return shell;
+      if (run.endedAt !== null || run.status === "paused") {
+        return yield* fail(`The Studio chat couldn't be opened: ${run.detail ?? "it was stopped"}`);
+      }
+      yield* Effect.sleep(LOOK_EVERY);
+    }
+  });
+
+  /**
+   * The server's default model where it is one of Claude's, else the first of Claude's that can
+   * run. Only a Claude agent can be held to one tool, and a boxed account's box has no place for
+   * this chat.
+   */
+  const model = Effect.gen(function* () {
+    const current = yield* settings.getSettings.pipe(Effect.mapError(() => fail(NOT_NOW)));
+    const configs = deriveProviderInstanceConfigMap(current);
+    const boxed = (instanceId: string) => {
+      const config = configs[instanceId as keyof typeof configs]?.config;
+      const program = Predicate.hasProperty(config, "binaryPath") ? config.binaryPath : undefined;
+      return typeof program === "string" && program.split("/").at(-1) === BOXED_CLAUDE;
+    };
+    const usable = (yield* registry.getProviders).filter(
+      (provider) =>
+        provider.driver === CLAUDE &&
+        provider.enabled &&
+        isProviderAvailable(provider) &&
+        provider.models.length > 0 &&
+        !boxed(provider.instanceId),
+    );
+    const chosen = current.defaultModelSelection;
+    if (chosen !== null && usable.some(({ instanceId }) => instanceId === chosen.instanceId)) {
+      return chosen;
+    }
+    const first = usable.find(({ status }) => status === "ready") ?? usable[0];
+    return first === undefined
+      ? yield* fail("The Studio chat needs a Claude account on this server. Add one in Settings.")
+      : ({
+          instanceId: first.instanceId,
+          model: first.models[0]!.slug,
+        } satisfies ModelSelection);
+  });
+
+  const start = Effect.gen(function* () {
+    const { projectId } = yield* folders.ensureScratchProject.pipe(
+      Effect.mapError((error) => fail(error.message)),
+    );
+    const { runId } = yield* workflows
+      .start(
+        STUDIO,
+        { project: projectId, model: yield* model },
+        { idempotencyKey: `studio/chat/${yield* Effect.sync(SecureRandom.uuidV4Unsafe)}/` },
+      )
+      .pipe(
+        Effect.mapError((error) =>
+          fail(
+            error._tag === "WorkflowNotRegisteredError"
+              ? "This server has no Studio chat: its workflows are off or older."
+              : error.message,
+          ),
+        ),
+      );
+    return runId;
+  });
+
+  return StudioChat.of({
+    open: Effect.gen(function* () {
+      const held = yield* known;
+      if (held !== undefined) {
+        if (held.archivedAt !== null) {
+          const id = yield* Effect.sync(SecureRandom.uuidV4Unsafe);
+          yield* threads
+            .dispatch({
+              type: "thread.unarchive",
+              commandId: CommandId.make(`studio-open:${id}`),
+              threadId: held.id,
+            })
+            .pipe(Effect.mapError(() => fail(NOT_NOW)));
+        }
+        return { threadId: held.id };
+      }
+      // Its workflow keeps the thread only once the first turn is over.
+      const runs = yield* workflows
+        .list({ tag: STUDIO })
+        .pipe(Effect.mapError(() => fail(NOT_NOW)));
+      const opening = runs.find(({ endedAt, status }) => endedAt === null && status !== "paused");
+      const shell = yield* made(opening?.runId ?? (yield* start)).pipe(
+        Effect.timeoutOrElse({ duration: OPENS_WITHIN, orElse: () => Effect.fail(fail(NOT_NOW)) }),
+      );
+      return { threadId: shell.id };
+    }).pipe(inTurn),
+  });
+});
+
+export const layer = Layer.effect(StudioChat, make);

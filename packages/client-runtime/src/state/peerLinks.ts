@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   isMovedThreadId,
+  isStandingRole,
   linkOriginIsFenced,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
@@ -302,7 +303,7 @@ export const threadCanChangeProject = (
   thread: Pick<EnvironmentThreadShell, "lineage" | "handoff" | "workflowRun">,
 ): boolean =>
   thread.lineage.sideChat !== true &&
-  thread.workflowRun?.role !== "dispatcher" &&
+  !isStandingRole(thread.workflowRun?.role) &&
   thread.lineage.relationshipToParent !== "subagent" &&
   threadCanStartHandoff(thread.handoff);
 

@@ -1,0 +1,404 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { ServerSettings } from "@t3tools/contracts/settings";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { DEFAULT_STORED_SIDEBAR_ROW_LAYOUT } from "@t3tools/shared/sidebarRowLayout";
+import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import { declare, type SettingsInput } from "../workflows/settings.ts";
+import * as WorkflowSettings from "../workflows/WorkflowSettings.ts";
+import { APP_SETTINGS, appSetting } from "./settingsList.ts";
+import * as StudioSettings from "./StudioSettings.ts";
+
+const claude = ProviderInstanceId.make("claudeAgent");
+const model = (slug: string, effort?: string) => ({
+  instanceId: claude,
+  model: slug,
+  ...(effort === undefined ? {} : { options: [{ id: "effort", value: effort }] }),
+});
+const provider = {
+  instanceId: claude,
+  driver: ProviderDriverKind.make("claudeAgent"),
+  displayName: "Claude",
+  enabled: true,
+  installed: true,
+  status: "ready",
+  models: ["Opus", "Sonnet"].map((name) => ({
+    slug: name.toLowerCase(),
+    name,
+    isCustom: false,
+    capabilities: {
+      optionDescriptors: [
+        {
+          id: "effort",
+          label: "Reasoning",
+          type: "select",
+          options: [
+            { id: "high", label: "High" },
+            { id: "low", label: "Low" },
+          ],
+        },
+      ],
+    },
+  })),
+} as unknown as ServerProvider;
+
+const LOOP: SettingsInput = {
+  title: "Loop",
+  entries: "project",
+  shared: { sweep: { kind: "span", title: "Look for new tickets every", default: "15 minutes" } },
+  fields: {
+    builder: { kind: "model", title: "Builder" },
+    reviewers: { kind: "model-slots", title: "Reviewers", min: 2 },
+    rounds: { kind: "number", title: "Review rounds", min: 1, max: 20, default: 3 },
+    dispatcher: { kind: "switch", title: "Project dispatcher", default: true },
+    dispatcher_digest: { kind: "switch", title: "Daily digest", default: false },
+    dispatcher_digest_times: { kind: "text", title: "Digest time", default: "08:30" },
+    merge_method: {
+      kind: "choice",
+      title: "Merge method",
+      options: [
+        { value: "squash", label: "Squash" },
+        { value: "merge", label: "Merge commit" },
+      ],
+      default: "squash",
+    },
+    dispatcher_sites: { kind: "text", title: "Sites it may open", optional: true },
+  },
+  check: (values) =>
+    Object.entries(values.entries).flatMap(([entry, { values: held }]) =>
+      held["dispatcher_digest_times"] === "25:00"
+        ? [{ entry, field: "dispatcher_digest_times", message: "25:00 is no time of day." }]
+        : [],
+    ),
+  outside: () => ({
+    title: "Set on the server",
+    change: "",
+    problem: null,
+    shared: [],
+    entries: {
+      tailspin: { items: [{ label: "Daily spending limit", value: "$20" }], checklist: [] },
+    },
+  }),
+};
+const slot = (name: string, slug: string) => ({ name, model: model(slug) });
+const TAILSPIN = {
+  builder: model("opus"),
+  reviewers: [slot("one", "opus"), slot("two", "sonnet")],
+};
+
+const layerWorkflowSettings = Layer.effect(
+  WorkflowSettings.WorkflowSettings,
+  Effect.gen(function* () {
+    const store = WorkflowSettings.memoryStore();
+    yield* store.insert(
+      "loop",
+      0,
+      { shared: {}, entries: { tailspin: { on: true, values: TAILSPIN } } },
+      { label: "Phone" },
+      null,
+    );
+    const registry = yield* WorkflowSettings.makeRegistry(store);
+    yield* registry.accept("loop.ts", [declare("loop", LOOP, registry.source)]);
+    return registry.service({
+      runsUnderWay: () => Effect.succeed(1),
+      changed: () => Effect.void,
+      verify: () => Effect.undefined,
+    });
+  }),
+);
+
+const SECRET = "sk-made-up-key";
+const layer = StudioSettings.layer.pipe(
+  Layer.provideMerge(layerWorkflowSettings),
+  Layer.provideMerge(
+    ServerSettingsService.layerTest({
+      cloudSpeechCredentials: { openai: SECRET },
+      threadTitleInstructions: "Keep titles short",
+    }),
+  ),
+  Layer.provide(
+    Layer.mergeAll(
+      Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([provider]) }),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("env-1")),
+      }),
+    ),
+  ),
+  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+);
+
+const phone = { label: "Phone", sessionId: "session-1" };
+const settingsNow = Effect.flatMap(ServerSettingsService, (service) => service.getSettings);
+const tailspin = Effect.map(
+  Effect.flatMap(WorkflowSettings.WorkflowSettings, (service) => service.list),
+  ({ groups }) => groups[0]!,
+);
+const valuesNow = Effect.map(tailspin, (group) => group.values.entries["tailspin"]!.values);
+
+/** Each app setting the chat changes at once: a new value, a later one, and its words. */
+const AT_ONCE: ReadonlyArray<readonly [keyof ServerSettings, Schema.Json, Schema.Json, string]> = [
+  ["defaultModelSelection", model("opus", "high"), model("sonnet"), "Opus, High"],
+  [
+    "defaultSidebarRowLayout",
+    DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
+    { ...DEFAULT_STORED_SIDEBAR_ROW_LAYOUT, keep: ["middle", "bottom"] },
+    "Top: projectIcon, projectName, spacer, time. Middle: title. Bottom: environment:wide, spacer, terminals, subagents, pullRequest, issues, agents. Hidden: branch:wide",
+  ],
+  ["hideTaggedThreads", true, false, "On"],
+  ["hiddenThreadTags", ["old"], ["older"], "old"],
+];
+
+describe("the list", () => {
+  it("says of every setting of the app how the chat may change it", () => {
+    assert.sameMembers(Object.keys(APP_SETTINGS), Object.keys(ServerSettings.fields));
+    assert.sameMembers(
+      Object.entries(APP_SETTINGS).flatMap(([key, setting]) =>
+        setting?.way === "now" ? [key] : [],
+      ),
+      AT_ONCE.map(([key]) => key),
+    );
+  });
+
+  it("knows no setting that isn't on it", () => {
+    assert.isUndefined(appSetting("aNewSetting"));
+    assert.isUndefined(appSetting("toString"));
+  });
+});
+
+describe("the app's settings", () => {
+  for (const [key, value, later, words] of AT_ONCE) {
+    it.effect(`changes ${key} at once, and sets it back`, () =>
+      Effect.gen(function* () {
+        const studio = yield* StudioSettings.StudioSettings;
+        const before = (yield* settingsNow)[key];
+        const change = (yield* studio.change({ setting: key, value }))!;
+        assert.deepEqual((yield* settingsNow)[key] as Schema.Json, value);
+        assert.equal(change.after, words);
+        assert.notEqual(change.before, change.after);
+        assert.isNull(change.undone);
+        // Set to what it is, it makes no second row.
+        assert.isNull(yield* studio.change({ setting: key, value }));
+
+        const undone = yield* studio.undo({ id: change.id }, phone);
+        assert.deepEqual((yield* settingsNow)[key], before);
+        assert.equal(undone.undone?.by, "Phone");
+      }).pipe(Effect.provide(layer)),
+    );
+
+    it.effect(`leaves ${key} alone when it was changed again before the Undo`, () =>
+      Effect.gen(function* () {
+        const studio = yield* StudioSettings.StudioSettings;
+        const change = (yield* studio.change({ setting: key, value }))!;
+        yield* (yield* ServerSettingsService).updateSettings({ [key]: later });
+        const error = yield* studio.undo({ id: change.id }, phone).pipe(Effect.flip);
+        assert.include(error.message, "changed again since, so nothing was undone");
+        assert.deepEqual((yield* settingsNow)[key] as Schema.Json, later);
+      }).pipe(Effect.provide(layer)),
+    );
+  }
+
+  it.effect("refuses every other one, and says where it is", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const before = yield* settingsNow;
+      for (const [key, setting] of Object.entries(APP_SETTINGS)) {
+        if (setting?.way === "now") continue;
+        const error = yield* studio.change({ setting: key, value: true }).pipe(Effect.flip);
+        if (setting !== null) {
+          assert.include(error.message, `(/settings/${setting.page}?machine=env-1)`, key);
+        }
+      }
+      assert.deepEqual(yield* settingsNow, before);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("refuses a value the setting can't have", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      for (const [setting, value] of [
+        ["defaultModelSelection", model("gone")],
+        ["defaultModelSelection", model("opus", "loud")],
+        ["defaultModelSelection", { ...model("opus"), instanceId: "other" }],
+        ["defaultSidebarRowLayout", { top: ["title"] }],
+        ["hideTaggedThreads", "yes"],
+        ["hiddenThreadTags", "old"],
+      ] as ReadonlyArray<readonly [string, Schema.Json]>) {
+        yield* studio.change({ setting, value }).pipe(Effect.flip);
+      }
+      assert.deepEqual((yield* studio.changes.pipe(Stream.take(1), Stream.runCollect))[0], {
+        changes: [],
+      });
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("reads them with no key in what the chat is given", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const read = JSON.stringify(yield* studio.app);
+      assert.include(read, "Keep titles short");
+      assert.include(read, "Keys for transcription");
+      assert.notInclude(read, SECRET);
+    }).pipe(Effect.provide(layer)),
+  );
+});
+
+describe("a project's settings", () => {
+  it.effect("reads who reviews it and what the server sets", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const read = JSON.stringify(yield* studio.project("tailspin"));
+      assert.include(read, "1. Opus; 2. Sonnet");
+      assert.include(read, '"title":"Daily spending limit","value":"$20"');
+      assert.include(read, "/settings/workflows?machine=env-1&entry=tailspin");
+      assert.include(
+        (yield* studio.project("toString").pipe(Effect.flip)).message,
+        "There are: tailspin",
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("changes the digest time at once, sets it back, and tells both", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const setting = "dispatcher_digest_times";
+      const change = (yield* studio.change({ project: "tailspin", setting, value: "18:00" }))!;
+      assert.equal((yield* valuesNow)[setting], "18:00");
+      assert.include(change, { project: "tailspin", before: "08:30", after: "18:00" });
+      yield* studio.undo({ id: change.id }, phone);
+      assert.equal((yield* valuesNow)[setting], "08:30");
+      const history = (yield* tailspin).history;
+      assert.deepEqual(
+        history.slice(0, 2).map(({ savedBy }) => savedBy),
+        ["Phone", "Studio chat"],
+      );
+      assert.include(JSON.stringify(yield* studio.history("tailspin")), '"after":"18:00"');
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("leaves the digest time alone when it was changed again before the Undo", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const service = yield* WorkflowSettings.WorkflowSettings;
+      const setting = "dispatcher_digest_times";
+      const change = (yield* studio.change({ project: "tailspin", setting, value: "18:00" }))!;
+      yield* service.setField(
+        { name: "loop", entry: "tailspin", field: setting, value: "19:00" },
+        phone,
+      );
+      const error = yield* studio.undo({ id: change.id }, phone).pipe(Effect.flip);
+      assert.include(error.message, "nothing was undone");
+      assert.equal((yield* valuesNow)[setting], "19:00");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("says what is wrong with a value, in the settings' own words", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const error = yield* studio
+        .change({ project: "tailspin", setting: "dispatcher_digest_times", value: "25:00" })
+        .pipe(Effect.flip);
+      assert.equal(error.message, "25:00 is no time of day.");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("changes nothing else by itself, whatever it asks the server for", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const service = yield* WorkflowSettings.WorkflowSettings;
+      const before = (yield* tailspin).values;
+      for (const [setting, value] of [
+        ["rounds", 5],
+        ["reviewers", [slot("one", "sonnet"), slot("two", "opus")]],
+        ["merge_method", "merge"],
+        ["dispatcher", false],
+        ["dispatcher_sites", "*.example.com"],
+        ["sweep", "1 hour"],
+      ] as ReadonlyArray<readonly [string, Schema.Json]>) {
+        yield* studio.change({ project: "tailspin", setting, value }).pipe(Effect.flip);
+        // The save itself refuses it too, as the chat.
+        yield* service
+          .setField(
+            { name: "loop", entry: "tailspin", field: setting, value },
+            { label: "Studio chat", studio: true },
+          )
+          .pipe(Effect.flip);
+      }
+      yield* service
+        .save(
+          {
+            name: "loop",
+            baseVersion: 1,
+            values: {
+              ...before,
+              entries: { tailspin: { ...before.entries["tailspin"]!, on: false } },
+            },
+          },
+          { label: "Studio chat", studio: true },
+        )
+        .pipe(Effect.flip);
+      assert.deepEqual((yield* tailspin).values, before);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("puts on a card only what the owner's Yes may change", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const ask = (setting: string, value: Schema.Json) =>
+        studio.asked({ project: "tailspin", changes: [{ setting, value }] });
+      assert.deepEqual(yield* ask("rounds", 5), [{ field: "rounds", before: 3, after: 5 }]);
+      const why = (setting: string, value: Schema.Json) =>
+        Effect.map(Effect.flip(ask(setting, value)), (error) => error.message);
+      assert.include(yield* why("rounds", 3), "already is so");
+      assert.include(yield* why("rounds", 50), "at most 20");
+      assert.include(yield* why("dispatcher_digest", true), "needs no card");
+      assert.include(yield* why("merge_method", "merge"), "can't be changed from this chat");
+      assert.include(yield* why("dispatcher", false), "can't be changed from this chat");
+      assert.include(yield* why("gone", 1), 'no setting "gone"');
+    }).pipe(Effect.provide(layer)),
+  );
+});
+
+describe("two devices", () => {
+  it.effect("see a change and its Undo, and undo it once", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const seen = yield* studio.changes.pipe(
+        Stream.takeUntil(({ changes }) => changes[0]?.undone != null),
+        Stream.runLast,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const change = (yield* studio.change({ setting: "hideTaggedThreads", value: true }))!;
+      const both = yield* Effect.all(
+        [
+          studio.undo({ id: change.id }, phone),
+          studio.undo({ id: change.id }, { label: "Mac", sessionId: "session-2" }),
+        ],
+        { concurrency: 2 },
+      );
+      assert.deepEqual(both[0], both[1]);
+      const last = yield* Fiber.join(seen);
+      assert.deepEqual(Option.getOrThrow(last), { changes: [both[0]] });
+      assert.isFalse((yield* settingsNow).hideTaggedThreads);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("need an app the owner signed in to", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const change = (yield* studio.change({ setting: "hideTaggedThreads", value: true }))!;
+      yield* studio.undo({ id: change.id }, { label: "A script" }).pipe(Effect.flip);
+      assert.isTrue((yield* settingsNow).hideTaggedThreads);
+    }).pipe(Effect.provide(layer)),
+  );
+});

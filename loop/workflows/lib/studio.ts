@@ -1,0 +1,223 @@
+// The Studio chat: the one thread that reads this server's settings and changes the simple ones.
+// The server's `t3_studio` is its only tool, and the server keeps the list of what it may change. A
+// change of a project's workflow settings comes here, to the owner's card.
+import * as NodeUtil from "node:util";
+
+import { named } from "./cards.ts";
+import { unanswered } from "./dispatcherCards.ts";
+import { BUSY } from "./dispatcherWords.ts";
+import * as keys from "./keys.ts";
+import { LOOP, type Loop, span } from "./projects.ts";
+import { type Changed, Changes, changeBody, Model, said } from "./studioCard.ts";
+
+const { workflow, step, ask, agent, stop, store, sleep } = T3;
+
+const kept = { bookkeeping: true } as const;
+export const STUDIO = "loop-studio";
+/** The card's workflow, which the server's `t3_studio` starts. */
+export const STUDIO_CHANGE = "loop-studio-change";
+const CHANGE = "change";
+const YES = "Yes, change them";
+const NO = "No";
+/** How long a card waits for the owner. */
+const WAITS = "7 days";
+/** How often, a minute apart, a chat at work is tried again before it goes untold. */
+const BUSY_TRIES = 24 * 60;
+
+type Values = ReturnType<Loop["now"]>["entries"][string]["values"];
+
+/** As a save keeps a value: without what JSON leaves out. */
+const plain = (value: unknown): unknown =>
+  value === undefined ? null : JSON.parse(JSON.stringify(value));
+const same = (one: unknown, other: unknown) => NodeUtil.isDeepStrictEqual(plain(one), plain(other));
+/** The settings a card names that aren't as it says they were, by their titles. */
+const moved = (values: Values, changes: ReadonlyArray<Changed>) =>
+  changes
+    .filter(({ field, before }) => !same(values[field], before))
+    .map(({ field }) => LOOP.fields[field].title);
+
+const entryOf = (settings: ReturnType<Loop["now"]>, project: string) =>
+  Object.hasOwn(settings.entries, project) ? settings.entries[project] : undefined;
+
+export const studioWorkflows = (loop: Loop) => {
+  const studioThread = store.entry(keys.STUDIO_THREAD, Schema.String);
+
+  workflow(
+    STUDIO,
+    {
+      version: 1,
+      title: "The Studio chat",
+      description: "Opens the chat that reads this server's settings and changes the simple ones.",
+      payload: Schema.Struct({
+        /** The V3 Studio project for chats that belong to none. */
+        project: Schema.String,
+        model: Model,
+      }),
+      listed: "background",
+    },
+    Effect.fn(function* ({ project, model }) {
+      yield* T3.title("The Studio chat");
+      // The server finds a chat still opening by this.
+      yield* T3.tags([STUDIO]);
+      const opened = yield* agent.try("chat", {
+        role: "studio",
+        project,
+        model,
+        title: "Studio",
+        brief:
+          "The owner has just opened this chat. Say in one or two short sentences what you can do here, without reading anything first.",
+        headline: "The Studio chat was opened",
+        label: { title: "Opening the Studio chat" },
+      });
+      // A first turn that failed still made the chat, and the owner can write in it.
+      const thread = opened.thread?.threadId;
+      if (thread === undefined) {
+        return yield* stop(
+          opened.outcome === "failed" ? opened.reason : "The Studio chat couldn't be opened",
+        );
+      }
+      yield* step("kept", { returns: Schema.Void, label: kept }, studioThread.set(thread));
+    }),
+  );
+
+  workflow(
+    STUDIO_CHANGE,
+    {
+      version: 1,
+      title: "A change of a project's settings",
+      description:
+        "Asks the owner for a change of a project's workflow settings that the Studio chat was asked for, and makes it on a Yes.",
+      outcome: (done: { readonly text: string }) => done.text,
+      payload: Schema.Struct({
+        /** The project, by its name in the loop's settings. */
+        project: Schema.String,
+        changes: Changes,
+      }),
+      asks: { [CHANGE]: "Change a project's settings" },
+      listed: "background",
+    },
+    Effect.fn(function* ({ project, changes }, run) {
+      yield* T3.title(`Settings of ${named(project)}`);
+      const problem = yield* step(
+        "ready",
+        {
+          returns: Schema.NullOr(Schema.String),
+          label: { title: "Reading the settings as they are now", ...kept },
+        },
+        Effect.sync(() => {
+          const entry = entryOf(loop.now(), project);
+          if (entry === undefined) return "There is no such project in the workflow settings";
+          if (new Set(changes.map(({ field }) => field)).size !== changes.length) {
+            return "A setting is there twice";
+          }
+          // What no card can show is no change the owner can say yes to.
+          if (
+            changes.some(({ field, before, after }) => said(field, before) === said(field, after))
+          )
+            return "A card couldn't show what one of these changes";
+          const since = moved(entry.values, changes);
+          return since.length === 0 ? null : `Changed meanwhile: ${since.join(", ")}`;
+        }),
+      );
+      if (problem !== null) return yield* stop(problem);
+
+      const answer = yield* ask(CHANGE, {
+        kind: "settings",
+        label: { title: "Asking the owner" },
+        title: `Change the workflow settings of ${named(project)}?`,
+        choices: [
+          { value: YES, description: "Saved at once. Runs under way keep what they started with." },
+          { value: NO, description: "Nothing changes." },
+        ],
+        data: { body: changeBody(changes) },
+        timeout: span(WAITS),
+      });
+      const done = yield* Effect.gen(function* () {
+        if (Option.isNone(answer)) {
+          return yield* unanswered(run, CHANGE, {
+            ranOut: `Nothing was changed: the owner didn't answer within ${WAITS}`,
+            takenBack: "Nothing was changed: the card was taken back before the owner answered",
+          });
+        }
+        const by = answer.value;
+        // Only an app the owner signed in to records a session.
+        if (typeof by.answeredBySession !== "string" || by.answeredBySession === "") {
+          return {
+            text: "Nothing was changed: the answer came from no app the owner signed in to",
+          };
+        }
+        if (by.choice !== YES) return { text: "Nothing was changed: the owner said no" };
+        const refused = yield* step(
+          "save",
+          {
+            returns: Schema.NullOr(Schema.String),
+            label: { title: "Saving the change" },
+          },
+          Effect.gen(function* () {
+            const found: { why: string | null } = { why: null };
+            // Looked at again as the save is made, so nothing can change in between.
+            yield* loop.save(
+              (now) => {
+                const entry = entryOf(now, project);
+                const since = entry === undefined ? [] : moved(entry.values, changes);
+                const made =
+                  entry !== undefined &&
+                  changes.every(({ field, after }) => same(entry.values[field], after));
+                found.why =
+                  entry === undefined
+                    ? "the project is no longer in the workflow settings"
+                    : since.length > 0 && !made
+                      ? `${since.join(", ")} changed after this card was made. Ask the Studio chat again`
+                      : null;
+                // Made already: this step was run again after its save.
+                if (entry === undefined || since.length > 0) return now;
+                const values: Record<string, Values[string]> = { ...entry.values };
+                for (const { field, after } of changes) {
+                  if (after === null) delete values[field];
+                  else values[field] = after;
+                }
+                return {
+                  shared: now.shared,
+                  entries: { ...now.entries, [project]: { ...entry, values } },
+                };
+              },
+              by,
+              "Asked for in the Studio chat",
+            );
+            return found.why;
+          }).pipe(
+            // A value the settings no longer take, such as a model that is gone.
+            Effect.catch((error) => Effect.succeed(error.message)),
+          ),
+        );
+        return {
+          text:
+            refused === null
+              ? `Changed: ${changes.map(({ field }) => LOOP.fields[field].title).join(", ")}`
+              : `Nothing was changed: ${refused}`,
+        };
+      });
+      yield* T3.title(`Settings of ${named(project)}: ${done.text}`);
+
+      const thread = yield* step(
+        "chat",
+        { returns: Schema.NullOr(Schema.String), label: kept },
+        Effect.map(studioThread.get, Option.getOrNull),
+      );
+      for (let k = 0; thread !== null && k < BUSY_TRIES; k++) {
+        // Named again, as a step that continues a thread without a role gives it every tool.
+        const told = yield* agent.try(`tell/${k}`, {
+          role: "studio",
+          thread: { threadId: thread },
+          brief: `The card about the workflow settings of ${JSON.stringify(project)} has ended. ${done.text}. Tell the owner in one short sentence, and do nothing else.`,
+          headline: done.text,
+          label: { title: "Telling the Studio chat", ...kept },
+        });
+        // A turn that started has the message, however it ended.
+        if (told.outcome === "done" || told.thread !== undefined || !BUSY.test(told.reason)) break;
+        yield* sleep(`tell/${k}/busy`, "1 minute");
+      }
+      return done;
+    }),
+  );
+};

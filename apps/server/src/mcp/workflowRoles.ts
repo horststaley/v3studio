@@ -58,11 +58,18 @@ export const DISPATCHER_TOOLS: ReadonlySet<string> = new Set([
   "t3_workflow",
 ]);
 
+/**
+ * All the chat about this server's settings may call: what reads them and changes those the
+ * server's list lets it. Nothing that reads a file, a thread or a ticket, or reaches the web.
+ */
+export const STUDIO_TOOLS: ReadonlySet<string> = new Set(["t3_studio"]);
+
 const TOOLS_OF: Record<WorkflowAgentRole, ReadonlySet<string>> = {
   builder: BUILDER_TOOLS,
   reviewer: ROLE_TOOLS,
   dispatch: ROLE_TOOLS,
   dispatcher: DISPATCHER_TOOLS,
+  studio: STUDIO_TOOLS,
 };
 
 /** Whether a thread with `role` may list and call `tool`. No role is every tool. */
@@ -87,6 +94,14 @@ export const callerIsDispatcher = (): boolean => {
   return scope?.thread?.workflowRole === "dispatcher";
 };
 
+/** `McpSchema.EnabledWhen` for the Studio chat's own tool: no other thread or client sees it. */
+export const callerIsStudio = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope =
+    fiber && Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
+  return scope?.thread?.workflowRole === "studio";
+};
+
 /** `McpSchema.EnabledWhen` for a tool outside clients drive that a project's dispatcher has too. */
 export const hiddenFromThreadsButDispatchers = (): boolean =>
   McpInvocationContext.hiddenFromThreads() || callerIsDispatcher();
@@ -95,11 +110,14 @@ export const hiddenFromThreadsButDispatchers = (): boolean =>
 const width = (role: WorkflowAgentRole | undefined) =>
   role === undefined ? 2 : role === "builder" ? 1 : 0;
 
-/** Whether a thread with `caller`'s role may message or steer one with `target`'s. */
+/**
+ * Whether a thread with `caller`'s role may message or steer one with `target`'s. The Studio chat
+ * changes settings, so no step's agent may.
+ */
 export const roleReaches = (
   caller: WorkflowAgentRole | undefined,
   target: WorkflowAgentRole | undefined,
-): boolean => width(target) <= width(caller);
+): boolean => target !== "studio" && width(target) <= width(caller);
 
 type Lineaged = Pick<OrchestrationV2AppThread, "workflowRun" | "lineage" | "createdBy">;
 

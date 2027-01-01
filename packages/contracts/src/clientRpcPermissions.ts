@@ -113,6 +113,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // The server also refuses a save from anything but a signed-in app: an MCP client holds this too.
   [WS_METHODS.workflowSettingsSave]: AuthSettingsWriteScope,
   [WS_METHODS.workflowSettingsUndo]: AuthSettingsWriteScope,
+  // Starts the chat the first time, which is an agent's session.
+  [WS_METHODS.studioOpen]: AuthOrchestrationOperateScope,
+  // Only a signed-in app, as above.
+  [WS_METHODS.studioUndo]: AuthSettingsWriteScope,
   // Force stop kills agent processes, as Stop on a terminal does.
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
   // A guest link hands thread access to someone outside, like a pairing link.
