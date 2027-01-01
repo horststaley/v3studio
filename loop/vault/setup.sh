@@ -81,11 +81,19 @@ new_key() {
   run chmod 0600 "$1"
 }
 
-# Once a file is back the store may hold logins, so the sign that it was never started goes first.
-# On the disk, as the store will be: a power cut mustn't bring the sign back beside it.
-forget_unseen() {
-  run rm -f "$UNSEEN"
-  run sync "$KEYS"
+# Before a file goes back, sets aside what would be wrong beside it: the sign that the store was never
+# started, and a key that doesn't open here. That and the key in $1 are on the disk before the store is,
+# so that neither a kill nor a power cut leaves the wrong one there.
+set_aside() {
+  run rm -f "$UNSEEN.old" "$KEY.old"
+  [[ ! -e $UNSEEN ]] || run mv -f "$UNSEEN" "$UNSEEN.old"
+  [[ $1 == "$KEY" || ! -e $KEY ]] || run mv -f "$KEY" "$KEY.old"
+  run sync "$1" "$KEYS"
+}
+# The file was refused, so the store is as it was.
+put_back() {
+  [[ ! -e $UNSEEN.old ]] || mv -f "$UNSEEN.old" "$UNSEEN"
+  [[ ! -e $KEY.old ]] || mv -f "$KEY.old" "$KEY"
 }
 
 if ((!dry)); then
@@ -165,7 +173,7 @@ if [[ -n $backup ]]; then
   fi
   if ((dry)); then
     run systemctl stop loop-vault
-    forget_unseen
+    set_aside "$key"
     vault "$key" restore --store "$STORE"
   else
     printf '%s takes the place of every login the store holds now.\nIts recovery key: ' "$backup" >&3
@@ -174,22 +182,21 @@ if [[ -n $backup ]]; then
     # Stopped, so no change of its own is written over the file that goes back.
     active=$(systemctl is-active loop-vault || true)
     systemctl stop loop-vault
-    unseen=
-    [[ ! -e $UNSEEN ]] || unseen=1
-    forget_unseen
+    set_aside "$key"
     if ! { printf '%s\n' "$recovery" && cat -- "$backup"; } | vault "$key" restore --store "$STORE"; then
-      [[ -z $unseen ]] || : >"$UNSEEN"
+      put_back
       [[ $active != active ]] || systemctl start loop-vault
-      die "$backup wasn't put back: the line above says why. The store is as it was. Check the recovery key and the file, then run this again."
+      die "$backup wasn't put back: the line above says why. The store is as it was. Put that right and run this again. If the key doesn't open the file, check that you typed all of it."
     fi
     unset recovery
   fi
   [[ $key == "$KEY" ]] || run mv -f "$key" "$KEY"
   run sync "$KEY" "$KEYS"
+  run rm -f "$UNSEEN.old" "$KEY.old"
 elif ((make)); then
   # A key without a store opens nothing yet, so a setup cut short here starts over. Cut short once the
   # store is there, the key still has its first name, and the next run says what to do.
-  run rm -f "$KEY" "$KEY.new" "$UNSEEN"
+  run rm -f "$KEY" "$KEY.new" "$KEY.old" "$UNSEEN" "$UNSEEN.old"
   new_key "$UNSEEN"
   # On the disk before the store is, so that a power cut doesn't leave the store with an older key.
   run sync "$UNSEEN" "$KEYS"
@@ -212,7 +219,7 @@ END
     unset recovery
   fi
   run mv -f "$UNSEEN" "$KEY"
-  run sync "$KEYS"
+  run sync "$KEY" "$KEYS"
 fi
 
 run systemctl enable loop-vault

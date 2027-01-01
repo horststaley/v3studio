@@ -109,12 +109,14 @@ grep -q 'run it in a terminal' "$work/out" || fail "it stopped for another reaso
 [[ ! -e $store && ! -e $key ]] || fail "it made something"
 
 test_ "a power cut can't leave a store beside an older key or sign"
-# No power cut can be made here. The order of the commands stands in for one: what was done to the keys is on
-# the disk before the store is written, and again at the end.
+# No power cut can be made here. The order of the commands stands in for one: the new key and its folder are on
+# the disk right before the store is written, and again once the key has its last name.
 for how in "" "--restore $0"; do
   # shellcheck disable=SC2086
-  order=$("$setup" --dry-run $how studio 2>/dev/null | grep -oE '^\+ (rm -f /etc|sync|systemd-run|mv -f /etc)' | tr -d '+\n')
-  [[ $order == *" rm -f /etc sync systemd-run mv -f /etc sync" ]] || fail "the order of ${how:-the setup}:$order"
+  "$setup" --dry-run $how studio >"$work/out" 2>/dev/null
+  new=$(sed -n "s#^+ mv -f \(.*\) $key\$#\1#p" "$work/out")
+  [[ $new && $(grep -B 1 '^+ systemd-run' "$work/out" | head -n 1) == "+ sync $new ${key%/*}" ]] || fail "before the store, with ${how:-no file}"
+  [[ $(grep -A 1 "^+ mv -f $new" "$work/out" | tail -n 1) == "+ sync $key ${key%/*}" ]] || fail "at the end, with ${how:-no file}"
 done
 
 test_ "after a setup that was cut short before it showed the recovery key, the next one says so and what to do"
@@ -124,6 +126,7 @@ install -D -m 0755 /dev/stdin "$work/bin/cat" <<<$'#!/bin/sh\nkill -KILL "$PPID"
 ! in_terminal '' env PATH="$work/bin:$PATH" "$setup" studio >"$work/out" || fail "it wasn't cut short"
 [[ -e $store && -e $unseen && ! -e $key ]] || fail "it wasn't cut short between the store and the key"
 ! in_terminal "$(/usr/local/bin/loop-vault key)"$'\n' "$setup" --restore "$store" studio >"$work/out" || fail "it took a wrong key"
+[[ -e $unseen ]] || fail "a refused restore lost the sign of a store that was never started"
 before=$(sha256sum "$store" "$unseen")
 ! in_terminal '' "$setup" studio >"$work/out" || fail "it went on with a store whose recovery key no one saw"
 grep -q 'may never have shown the recovery key' "$work/out" || fail "it stopped for another reason"
@@ -250,16 +253,18 @@ rm "$key"
 ! in_terminal '' "$setup" studio >"$work/out" || fail "it went on with a store and no key"
 grep -q -- '--restore' "$work/out" || fail "it didn't name the way back"
 rm "$store"
-# As after a setup that was cut short. This `mv` kills the restore once the file is back, before its key is.
+# As after a setup that was cut short, and with a key of another machine's. This `mv` kills the restore once
+# the file is back, before its key is.
 touch "$unseen"
-install -m 0755 /dev/stdin "$work/bin/mv" <<<$'#!/bin/sh\ncase "$*" in *server-key*) kill -KILL "$PPID" ;; *) exec /bin/mv "$@" ;; esac'
+echo another >"$key"
+install -m 0755 /dev/stdin "$work/bin/mv" <<<$'#!/bin/sh\ncase "$*" in *.cred.new\\ *) kill -KILL "$PPID" ;; *) exec /bin/mv "$@" ;; esac'
 rm "$work/bin/cat"
 ! in_terminal "$recovery"$'\n' env PATH="$work/bin:$PATH" "$setup" --restore "$work/logins.age" studio >"$work/out" || fail "the restore wasn't cut short"
 [[ -e $store && ! -e $key ]] || fail "the restore wasn't cut short between the store and the key"
 ! in_terminal '' "$setup" studio >"$work/out" || fail "it went on without the store's key"
 ! grep -q 'no login is in it' "$work/out" || fail "it takes the restored store for an empty one"
 ! in_terminal "$wrong"$'\n' "$setup" --restore "$store" studio >"$work/out" || fail "it took a wrong key"
-grep -q 'The store is as it was. Check the recovery key' "$work/out" || fail "it didn't say what to do about a wrong key"
+grep -q 'The store is as it was.*check that you typed all of it' "$work/out" || fail "it didn't say what to do about a wrong key"
 ! in_terminal '' "$setup" studio >"$work/out" || fail "it went on without the store's key"
 grep -q -- "--restore $store" "$work/out" || fail "it didn't name the way back"
 in_terminal "$recovery"$'\n' "$setup" --restore "$store" studio >"$work/out" || fail "the restore on a new machine"
