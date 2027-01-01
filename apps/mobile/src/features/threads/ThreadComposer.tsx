@@ -655,7 +655,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const editorPlaceholder = offeredPromptSuggestion ?? props.placeholder;
   const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Space to use`;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
+  // The chat about settings takes no files, skills or commands.
+  const isStudioChat = props.selectedThread.workflowRun?.role === "studio";
   const showsCommandMenu =
+    !isStudioChat &&
     !isEditorLocked &&
     composerMenu.trigger !== null &&
     composerMenu.trigger !== undefined &&
@@ -1121,21 +1124,23 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             }}
           >
             <View className="flex-row items-end">
-              <ComposerAttachmentButton
-                size={usesLargeControls ? "large" : "regular"}
-                disabled={isEditorLocked}
-                supportsFiles={
-                  props.serverConfig?.environment.capabilities.fileAttachments !== undefined
-                }
-                onPickMedia={props.onPickDraftMedia}
-                onPickFiles={props.onPickDraftFiles}
-                {...(canAddSecret
-                  ? {
-                      onAddSecret: () =>
-                        openAddSecret(captureComposerDraftInsertion(composerDraftKey)),
-                    }
-                  : {})}
-              />
+              {isStudioChat ? null : (
+                <ComposerAttachmentButton
+                  size={usesLargeControls ? "large" : "regular"}
+                  disabled={isEditorLocked}
+                  supportsFiles={
+                    props.serverConfig?.environment.capabilities.fileAttachments !== undefined
+                  }
+                  onPickMedia={props.onPickDraftMedia}
+                  onPickFiles={props.onPickDraftFiles}
+                  {...(canAddSecret
+                    ? {
+                        onAddSecret: () =>
+                          openAddSecret(captureComposerDraftInsertion(composerDraftKey)),
+                      }
+                    : {})}
+                />
+              )}
               {addingSecret ? (
                 <ComposerAddSecretSheet
                   environmentId={props.environmentId}

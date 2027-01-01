@@ -1716,7 +1716,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
     const settingsPage = href ? parseSettingsPageHref(href) : null;
     if (settingsPage) {
-      const { environmentId: machine, page, project } = settingsPage;
+      const { environmentId: machine, page, project, section } = settingsPage;
       return (
         <Link
           {...(page === "workflows"
@@ -1728,7 +1728,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
                   ...(project === undefined ? {} : { entry: project }),
                 },
               }
-            : { to: `/settings/${page}`, search: { machine } })}
+            : {
+                to: `/settings/${page}`,
+                search: { machine },
+                ...(section === undefined ? {} : { hash: section }),
+              })}
           className={props.className}
           data-markdown-image-link={!hastHasText(node) || undefined}
         >

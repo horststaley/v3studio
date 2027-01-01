@@ -135,6 +135,12 @@ export function useSettingsSelectedEnvironmentIds() {
   return useSettingsEnvironmentSelection().selectedIds;
 }
 
+/** Shows Settings for one server alone. */
+export function useShowSettingsOf() {
+  const { setSelectedIds } = useSettingsEnvironmentSelection();
+  return (environmentId: EnvironmentId) => setSelectedIds(new Set([environmentId]));
+}
+
 export function useSettingsEnvironmentFilter() {
   const { selectedIds, selectedProjectKey, setSelectedIds, selectProject, getSelectedProjectKey } =
     useSettingsEnvironmentSelection();

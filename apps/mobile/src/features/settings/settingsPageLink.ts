@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { StudioPage } from "@t3tools/contracts/studio";
 import type { SettingsPageLink } from "@t3tools/shared/settingsPageLinks";
 
@@ -27,14 +28,23 @@ const PAGES: Readonly<Record<Exclude<StudioPage, "workflows">, SettingsPageName>
   "scheduled-tasks": "SettingsScheduledTasks",
 };
 
-/** Opens the settings page a link in a message names. */
-export function openSettingsPageLink(navigation: RootStackNavigation, link: SettingsPageLink) {
+/** Opens the settings page a link in a message names, for the link's server alone. */
+export function openSettingsPageLink(
+  navigation: RootStackNavigation,
+  link: SettingsPageLink,
+  showOnly: (environmentId: EnvironmentId) => void,
+) {
   if (link.page === "workflows") {
     openSettings(navigation, "WorkflowSettings", {
       environmentId: link.environmentId,
       ...(link.project === undefined ? {} : { entry: link.project }),
     });
   } else {
-    openSettings(navigation, PAGES[link.page]);
+    openSettings(
+      navigation,
+      link.section === "notifications" ? "SettingsNotifications" : PAGES[link.page],
+    );
+    // Once Settings is open: it forgets its server whenever it is closed.
+    showOnly(link.environmentId);
   }
 }

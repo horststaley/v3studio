@@ -8,11 +8,12 @@ import { openSettingsPageLink } from "./settingsPageLink";
 
 const environmentId = EnvironmentId.make("env-1");
 
-/** The routes a link in a message leaves open. */
+/** The routes a link in a message leaves open, and the server Settings then shows. */
 function opened(href: string) {
   const link = parseSettingsPageHref(href);
   if (link === null) throw new Error(`Not a settings page: ${href}`);
   let routes: ReadonlyArray<unknown> = [];
+  let shown: EnvironmentId | undefined;
   openSettingsPageLink(
     {
       dispatch: ({ payload }) => {
@@ -30,20 +31,36 @@ function opened(href: string) {
         }) as never,
     } satisfies RootStackNavigation,
     link,
+    (id) => {
+      // Settings forgets its server while it is closed.
+      if (routes.length > 0) shown = id;
+    },
   );
-  return routes;
+  return { routes, shown };
 }
 
 it("opens every page the Studio chat links to, over the Settings list", () => {
   for (const page of StudioPage.literals) {
-    const routes = opened(settingsPageHref({ environmentId, page }));
+    const { routes, shown } = opened(settingsPageHref({ environmentId, page }));
     expect(routes.slice(0, 2)).toMatchObject([{ name: "Home" }, { name: "Settings" }]);
     expect(routes, page).toHaveLength(3);
+    // Workflow settings are opened at the server itself.
+    expect(shown, page).toBe(page === "workflows" ? undefined : environmentId);
   }
+});
+
+it("opens the phone's own page for a part of a page", () => {
+  expect(
+    opened(
+      settingsPageHref({ environmentId, page: "general", section: "notifications" }),
+    ).routes.at(-1),
+  ).toMatchObject({ name: "SettingsNotifications" });
 });
 
 it("opens a project's workflow settings at the project, on the link's server", () => {
   expect(
-    opened(settingsPageHref({ environmentId, page: "workflows", project: "Tailspin" })).at(-1),
+    opened(settingsPageHref({ environmentId, page: "workflows", project: "Tailspin" })).routes.at(
+      -1,
+    ),
   ).toMatchObject({ name: "WorkflowSettings", params: { environmentId, entry: "Tailspin" } });
 });

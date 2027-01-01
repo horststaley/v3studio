@@ -11,6 +11,7 @@ import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react-na
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { readAloudController } from "../read-aloud/playback";
+import { useShowSettingsOf } from "../settings/settings-environment-filter";
 import { openSettingsPageLink } from "../settings/settingsPageLink";
 import { ThreadStudioChange } from "../studio/StudioChangeRow";
 import { ReadAloudButton } from "../read-aloud/ReadAloudButton";
@@ -3737,6 +3738,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const duoColumns = useNativeWorkspaceColumnsSupported() && isDuoDevice(deviceType);
   const openPullRequest = useOpenPullRequest();
   const navigation = useNavigation();
+  const showSettingsOf = useShowSettingsOf();
   const openThreadLink = useOpenThreadLink(props.environmentId);
   const openLocalPreview = useOpenLocalPreview();
   const previewTunnelOff = useEnvironmentPreviewTunnelOff(props.environmentId);
@@ -4136,7 +4138,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     const settingsPage = parseSettingsPageHref(href);
     if (settingsPage) {
-      openSettingsPageLink(navigation, settingsPage);
+      openSettingsPageLink(navigation, settingsPage, showSettingsOf);
       return;
     }
     const media = resolveMarkdownMediaPreview(href, {

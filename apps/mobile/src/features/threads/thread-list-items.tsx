@@ -2398,7 +2398,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       isRegeneratingTitle && "opacity-55",
     ),
     project: props.project,
-    projectDisplayName: props.projectDisplayName,
+    // The chat about settings is in no project.
+    projectDisplayName: thread.workflowRun?.role === "studio" ? null : props.projectDisplayName,
     projectIconFallbacks,
     branch: thread.branch,
     isWorktree: !props.project?.isScratch && Boolean(thread.worktreePath?.trim()),

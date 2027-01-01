@@ -1,4 +1,5 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   STUDIO_WORKFLOW,
@@ -11,7 +12,7 @@ import { settingsPageHref } from "@t3tools/shared/settingsPageLinks";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 // Imported here so that their first transform isn't in a test's time.
@@ -43,7 +44,10 @@ vi.mock(
   },
 );
 
-const history = threadWithHistory("studio", 1);
+const history = threadWithHistory("studio", 1, {
+  instanceId: ProviderInstanceId.make("claudeAgent"),
+  model: "claude-opus-4-6",
+});
 const [asked, answered] = history.items as [OrchestrationV2TurnItem, OrchestrationV2TurnItem];
 const change: StudioChange = {
   id: "change-1",
@@ -189,6 +193,21 @@ it("opens from Settings, and shows a change with its Undo as the server has it",
   await expect.element(page.getByText(why)).not.toBeInTheDocument();
 });
 
+it("shows no project, and takes no files or commands", async () => {
+  await page.viewport(1280, 800);
+  using _studio = server(only(STUDIO_WORKFLOW));
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${chat.id}`);
+  // Its row in the sidebar is named by its title alone.
+  await expect.element(page.getByRole("button", { name: "Studio", exact: true })).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toHaveAttribute("aria-placeholder", "Ask about your settings");
+  await expect.element(page.getByRole("button", { name: /attach/i })).not.toBeInTheDocument();
+  await userEvent.click(editor);
+  await userEvent.keyboard("/");
+  await expect.element(editor).toHaveTextContent("/");
+  await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
+});
+
 it("leads from an answer to the page of a setting", async () => {
   await page.viewport(1280, 800);
   using _studio = server(only(STUDIO_WORKFLOW));
@@ -217,7 +236,8 @@ it("opens from Workflows, with the card that waits for the owner", async () => {
   await page.viewport(1280, 800);
   using studio = server(card);
   await using app = await openApp("/workflows");
-  await page.getByRole("button", { name: "Studio", exact: true }).click();
+  // The sidebar's row of the chat has the same name.
+  await page.getByRole("main").getByRole("button", { name: "Studio", exact: true }).click();
   await vi.waitFor(() =>
     expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${chat.id}`),
   );
