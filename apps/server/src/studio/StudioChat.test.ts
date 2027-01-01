@@ -45,6 +45,22 @@ const world = (
   const started: Array<{ readonly workflow: string; readonly payload: unknown }> = [];
   const runs = new Map<string, { thread: string | null; endedAt: string | null }>();
   let stored: string | undefined;
+  /** The chat's first turn is over, and its workflow has kept the thread. */
+  const settle = () => {
+    for (const run of runs.values()) {
+      run.endedAt = "now";
+      stored = run.thread ?? undefined;
+    }
+  };
+  let settlesNext = false;
+  /** What a read finds, and then the turn that is to end right after it. */
+  const reads = <A>(read: () => A) =>
+    Effect.sync(() => {
+      const found = read();
+      if (settlesNext) settle();
+      settlesNext = false;
+      return found;
+    });
   const layer = StudioChat.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -81,13 +97,13 @@ const world = (
                 questions: [],
               } as never),
             list: () =>
-              Effect.succeed(
+              reads(() =>
                 [...runs]
                   .map(([runId, run]) => ({ runId, status: "running", ...run }))
                   .toReversed(),
               ) as never,
             stored: () =>
-              Effect.sync(() =>
+              reads(() =>
                 stored === undefined ? [] : [{ key: "engine/studio/thread", value: stored }],
               ),
           }),
@@ -121,12 +137,10 @@ const world = (
     layer,
     shells,
     started,
-    /** The chat's first turn is over, and its workflow has kept the thread. */
-    settle: () => {
-      for (const run of runs.values()) {
-        run.endedAt = "now";
-        stored = run.thread ?? undefined;
-      }
+    settle,
+    /** It is over right after the server's next read of what there is. */
+    settleAfterNextRead: () => {
+      settlesNext = true;
     },
   };
 };
@@ -155,6 +169,16 @@ it.effect("two devices that open it at once get one chat, and the same one ever 
     // Deleted, it is made anew.
     w.shells.get("thread-1")!.deletedAt = "today";
     assert.deepEqual(yield* open, { threadId: ThreadId.make("thread-2") });
+  }).pipe(Effect.provide(w.layer));
+});
+
+it.effect("finds the chat whose first turn ends just as another device opens it", () => {
+  const w = world();
+  return Effect.gen(function* () {
+    const first = yield* open;
+    w.settleAfterNextRead();
+    assert.deepEqual(yield* open, first);
+    assert.lengthOf(w.started, 1);
   }).pipe(Effect.provide(w.layer));
 });
 

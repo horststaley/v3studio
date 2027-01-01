@@ -105,6 +105,7 @@ it.effect("changes a setting at once, and gives the chat's row the change", () =
 it.effect("puts a project's change on one card about its own thread, five at most", () => {
   const starts: Array<unknown> = [];
   let open = 0;
+  let answered = false;
   return Effect.gen(function* () {
     const ask = {
       action: "ask",
@@ -127,6 +128,11 @@ it.effect("puts a project's change on one card about its own thread, five at mos
     expect(yield* call({ action: "cards" })).toMatchObject({
       read: Array.from({ length: 5 }, () => ({ title: "Settings of garden" })),
     });
+    // The owner answered them: their runs wait to tell the chat, and no card does.
+    answered = true;
+    expect(yield* call({ action: "cards" })).toEqual({ read: [] });
+    yield* call(ask);
+    expect(starts).toHaveLength(2);
   }).pipe(
     Effect.provide(
       handlersWith({
@@ -137,6 +143,9 @@ it.effect("puts a project's change on one card about its own thread, five at mos
           }),
         waitFor: () => Effect.succeed(card(1)),
         list: () => Effect.succeed(Array.from({ length: open }, (_, n) => card(n))),
+        questions: Effect.sync(() =>
+          answered ? [] : Array.from({ length: open }, (_, n) => ({ runId: `run-${n}` }) as never),
+        ),
       }),
     ),
   );

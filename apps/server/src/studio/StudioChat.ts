@@ -133,6 +133,11 @@ const make = Effect.gen(function* () {
 
   return StudioChat.of({
     open: Effect.gen(function* () {
+      // Its workflow keeps the thread only once the first turn is over, and then ends: read in this
+      // order, one that ends in between is found as the thread it kept.
+      const runs = yield* workflows
+        .list({ tag: STUDIO_WORKFLOW })
+        .pipe(Effect.mapError(() => fail(NOT_NOW)));
       const held = yield* known;
       if (held !== undefined) {
         if (held.archivedAt !== null) {
@@ -147,10 +152,6 @@ const make = Effect.gen(function* () {
         }
         return { threadId: held.id };
       }
-      // Its workflow keeps the thread only once the first turn is over.
-      const runs = yield* workflows
-        .list({ tag: STUDIO_WORKFLOW })
-        .pipe(Effect.mapError(() => fail(NOT_NOW)));
       const opening = runs.find(({ endedAt, status }) => endedAt === null && status !== "paused");
       const shell = yield* made(opening?.runId ?? (yield* start)).pipe(
         Effect.timeoutOrElse({ duration: OPENS_WITHIN, orElse: () => Effect.fail(fail(NOT_NOW)) }),

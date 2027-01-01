@@ -31,10 +31,15 @@ const studioThread = Effect.gen(function* () {
     : yield* invalid("Only the Studio chat can use this tool.");
 });
 
-/** The cards of this chat that wait for the owner. */
+/** The cards of this chat that wait for the owner. An answered one's run still waits to tell it. */
 const openCards = (workflows: Workflows.Workflows["Service"], threadId: string) =>
-  workflows.list({ subject: threadId, status: "waiting" }).pipe(
-    Effect.map((runs) => runs.filter(({ workflow }) => workflow === STUDIO_CHANGE)),
+  Effect.all([workflows.list({ subject: threadId, status: "waiting" }), workflows.questions]).pipe(
+    Effect.map(([runs, questions]) =>
+      runs.filter(
+        ({ runId, workflow }) =>
+          workflow === STUDIO_CHANGE && questions.some((asked) => asked.runId === runId),
+      ),
+    ),
     Effect.mapError(refused),
   );
 

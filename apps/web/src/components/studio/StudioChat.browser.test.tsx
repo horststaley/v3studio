@@ -206,6 +206,14 @@ it("shows no project, and takes no files or commands", async () => {
   await userEvent.keyboard("/");
   await expect.element(editor).toHaveTextContent("/");
   await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
+
+  await page
+    .getByRole("button", { name: /right panel/i })
+    .first()
+    .click();
+  for (const name of [/^Files/, /^Terminal/]) {
+    await expect.element(page.getByRole("button", { name }).first()).toBeDisabled();
+  }
 });
 
 it("leads from an answer to the page of a setting", async () => {
