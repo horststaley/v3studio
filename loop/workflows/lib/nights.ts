@@ -374,7 +374,7 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
                 yield* known.set({ newest, faults: kept });
                 return none;
               }
-              const { next, fresh, untold } = compared(kept, faults, run.id);
+              const { next, keys: found, fresh, untold } = compared(kept, faults, run.id);
               let reached = false;
               for (let at = 0; on && at < untold.length; at += TOLD_AT_ONCE) {
                 const { queued, waits } = yield* queue(name, p.project, {
@@ -411,7 +411,7 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
                 count: faults.length,
                 fresh,
                 points: listed(faults),
-                told: Object.values(marked).filter(({ told }) => told === run.id).length,
+                told: found.filter((key) => marked[key]?.told === run.id).length,
                 left: reached ? 0 : untold.length,
                 on,
                 late: false,

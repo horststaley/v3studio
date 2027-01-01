@@ -38,6 +38,10 @@ describe("a dispatcher's run, in words", () => {
     expect(why("reviewed", { reviews: { ...reviews, unasked: ["Reviewer 2 (Kimi)"] } })).toBe(
       "GEN-249's reviews are in",
     );
+    const fault = { name: "a", at: null, states: "", why: "", before: [], near: "file" } as const;
+    expect(why("night", { night: { faults: [fault] } })).toBe(
+      "Aristotle's nightly review found something",
+    );
     expect(why("edited")).toBe("GEN-249 was edited without your Yes");
     expect(why("again")).toBe("GEN-249 is reviewed once more: you changed its ticket");
     expect(why("unsettled", { detail: "Go on?" })).toBe("GEN-249's review isn't settling");

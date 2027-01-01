@@ -2,6 +2,7 @@
 // of its run: which faults are new, and the words for it. Pure, so the runs in `nights.ts` only journal
 // what these return.
 import type { Elsewhere } from "./aristotle.ts";
+import { functionAt } from "./functionAt.ts";
 import { type Ended, NO_CREDITS, type Part, PARTS } from "./nightFile.ts";
 import { listing } from "./proof.ts";
 
@@ -38,35 +39,6 @@ export const Came = Schema.Union([
 ]);
 export type Came = typeof Came.Type;
 export type Night = Readonly<Record<Part, Came>>;
-
-/** A line that begins a function in Rust or Verilog, with its name. */
-const BEGINS = [
-  /\bfn\s+([A-Za-z_]\w*)/,
-  /^\s*(?:module|task|function)\b.*?\b([A-Za-z_]\w*)\s*(?:#?\(|;)/,
-];
-/** One in C or C++, where a statement or a call can look much the same. */
-const BEGINS_C = [
-  /^[A-Za-z_][\w\s*&:<>,~]*?[\s*&:~]([A-Za-z_]\w*)\s*\([^;]*$/,
-  // With what it returns on the line before.
-  /^([A-Za-z_]\w*)\s*\([^;]*$/,
-  // In a class or a namespace: whole on its line, as the end of a condition has a bracket too many.
-  /^\s+[A-Za-z_][\w\s*&:<>,~]*?[\s*&](?:\w+::)*~?([A-Za-z_]\w*)\s*\([^();|]*\)[^();|]*\{\s*$/,
-];
-const COMMENT = /^\s*(?:\/[/*]|\*)/;
-const STATEMENT =
-  /^\s*(?:if|else|while|for|match|switch|do|let|loop|return|new|delete|throw|case|co_\w+)\b/;
-/** The function that line `line` of `text` is in, or null; a best effort, by the lines above it. */
-export const functionAt = (text: string, line: number) => {
-  const above = text.split("\n").slice(0, line).toReversed();
-  for (const one of above) {
-    if (COMMENT.test(one)) continue;
-    for (const begins of STATEMENT.test(one) ? BEGINS : [...BEGINS, ...BEGINS_C]) {
-      const name = begins.exec(one)?.[1];
-      if (name !== undefined) return name;
-    }
-  }
-  return null;
-};
 
 const SHORT = {
   credits: NO_CREDITS,
@@ -123,7 +95,10 @@ export const cameOf = (
         name,
         file: path,
         line,
-        within: text === undefined || line === null ? null : functionAt(text, line),
+        within:
+          path === null || text === undefined || line === null
+            ? null
+            : functionAt(path, text, line),
         states,
         why,
       };
@@ -196,6 +171,7 @@ export const compared = (known: Faults, faults: ReadonlyArray<Fault>, run: strin
     within === null ? [] : earlier.filter((one) => one.place === place);
   return {
     next,
+    keys: keyed.map(({ key }) => key),
     // One that is only maybe in the function of another counts as new.
     fresh: keyed.filter((fault) => next[fault.key]?.first === run && at(fault).length === 0).length,
     untold: keyed

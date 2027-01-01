@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import "./globals.ts";
 import * as keys from "../lib/keys.ts";
-import { compared, functionAt, lookedAt } from "../lib/night.ts";
+import { compared, lookedAt } from "../lib/night.ts";
 import { endsOf, FILE, folderIn, type Job, projectName } from "../lib/nightFile.ts";
 import { wakes, world } from "./dispatcher-harness.ts";
 import { type FakeProject, fakeGitHub, installAristotle, REPO, sha } from "./harness.ts";
@@ -993,30 +993,6 @@ describe("reading Aristotle's nights", () => {
 });
 
 describe("the parts of reading a night", () => {
-  it("finds the function a line is in, in each language Aristotle takes", () => {
-    expect(functionAt(RING, 12)).toBe("push");
-    expect(functionAt("static int\nring_push(struct ring *r)\n{\n  r->head++;\n}\n", 4)).toBe(
-      "ring_push",
-    );
-    const nested =
-      "class Ring {\n  bool push(int v) const {\n    if (full(v)) {\n      return v;\n";
-    expect(functionAt(nested, 4)).toBe("push");
-    // The end of a condition, or a word of the language, begins none.
-    for (const ends of ["n > 0 && check(p, n)) {", "n * len(p) <= cap) {", "else if (full(p)) {"]) {
-      const wrapped = `static int push(struct ring *p)\n{\n    if (p &&\n        ${ends}\n      f(p);\n`;
-      expect(functionAt(wrapped, 5)).toBe("push");
-    }
-    expect(functionAt("int push(int v)\n{\nif (v) {\n// fn other(\nf(v);\n", 5)).toBe("push");
-    const body = "fn a() {\n    if let Some(v) = b() {\n        c::d(v, |e| {\n            f();\n";
-    expect(functionAt(body, 4)).toBe("a");
-    expect(functionAt("static int ring_push(struct ring *r)\n{\n  f(r);\n}\n", 3)).toBe(
-      "ring_push",
-    );
-    expect(functionAt("bool Ring::push(int v) {\n  return v;\n}\n", 2)).toBe("push");
-    expect(functionAt("module fifo #(parameter W = 8) (\n  input clk\n);\n", 3)).toBe("fifo");
-    expect(functionAt("// fn\nconst A: u8 = 1;\n", 2)).toBe(null);
-  });
-
   it("names a fault as found before only once the dispatcher was told of it", () => {
     const fault = { name: "a", file: "r.rs", line: 1, within: "push", states: "", why: "" };
     const first = compared({}, [fault], "run-1");
