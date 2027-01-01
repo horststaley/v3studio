@@ -16,6 +16,7 @@ import type {
   WorkflowSettingsVersion,
 } from "@t3tools/contracts/workflowSettings";
 import type { WorkflowRun } from "@t3tools/contracts/workflow";
+import { entryTitles } from "@t3tools/shared/workflowEntryTitles";
 
 import { isReasoningSelect } from "./modelTraits.ts";
 import { resolveModelShortName } from "./providerClients.ts";
@@ -63,30 +64,6 @@ export interface SettingsNames {
   readonly value: (field: WorkflowSettingsField, value: unknown) => string | undefined;
 }
 const OWN_NAMES: SettingsNames = { entry: (name) => name, value: () => undefined };
-
-/**
- * What each entry goes by: its V3 Studio project's title, with the entry's own name where two have
- * one title, and its own name where it has no project that `titleOf` knows.
- */
-const entryTitles = (
-  declaration: Pick<WorkflowSettingsDeclaration, "fields">,
-  entries: WorkflowSettingsValues["entries"],
-  titleOf: (projectId: string) => string | undefined,
-): ReadonlyMap<string, string> => {
-  const project = declaration.fields.find((field) => field.from === "projects")?.key;
-  const titles = Object.entries(entries).map(([name, entry]) => {
-    const id = project === undefined ? undefined : entry.values[project];
-    return [name, (typeof id === "string" ? titleOf(id) : undefined) ?? name] as const;
-  });
-  return new Map(
-    titles.map(([name, title]) => [
-      name,
-      title !== name && titles.some(([other, same]) => other !== name && same === title)
-        ? `${title} (${name})`
-        : title,
-    ]),
-  );
-};
 
 export const SPAN_UNITS = ["minutes", "hours", "days", "weeks", "seconds", "millis"] as const;
 export type SpanUnit = (typeof SPAN_UNITS)[number];

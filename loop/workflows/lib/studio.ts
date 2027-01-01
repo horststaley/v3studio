@@ -43,6 +43,17 @@ const ended = (project: string, text: string) =>
 const entryOf = (settings: ReturnType<Loop["now"]>, project: string) =>
   Object.hasOwn(settings.entries, project) ? settings.entries[project] : undefined;
 
+/** What the app calls `project`, with its own name where two are of one V3 Studio project. */
+const calledIn = Effect.fn(function* (settings: ReturnType<Loop["now"]>, project: string) {
+  const id = entryOf(settings, project)?.values.project;
+  const found = typeof id === "string" ? yield* T3.project(id) : null;
+  if (found === null) return project;
+  const twice = Object.entries(settings.entries).some(
+    ([name, { values }]) => name !== project && values.project === id,
+  );
+  return twice ? `${found.title} (${project})` : found.title;
+});
+
 export const studioWorkflows = (loop: Loop) => {
   const studioThread = store.entry(keys.STUDIO_THREAD, Schema.String);
 
@@ -103,7 +114,16 @@ export const studioWorkflows = (loop: Loop) => {
       listed: "background",
     },
     Effect.fn(function* ({ project, changes }, run) {
-      yield* T3.title(`Settings of ${named(project)}`);
+      // Read here and not taken from who asks, as the owner goes by it.
+      const called = yield* step(
+        "called",
+        {
+          returns: Schema.String,
+          label: { title: "Reading the project's name", ...kept },
+        },
+        Effect.suspend(() => calledIn(loop.now(), project)),
+      );
+      yield* T3.title(`Settings of ${named(called)}`);
       const problem = yield* step(
         "ready",
         {
@@ -130,7 +150,7 @@ export const studioWorkflows = (loop: Loop) => {
       const answer = yield* ask(CHANGE, {
         kind: "settings",
         label: { title: "Asking the owner" },
-        title: `Change the workflow settings of ${named(project)}?`,
+        title: `Change the workflow settings of ${named(called)}?`,
         choices: [
           { value: YES, description: "Saved at once. Runs under way keep what they started with." },
           { value: NO, description: "Nothing changes." },
@@ -204,7 +224,7 @@ export const studioWorkflows = (loop: Loop) => {
         };
       });
       const done = yield* settled;
-      yield* T3.title(`Settings of ${named(project)}: ${done.text}`);
+      yield* T3.title(`Settings of ${named(called)}: ${done.text}`);
 
       const thread = yield* step(
         "chat",
@@ -216,7 +236,7 @@ export const studioWorkflows = (loop: Loop) => {
         const told = yield* agent.try(`tell/${k}`, {
           role: "studio",
           thread: { threadId: thread },
-          brief: ended(project, done.text),
+          brief: ended(called, done.text),
           headline: done.text,
           label: { title: "Telling the Studio chat", ...kept },
         });

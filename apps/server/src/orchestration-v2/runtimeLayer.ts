@@ -336,7 +336,7 @@ const layerPushNotifierProvided = PushNotifier.layer.pipe(
 );
 // The Studio chat's settings go by the same workflows' declarations.
 const layerStudioSettingsProvided = StudioSettings.layer.pipe(
-  Layer.provide(layerWorkflowsProvided),
+  Layer.provide(Layer.merge(layerWorkflowsProvided, layerProjectService)),
 );
 const layerStudioChatProvided = StudioChat.layer.pipe(
   Layer.provide(

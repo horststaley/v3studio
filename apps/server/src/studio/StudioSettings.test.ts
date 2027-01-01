@@ -14,6 +14,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { declare, type SettingsInput } from "../workflows/settings.ts";
@@ -59,6 +60,7 @@ const LOOP: SettingsInput = {
   entries: "project",
   shared: { sweep: { kind: "span", title: "Look for new tickets every", default: "15 minutes" } },
   fields: {
+    project: { kind: "choice", title: "Project", from: "projects", optional: true },
     builder: { kind: "model", title: "Builder" },
     reviewers: { kind: "model-slots", title: "Reviewers", min: 2 },
     rounds: { kind: "number", title: "Review rounds", min: 1, max: 20, default: 3 },
@@ -94,6 +96,7 @@ const LOOP: SettingsInput = {
 };
 const slot = (name: string, slug: string) => ({ name, model: model(slug) });
 const TAILSPIN = {
+  project: "project-1",
   builder: model("opus"),
   reviewers: [slot("one", "opus"), slot("two", "sonnet")],
 };
@@ -133,6 +136,9 @@ const layer = StudioSettings.layer.pipe(
       Layer.succeed(ProviderRegistry.ProviderRegistry, {
         getProviders: Effect.succeed([provider]),
       } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
+      Layer.succeed(ProjectService.ProjectService, {
+        listShells: () => Effect.succeed([{ id: "project-1", title: "Tailspin Toys" }]),
+      } as unknown as ProjectService.ProjectService["Service"]),
       Layer.succeed(ServerEnvironment.ServerEnvironment, {
         getEnvironmentId: Effect.succeed(EnvironmentId.make("env-1")),
         getDescriptor: Effect.die("unused"),
@@ -278,7 +284,10 @@ describe("a project's settings", () => {
       const read = JSON.stringify(yield* studio.project("tailspin"));
       assert.include(read, "1. Opus; 2. Sonnet");
       assert.include(read, '"title":"Daily spending limit","value":"$20"');
-      assert.include(read, "/settings/workflows?machine=env-1&entry=tailspin");
+      assert.include(
+        read,
+        "[Tailspin Toys's settings](/settings/workflows?machine=env-1&entry=tailspin)",
+      );
       assert.include(
         (yield* studio.project("toString").pipe(Effect.flip)).message,
         "There are: tailspin",
@@ -318,7 +327,8 @@ describe("a project's settings", () => {
       const setting = "dispatcher_digest_times";
       const change = (yield* studio.change({ project: "tailspin", setting, value: "18:00" }))!;
       assert.equal((yield* valuesNow)[setting], "18:00");
-      assert.include(change, { project: "tailspin", before: "08:30", after: "18:00" });
+      // The row says the project as the app does, and what the chat reads goes by its key.
+      assert.include(change, { project: "Tailspin Toys", before: "08:30", after: "18:00" });
       yield* studio.undo({ id: change.id }, phone);
       assert.equal((yield* valuesNow)[setting], "08:30");
       const history = (yield* tailspin).history;
@@ -326,7 +336,9 @@ describe("a project's settings", () => {
         history.slice(0, 2).map(({ savedBy }) => savedBy),
         ["Phone", "Studio chat"],
       );
-      assert.include(JSON.stringify(yield* studio.history("tailspin")), '"after":"18:00"');
+      const told = yield* studio.history("tailspin");
+      assert.include(JSON.stringify(told), '"after":"18:00"');
+      assert.include(JSON.stringify(told), '"project":"Tailspin Toys"');
     }).pipe(Effect.provide(layer)),
   );
 

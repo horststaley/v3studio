@@ -18,6 +18,7 @@ import type {
   WorkflowSettingsGroup,
 } from "@t3tools/contracts/workflowSettings";
 import { settingsPageHref, type SettingsPageLink } from "@t3tools/shared/settingsPageLinks";
+import { entryTitles } from "@t3tools/shared/workflowEntryTitles";
 import {
   DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
   SIDEBAR_ROW_LAYOUT_GUIDE,
@@ -35,6 +36,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { redactServerSettingsForClient, ServerSettingsService } from "../serverSettings.ts";
 import { type ModelName, same } from "../workflows/settings.ts";
@@ -61,7 +63,13 @@ const fail = (message: string) => new StudioError({ message });
 /** What a change was made to. */
 const Target = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("app"), key: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("project"), entry: Schema.String, field: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("project"),
+    entry: Schema.String,
+    /** What the app called the project then. */
+    called: Schema.String,
+    field: Schema.String,
+  }),
 ]);
 type Target = typeof Target.Type;
 const Value = Schema.NullOr(Schema.Json);
@@ -85,7 +93,7 @@ const decodeModel = Schema.decodeUnknownEffect(ModelSelectionSchema);
 const toChange = (row: typeof Row.Type): StudioChange => ({
   id: row.id as StudioChange["id"],
   title: row.title,
-  ...(row.target.kind === "project" ? { project: row.target.entry } : {}),
+  ...(row.target.kind === "project" ? { project: row.target.called } : {}),
   before: row.beforeText,
   after: row.afterText,
   page: row.page as StudioPage,
@@ -140,6 +148,7 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettingsService;
   const workflowSettings = yield* WorkflowSettings.WorkflowSettings;
   const registry = yield* ProviderRegistry.ProviderRegistry;
+  const projects = yield* ProjectService.ProjectService;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
   // One change or Undo at a time: of two devices' Undo at once, the second finds it undone.
   const inTurn = (yield* Semaphore.make(1)).withPermits(1);
@@ -232,6 +241,19 @@ const make = Effect.gen(function* () {
             `There is no project "${project}". There are: ${Object.keys(group.values.entries).join(", ") || "none"}.`,
           ),
         );
+  /** What the app calls a project, which the settings name by their own key. */
+  const calledIn = (group: WorkflowSettingsGroup) =>
+    projects.listShells().pipe(
+      Effect.map((shells) => {
+        const titles = entryTitles(
+          group.declaration,
+          group.values.entries,
+          (id) => shells.find((shell) => shell.id === id)?.title,
+        );
+        return (entry: string) => titles.get(entry) ?? entry;
+      }),
+      Effect.orElseSucceed(() => (entry: string) => entry),
+    );
   const fieldIn = (group: WorkflowSettingsGroup, key: string) => {
     const field = group.declaration.fields.find((one) => one.key === key);
     return field === undefined
@@ -362,8 +384,9 @@ const make = Effect.gen(function* () {
     yield* entryIn(group, project);
     const field = yield* fieldIn(group, key);
     const way = workflowWay(LOOP_SETTINGS, field);
+    const called = (yield* calledIn(group))(project);
     if (way !== "now") {
-      return yield* refused(way, field.title, link("workflows", `${project}'s settings`, project));
+      return yield* refused(way, field.title, link("workflows", `${called}'s settings`, project));
     }
     const known = yield* providers;
     const {
@@ -384,7 +407,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError((error) => fail(error.message)));
     if (!wrote) return null;
     return yield* record({
-      target: { kind: "project", entry: project, field: key },
+      target: { kind: "project", entry: project, called, field: key },
       title: field.title,
       page: "workflows",
       before: before ?? null,
@@ -496,11 +519,17 @@ const make = Effect.gen(function* () {
           title,
           link: link(page, section ?? page, undefined, section),
         })),
-        projects: groups
-          .filter(({ declaration }) => declaration.name === LOOP_SETTINGS)
-          .flatMap(({ values }) =>
-            Object.entries(values.entries).map(([name, entry]) => ({ name, on: entry.on })),
-          ),
+        projects: (yield* Effect.forEach(
+          groups.filter(({ declaration }) => declaration.name === LOOP_SETTINGS),
+          (group) =>
+            Effect.map(calledIn(group), (called) =>
+              Object.entries(group.values.entries).map(([name, entry]) => ({
+                name,
+                called: called(name),
+                on: entry.on,
+              })),
+            ),
+        )).flat(),
         standardLayout: DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
         layoutGuide: SIDEBAR_ROW_LAYOUT_GUIDE,
       };
@@ -508,6 +537,7 @@ const make = Effect.gen(function* () {
     project: Effect.fn("StudioSettings.project")(function* (project) {
       const group = yield* loop;
       const entry = yield* entryIn(group, project);
+      const called = (yield* calledIn(group))(project);
       const known = yield* providers;
       const said = (
         fields: ReadonlyArray<WorkflowSettingsField>,
@@ -548,8 +578,9 @@ const make = Effect.gen(function* () {
       const outside = group.outside;
       return {
         project,
+        called,
         on: entry.on,
-        link: link("workflows", `${project}'s settings`, project),
+        link: link("workflows", `${called}'s settings`, project),
         settings: said(group.declaration.fields, entry.values),
         forEveryProject: said(group.declaration.shared, group.values.shared),
         setOnTheServer: [
@@ -569,7 +600,10 @@ const make = Effect.gen(function* () {
       if (project !== undefined) yield* entryIn(yield* loop, project);
       const known = yield* providers;
       const { declaration } = group ?? {};
-      const made = (yield* list).changes;
+      const made = (yield* rows).filter(
+        ({ target }) =>
+          project === undefined || (target.kind === "project" && target.entry === project),
+      );
       return {
         now: DateTime.formatIso(yield* DateTime.now),
         projects: (group?.history ?? []).flatMap((version): ReadonlyArray<Schema.Json> => {
@@ -609,7 +643,7 @@ const make = Effect.gen(function* () {
           ];
         }),
         byThisChat: made
-          .filter((one) => project === undefined || one.project === project)
+          .map(toChange)
           .map(({ title, project: of, before, after, changedAt, undone }) => ({
             at: changedAt,
             title,
@@ -654,6 +688,7 @@ const make = Effect.gen(function* () {
     asked: Effect.fn("StudioSettings.asked")(function* ({ project, changes }) {
       const group = yield* loop;
       const entry = yield* entryIn(group, project);
+      const called = (yield* calledIn(group))(project);
       const known = yield* providers;
       if (new Set(changes.map(({ setting }) => setting)).size < changes.length) {
         return yield* fail("Name each setting once.");
@@ -669,7 +704,7 @@ const make = Effect.gen(function* () {
             return yield* refused(
               way,
               field.title,
-              link("workflows", `${project}'s settings`, project),
+              link("workflows", `${called}'s settings`, project),
             );
           }
           const before = entry.values[setting] ?? null;

@@ -92,6 +92,7 @@ import { Menu } from "../../components/ui/Menu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ThreadGroupIcon, ThreadGroupTint } from "./ThreadGroupEditSheet";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
+import { STUDIO_CHAT_ICON } from "../../lib/projectIcon";
 import { groupIconFallbacks, sameProjects } from "@t3tools/client-runtime/state/project-grouping";
 import type {
   ProjectFolderDot,
@@ -2376,6 +2377,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     canOperateThread || (triageOnly && TRIAGE_MENU_ACTION_IDS.has(swipeActions.primary));
 
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
+  // The chat about settings is in no project, and has an icon of its own.
+  const isStudioChat = thread.workflowRun?.role === "studio";
+  const rowProject =
+    isStudioChat && props.project
+      ? { ...props.project, projectIcon: STUDIO_CHAT_ICON }
+      : props.project;
   const muteTitle =
     status === "ready" &&
     recede &&
@@ -2397,9 +2404,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       titleColor,
       isRegeneratingTitle && "opacity-55",
     ),
-    project: props.project,
-    // The chat about settings is in no project.
-    projectDisplayName: thread.workflowRun?.role === "studio" ? null : props.projectDisplayName,
+    project: rowProject,
+    projectDisplayName: isStudioChat ? null : props.projectDisplayName,
     projectIconFallbacks,
     branch: thread.branch,
     isWorktree: !props.project?.isScratch && Boolean(thread.worktreePath?.trim()),
@@ -2758,16 +2764,16 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             <>
               {selectionCheckbox}
               {!inFolder &&
-              props.project &&
+              rowProject &&
               !rowLayout.hidden.some((token) => token.id === "projectIcon") ? (
                 <View className={selected && snoozedRow ? undefined : "opacity-40"}>
                   <ProjectFavicon
                     environmentId={thread.environmentId}
-                    faviconPath={props.project.faviconPath}
-                    projectIcon={props.project.projectIcon}
+                    faviconPath={rowProject.faviconPath}
+                    projectIcon={rowProject.projectIcon}
                     size={metrics.projectIconSize}
-                    projectTitle={props.project.title}
-                    workspaceRoot={props.project.workspaceRoot}
+                    projectTitle={rowProject.title}
+                    workspaceRoot={rowProject.workspaceRoot}
                     fallbackProjects={projectIconFallbacks}
                   />
                 </View>

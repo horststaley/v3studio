@@ -17,6 +17,6 @@
   {
     "name": "studio-card",
     "press": ["control:Settings", "control:Studio"],
-    "shows": "Change the workflow settings of garden?"
+    "shows": "Change the workflow settings of Garden?"
   }
 ]

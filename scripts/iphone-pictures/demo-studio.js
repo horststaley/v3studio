@@ -19,11 +19,11 @@ export const studioCard = workflow(
     asks: { settings: "Change a project's settings" },
   },
   Effect.fn(function* ({ threadId }) {
-    yield* title("Settings of garden");
+    yield* title("Settings of Garden");
     yield* subject({ threadId });
     const answer = yield* ask("change", {
       kind: "settings",
-      title: "Change the workflow settings of garden?",
+      title: "Change the workflow settings of Garden?",
       choices: [
         {
           value: "Yes, change them",

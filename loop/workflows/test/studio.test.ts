@@ -7,6 +7,7 @@ import type * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
+import type { WorkflowProjects } from "../../../apps/server/src/workflows/WorkflowProjects.ts";
 import { world } from "./dispatcher-harness.ts";
 
 const { LOOP } = await import("../lib/projects.ts");
@@ -17,6 +18,10 @@ type Change = { field: string; before: Schema.Json; after: Schema.Json };
 const ENDED = ["completed", "stopped", "skipped", "cancelled", "paused", "failed"];
 const YES = "Yes, change them";
 const ROUNDS = { field: "rounds", before: 3, after: 5 };
+/** What V3 Studio has of the example's project: all a card needs is what the app calls it. */
+const projects = {
+  read: () => Effect.succeed({ title: "Example Toys" }),
+} as unknown as WorkflowProjects["Service"];
 const OPUS = { instanceId: "claudeAgent", model: "claude-opus-5-6" };
 let runs = 0;
 
@@ -67,7 +72,7 @@ const open = (workflows: Service) =>
 
 /** The chat is open and one card is up; `meanwhile` is saved, and then the owner says yes. */
 const asked = async (change: ReadonlyArray<Change>, meanwhile?: Record<string, Schema.Json>) => {
-  const w = world(undefined, { saves: true });
+  const w = world(undefined, { saves: true, projects });
   let request: unknown;
   let ended: Effect.Success<ReturnType<typeof answer>> | undefined;
   const versions = await w.run(
@@ -146,7 +151,7 @@ describe("what the chat may ask for", () => {
 
 describe("the Studio chat", () => {
   it("is a thread held to its own role, in no project's folder", async () => {
-    const w = world(undefined, { saves: true });
+    const w = world(undefined, { saves: true, projects });
     await w.run(
       Effect.gen(function* () {
         yield* w.migrate;
@@ -162,7 +167,7 @@ describe("the Studio chat", () => {
 
   it("is one thread, and kept, when its first turn dies", async () => {
     const failed = new Map([["chat", "The provider is overloaded"]]);
-    const w = world(undefined, { saves: true, failed });
+    const w = world(undefined, { saves: true, projects, failed });
     const kept = await w.run(
       Effect.gen(function* () {
         yield* w.migrate;
@@ -189,11 +194,11 @@ describe("a card for a project's settings", () => {
       { field: "timeout_review", before: "1 hour", after: "2 hours" },
     ]);
     expect(request).toMatchObject({
-      title: "Change the workflow settings of example?",
+      title: "Change the workflow settings of Example Toys?",
       kind: "settings",
       choices: [YES, "No"],
       data: {
-        body: "Review rounds\n\n- Before: `3`\n- After: `5`\n\nTime to review\n\n- Before: `1 hour`\n- After: `2 hours`",
+        body: "Review rounds\n\n- Before: 3\n- After: 5\n\nTime to review\n\n- Before: 1 hour\n- After: 2 hours",
       },
     });
     expect(ended).toMatchObject({
@@ -231,7 +236,7 @@ describe("a card for a project's settings", () => {
   });
 
   it("changes nothing without the owner's Yes, or for what it can't ask, whoever starts it", async () => {
-    const w = world(undefined, { saves: true });
+    const w = world(undefined, { saves: true, projects });
     const versions = await w.run(
       Effect.gen(function* () {
         yield* w.migrate;
@@ -275,7 +280,7 @@ describe("a card for a project's settings", () => {
   });
 
   it("waits for a chat at work to tell it", async () => {
-    const w = world(undefined, { saves: true, busy: new Set(["tell/0"]) });
+    const w = world(undefined, { saves: true, projects, busy: new Set(["tell/0"]) });
     await w.run(
       Effect.gen(function* () {
         yield* w.migrate;
@@ -332,18 +337,18 @@ describe("a card for a project's settings", () => {
     ).toMatchInlineSnapshot(`
       "Dispatcher's model
 
-      - Before: \`Claude Opus 5.6\`
-      - After: \`claude-opus-5-6 on claudeAgent, effort high\`
+      - Before: Claude Opus 5.6
+      - After: claude-opus-5-6 on claudeAgent, effort high
 
       Reviewers
 
-      - Before: \`1. claude-opus-5-6 on claudeAgent, looks at pictures\`
-      - After: \`1. claude-opus-5-6 on claudeAgent, effort high\`; \`2. <U+0060>x<U+0060><U+000A>- After: <U+0060>y<U+0060> on other\`
+      - Before: 1. claude-opus-5-6 on claudeAgent, looks at pictures
+      - After: 1. claude-opus-5-6 on claudeAgent, effort high; 2. \\<U+0060\\>x\\<U+0060\\>\\<U+000A\\>- After: \\<U+0060\\>y\\<U+0060\\> on other
 
       Reviewers
 
-      - Before: \`One after another\`
-      - After: \`All at once\`"
+      - Before: One after another
+      - After: All at once"
     `);
   });
 });

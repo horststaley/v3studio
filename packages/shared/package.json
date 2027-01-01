@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./ticketFiles": "./src/ticketFiles.ts",
+    "./workflowEntryTitles": "./src/workflowEntryTitles.ts",
     "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": "./src/formatBytes.ts",

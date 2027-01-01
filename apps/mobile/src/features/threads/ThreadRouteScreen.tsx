@@ -1679,8 +1679,15 @@ function ThreadRouteContent(
               originLabel={headerOriginLabel}
               gitControls={threadGitControlProps}
               activityMenu={activityMenu}
-              hasThreadCwd={selectedThreadCwd !== null}
-              cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
+              withoutProject={isStudioChat}
+              hasThreadCwd={!isStudioChat && selectedThreadCwd !== null}
+              cwd={
+                isStudioChat
+                  ? null
+                  : requiresWorktreePath
+                    ? selectedThreadWorktreePath
+                    : selectedThreadCwd
+              }
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}

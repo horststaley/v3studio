@@ -75,11 +75,12 @@ const valueWords = (field: Changed["field"], value: unknown): ReadonlyArray<stri
   return [label ?? (typeof value === "string" ? value : JSON.stringify(value))];
 };
 
-/** The same on one line, as text the card shows as it is. */
+/** Text the card shows as it is, whatever Markdown it holds. */
+const shown = (text: string) => named(text).replace(/[\\*_[\]<>&~|$@]/g, "\\$&");
+
+/** The same on one line, as the card shows it. */
 export const said = (field: Changed["field"], value: unknown) =>
-  valueWords(field, value)
-    .map((line) => `\`${named(line)}\``)
-    .join("; ");
+  valueWords(field, value).map(shown).join("; ");
 
 /** What the owner says yes to: each setting, as it is and as it would be. */
 export const changeBody = (changes: ReadonlyArray<Changed>) =>
