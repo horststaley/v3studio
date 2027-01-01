@@ -108,6 +108,15 @@ test_ "without a terminal the setup makes no store, as nobody would see the reco
 grep -q 'run it in a terminal' "$work/out" || fail "it stopped for another reason"
 [[ ! -e $store && ! -e $key ]] || fail "it made something"
 
+test_ "a power cut can't leave a store beside an older key or sign"
+# No power cut can be made here. The order of the commands stands in for one: what was done to the keys is on
+# the disk before the store is written, and again at the end.
+for how in "" "--restore $0"; do
+  # shellcheck disable=SC2086
+  order=$("$setup" --dry-run $how studio 2>/dev/null | grep -oE '^\+ (rm -f /etc|sync|systemd-run|mv -f /etc)' | tr -d '+\n')
+  [[ $order == *" rm -f /etc sync systemd-run mv -f /etc sync" ]] || fail "the order of ${how:-the setup}:$order"
+done
+
 test_ "after a setup that was cut short before it showed the recovery key, the next one says so and what to do"
 # The setup shows the key with its first `cat`. This one kills the setup instead: it stands in for a
 # terminal that is closed, or a power cut, at that moment.
@@ -249,6 +258,9 @@ rm "$work/bin/cat"
 [[ -e $store && ! -e $key ]] || fail "the restore wasn't cut short between the store and the key"
 ! in_terminal '' "$setup" studio >"$work/out" || fail "it went on without the store's key"
 ! grep -q 'no login is in it' "$work/out" || fail "it takes the restored store for an empty one"
+! in_terminal "$wrong"$'\n' "$setup" --restore "$store" studio >"$work/out" || fail "it took a wrong key"
+grep -q 'The store is as it was. Check the recovery key' "$work/out" || fail "it didn't say what to do about a wrong key"
+! in_terminal '' "$setup" studio >"$work/out" || fail "it went on without the store's key"
 grep -q -- "--restore $store" "$work/out" || fail "it didn't name the way back"
 in_terminal "$recovery"$'\n' "$setup" --restore "$store" studio >"$work/out" || fail "the restore on a new machine"
 answers
