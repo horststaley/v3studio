@@ -180,6 +180,7 @@ export interface WardenScript {
   gate: (request: GateRequest) => {
     readonly allow: boolean;
     readonly reasons: ReadonlyArray<string>;
+    readonly unlisted_device?: true;
   };
   /** What happens on GitHub once an allowed gate has posted. */
   afterGate?: (request: GateRequest, world: World) => void;
@@ -204,7 +205,8 @@ export interface Scenario {
   /**
    * The owner's answer to each question, by name, with a reason where the choice needs one;
    * undefined is a question the test didn't expect, and null one left open, which is put again after
-   * a restart. `unsigned` is sent as the CLI sends it, from no signed-in app.
+   * a restart. `unsigned` is sent as the CLI sends it, from no signed-in app, and `from` names
+   * another app than the owner's.
    */
   readonly answer: (
     name: string,
@@ -212,7 +214,12 @@ export interface Scenario {
     ticket: string,
   ) =>
     | string
-    | { readonly choice: string; readonly reason: string; readonly unsigned?: true }
+    | {
+        readonly choice: string;
+        readonly reason?: string;
+        readonly unsigned?: true;
+        readonly from?: { readonly label: string; readonly sessionId: string };
+      }
     | null
     | undefined;
   /**
@@ -860,7 +867,10 @@ const wardenServer = (world: World) =>
         case "gate": {
           const gate = request as unknown as GateRequest;
           const decided = world.warden.gate(gate);
-          if (!decided.allow) return reply("deny", decided.reasons);
+          if (!decided.allow) {
+            const { unlisted_device } = decided;
+            return reply("deny", decided.reasons, unlisted_device ? { unlisted_device } : {});
+          }
           const number = Number(gate.pr.split("#")[1]);
           world.github.status(gate.head, {
             context: "loop/gate",
@@ -955,7 +965,7 @@ export const ENDED: ReadonlyArray<WorkflowRun["status"]> = [
   "paused",
 ];
 const QUESTION =
-  /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}|stuck\/\d+|unsettled\/\d+|unchanged\/\d+|refused\/\d+\/\d+|(proof\/\d+|spec)\/(ask(\/\d+)?|lost|late\/\d+|paused\/\d+|owner\/\d+|look(\/\d+)?(\/again\/\d+)?\/late))$/;
+  /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}(\/\d+)?|stuck\/\d+|unsettled\/\d+|unchanged\/\d+|refused\/\d+\/\d+|(proof\/\d+|spec)\/(ask(\/\d+)?|lost|late\/\d+|paused\/\d+|owner\/\d+|look(\/\d+)?(\/again\/\d+)?\/late))$/;
 
 let lifetimes = 0;
 
@@ -1350,7 +1360,7 @@ export const runTicket = async (scenario: Scenario) => {
           );
         }
         asked.add(name);
-        const { unsigned, ...answer } = typeof given === "string" ? { choice: given } : given;
+        const { unsigned, from, ...answer } = typeof given === "string" ? { choice: given } : given;
         world.answered.push({
           name,
           choice: answer.choice,
@@ -1361,7 +1371,7 @@ export const runTicket = async (scenario: Scenario) => {
           runId,
           name,
           { ...answer, asking: question.asking ?? "" },
-          unsigned === true ? undefined : { label: "test", sessionId: OWNER_SESSION },
+          unsigned === true ? undefined : (from ?? { label: "test", sessionId: OWNER_SESSION }),
         );
       }
     });

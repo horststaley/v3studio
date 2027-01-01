@@ -4,14 +4,14 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use crate::answer::{MERGE, merge_body, owner_answer};
+use crate::answer::{MERGE, NotCounted, merge_body, owner_answer};
 use crate::config::GATE_CONTEXT;
 use crate::github::format_utc;
 use crate::holds::Hold;
 use crate::policy::{MAX_REASON, MergePolicy};
 use crate::pulls::{CheckResult, PullRequest, Pulls, Required, require};
 use crate::request::{Gate, PrRef, clip};
-use crate::runs::{REVIEWERS, Run, Runs, read_run, round_number};
+use crate::runs::{REVIEWERS, Run, Runs, merge_asking, read_run, round_number};
 
 /// Everything the gate decides on, each part read by the warden: the PR, its checks and the
 /// required ones from GitHub, the run from V3 Studio, the rest from the owner's config.
@@ -35,6 +35,8 @@ pub struct Decision {
     pub allow: bool,
     /// One line for each of the four conditions, in order, saying whether it held and why.
     pub reasons: Vec<String>,
+    /// All that stops it is that the owner's answer came from a session that isn't confirmed.
+    pub unlisted_device: bool,
 }
 
 /// What `gather` reads from GitHub and V3 Studio.
@@ -91,13 +93,16 @@ pub fn gather(
 /// run's latest round; and a permit allows the merge, or the owner answered a merge question for it, with no forbid.
 /// `policy` says what Cedar decides, given whether the owner answered.
 pub fn decide(gate: &Gate, facts: &Facts, policy: impl FnOnce(bool) -> MergePolicy) -> Decision {
+    let merge = merge_allowed(gate, facts, policy);
+    let unlisted = matches!(merge, Err(NotCounted::Unlisted(_)));
     let results = [
         head_holds(gate, facts),
         checks_hold(facts),
         reviews_hold(gate, facts),
-        merge_allowed(gate, facts, policy),
+        merge.map_err(String::from),
     ];
     let allow = results.iter().all(Result::is_ok);
+    let unlisted_device = unlisted && results[..3].iter().all(Result::is_ok);
     let reasons = results
         .into_iter()
         .zip(["head", "checks", "reviews", "merge"])
@@ -106,7 +111,11 @@ pub fn decide(gate: &Gate, facts: &Facts, policy: impl FnOnce(bool) -> MergePoli
             Err(why) => clip(&format!("{what}: refused, {why}"), MAX_REASON),
         })
         .collect();
-    Decision { allow, reasons }
+    Decision {
+        allow,
+        reasons,
+        unlisted_device,
+    }
 }
 
 fn head_holds(gate: &Gate, facts: &Facts) -> Result<String, String> {
@@ -272,10 +281,14 @@ fn merge_allowed(
     gate: &Gate,
     facts: &Facts,
     policy: impl FnOnce(bool) -> MergePolicy,
-) -> Result<String, String> {
+) -> Result<String, NotCounted> {
     let (mut approved, mut refused, mut ignored) = (Vec::new(), Vec::new(), Vec::new());
-    let question = format!("merge/{}", gate.head);
-    for step in facts.run.steps.iter().filter(|step| step.name == question) {
+    // Whether every step ignored is one whose answer came from a session that isn't confirmed.
+    let mut unlisted = true;
+    for step in &facts.run.steps {
+        if merge_asking(&step.name, &gate.head).is_none() {
+            continue;
+        }
         // Whatever else is asked under the name drops the answer before it, as asking again
         // does: it holds too.
         // The body is what the owner saw, so it must name exactly this PR, the base it merges
@@ -289,6 +302,7 @@ fn merge_allowed(
             || data["head"] != Value::String(gate.head.clone())
             || merge_body(&gate.pr, base, &gate.head).is_none_or(|body| data["body"] != body)
         {
+            unlisted = false;
             ignored.push(format!(
                 "the run's step {:?} isn't the merge question for {} into its base at this head",
                 step.name, gate.pr
@@ -300,30 +314,50 @@ fn merge_allowed(
                 approved.push(format!("{:?} from {}", step.name, answer.session));
             }
             Ok(answer) => refused.push(format!("{:?} answered {:?}", step.name, answer.choice)),
-            Err(why) => ignored.push(why),
+            Err(why) => {
+                unlisted &= matches!(why, NotCounted::Unlisted(_));
+                ignored.push(why.into());
+            }
         }
     }
     if !refused.is_empty() {
-        return Err(format!("the owner held the merge: {}", refused.join("; ")));
+        return Err(NotCounted::Other(format!(
+            "the owner held the merge: {}",
+            refused.join("; ")
+        )));
     }
     // A question asked again under its name drops its earlier answer, so a step standing there
     // without an owner's `Merge` may be a `Hold` taken away: it holds, even beside a permit.
     if !ignored.is_empty() {
-        return Err(format!(
+        let why = format!(
             "the run's merge/<head> step stands without the owner's Merge: {}",
             ignored.join("; ")
-        ));
+        );
+        // A forbid or a policy error would refuse a confirmed session's `Merge` too, so then the
+        // device isn't all that stops it.
+        let device_alone = unlisted
+            && matches!(
+                policy(true),
+                MergePolicy::Permitted(_) | MergePolicy::NoPermit
+            );
+        return Err(if device_alone {
+            NotCounted::Unlisted(why)
+        } else {
+            NotCounted::Other(why)
+        });
     }
     let owner_answered = !approved.is_empty();
     match policy(owner_answered) {
-        MergePolicy::Errored(why) | MergePolicy::Forbidden(why) => Err(why.join("; ")),
+        MergePolicy::Errored(why) | MergePolicy::Forbidden(why) => {
+            Err(NotCounted::Other(why.join("; ")))
+        }
         MergePolicy::Permitted(why) => Ok(why.join("; ")),
         MergePolicy::NoPermit if owner_answered => {
             Ok(format!("the owner answered merge: {}", approved.join("; ")))
         }
-        MergePolicy::NoPermit => Err(
+        MergePolicy::NoPermit => Err(NotCounted::Other(
             "no permit allows it, and the owner answered no merge question for this head".into(),
-        ),
+        )),
     }
 }
 

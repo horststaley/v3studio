@@ -71,6 +71,22 @@ pub struct OwnerAnswer<'a> {
     pub data: &'a Value,
 }
 
+/// Why an answer doesn't count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotCounted {
+    /// It is right in all else, but came from a session that isn't confirmed.
+    Unlisted(String),
+    Other(String),
+}
+
+impl From<NotCounted> for String {
+    fn from(why: NotCounted) -> Self {
+        match why {
+            NotCounted::Unlisted(why) | NotCounted::Other(why) => why,
+        }
+    }
+}
+
 /// The answer to `step`, a question of `kind`, if the owner gave it from a confirmed session to
 /// the asking `step.request` is. Says why not otherwise. What the step's own value says of who
 /// answered is never read: V3 Studio stamps `answeredBySession` from the answering connection's
@@ -81,11 +97,11 @@ pub fn owner_answer<'a>(
     step: &'a Step,
     kind: &str,
     confirmed: &BTreeSet<String>,
-) -> Result<OwnerAnswer<'a>, String> {
+) -> Result<OwnerAnswer<'a>, NotCounted> {
     if signed::needed(kind) {
-        return Err(format!(
+        return Err(NotCounted::Other(format!(
             "a {kind} question's answer counts only with the signature of the owner's phone"
-        ));
+        )));
     }
     confirmed_answer(step, kind, confirmed)
 }
@@ -111,42 +127,48 @@ fn confirmed_answer<'a>(
     step: &'a Step,
     kind: &str,
     confirmed: &BTreeSet<String>,
-) -> Result<OwnerAnswer<'a>, String> {
+) -> Result<OwnerAnswer<'a>, NotCounted> {
     let name = &step.name;
     if step.kind != "ask" {
-        return Err(format!("step {name:?} isn't a question"));
+        return Err(NotCounted::Other(format!("step {name:?} isn't a question")));
     }
     if step.request["kind"].as_str() != Some(kind) {
-        return Err(format!("question {name:?} isn't a {kind} question"));
+        return Err(NotCounted::Other(format!(
+            "question {name:?} isn't a {kind} question"
+        )));
     }
     if step.status != "completed" {
-        return Err(format!("question {name:?} isn't answered"));
+        return Err(NotCounted::Other(format!(
+            "question {name:?} isn't answered"
+        )));
     }
     let Some(choice) = step.result["choice"].as_str() else {
-        return Err(format!("question {name:?} ended with no answer"));
+        return Err(NotCounted::Other(format!(
+            "question {name:?} ended with no answer"
+        )));
     };
     // An answer to an earlier asking under this name is never this question's.
     match (step.asking.as_deref(), step.result.get("asking")) {
         (Some(asking), Some(Value::String(answered)))
             if !asking.is_empty() && answered == asking => {}
         _ => {
-            return Err(format!(
+            return Err(NotCounted::Other(format!(
                 "question {name:?}'s answer doesn't name the asking it was given for"
-            ));
+            )));
         }
     }
     let session = match step.result.get("answeredBySession") {
         Some(Value::String(session)) if !session.is_empty() => session,
         _ => {
-            return Err(format!(
+            return Err(NotCounted::Other(format!(
                 "question {name:?} was answered outside the owner's apps (no session)"
-            ));
+            )));
         }
     };
     if !confirmed.contains(session) {
-        return Err(format!(
+        return Err(NotCounted::Unlisted(format!(
             "question {name:?} was answered from session {session:?}, which isn't one of the owner's confirmed sessions"
-        ));
+        )));
     }
     Ok(OwnerAnswer {
         choice,

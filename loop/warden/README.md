@@ -500,7 +500,7 @@ them, and won't start if any of them isn't so; its errors name the file, never w
   editing or removing a workflow in its branch, so CI going green on such a PR says less. The
   owner still answers every merge; read a chosen project's CI changes before saying yes. It
   needs the App to have the Workflows permission (below).
-- `gate.confirmed_sessions`: the owner's own devices (see "The owner's answers").
+- `gate.confirmed_sessions`: the owner's own devices (see "Adding a device").
 - `gate.reviewers`: the fewest reviewers a run may merge with, 1 or more. Which reviewers a run has
   is set in V3 Studio, and every one of them must approve whatever this says; a run with fewer than
   this is refused. A list of names, as configs had before, counts as that many.
@@ -622,10 +622,13 @@ warden itself, never taken from the request:
    into now, as GitHub says (see "What the owner is shown" below), with `Merge`, from a
    confirmed session. A PR retargeted since the owner answered, or a question naming no base,
    holds: the owner agreed to merge into the base they were shown. A forbid that matches, or a policy that errors, refuses
-   either way. Where the run has a step named `merge/<head>`, anything there short of the
+   either way. A run that asks about the same head again names that question `merge/<head>/2`, then
+   `/3` and on, and only its newest asking counts: an older `Merge` never stands in for a newer
+   question, whatever came of that one. A name under `merge/<head>/` that isn't a whole number from
+   2 up refuses. Where the run has a step named `merge/<head>`, anything in the newest short of the
    owner's `Merge` to that question holds the merge even where a permit allows it: another
    answer, an answer from a session that isn't confirmed, the question still open, or another
-   question or step under the name, or a body other than the one above. A `merge/<head>` the
+   question or step under the name, or a body other than the one above. A newest asking the
    run lists but that can't then be read refuses too. Asking anything again under the name
    drops the earlier answer, so a `Hold` taken away that way still holds.
 
@@ -635,7 +638,9 @@ PR's runs, so the warden can't see a later run's reviews or its `Hold`. To take 
 already given in one run, don't count on a newer run's answer: set a hold (see "Holds"), add a
 forbid, or take the device's session off the list.
 
-The reply and the record give one reason for each, saying whether it held and why.
+The reply and the record give one reason for each, saying whether it held and why. When all that
+stops the gate is that the answer came from a session that isn't confirmed, the reply also has
+`"unlisted_device": true`, so the run can ask the question again and say why. No other reply has it.
 
 Then, in this order: the decision is recorded; the run is read again; the holds are read again;
 the PR is read again, last, as reading the run takes longest; and only if the run's reviews and
@@ -773,16 +778,33 @@ sessions**, the `confirmed_sessions` list in the config. That list is the only t
   The server can't tell that client from the owner's own. So the warden **never adds a session
   to the list itself**, and never writes the config: only the owner does, by hand, as root or as
   `loop-warden`.
-- To find a device's session, answer a test question from it, then read the run
-  (`v3studio workflow show <run>`) and copy that step's `answeredBySession`. Add it only for a
-  device you just used yourself. Take a session off the list when you sign that device out or
-  lose it, and restart the warden.
+- To add a device to the list, see "Adding a device" below. Take a session off the list when you
+  sign that device out or lose it, and restart the warden.
 - V3 Studio keeps a step's result only up to 8,000 characters and stores a longer one cut short,
   so an answer whose reason runs past that can't be read as an answer, and holds. Answer
   `Merge` or `Permit` with a short reason, or none.
 - The config, the App's key and V3 Studio's token must each be owned by `loop-warden` with no
   group or other bits (mode 0600), in a folder no one else may write; the warden won't start
   otherwise.
+
+### Adding a device
+
+A card that says your answer came from a device V3 Studio doesn't take merges from means that
+device isn't on the list. Answer on one that is, or add it. No app can: it takes root on the server.
+
+1. On the device, answer any question of a run. A merge that was just refused will do.
+2. On the server, run `v3studio workflow show <run> --json`, find the step of the card you answered in
+   step 1, and copy `answeredBySession` from its `result`. Take it only from an answer that you gave
+   yourself, on that device, just now: the `answeredBy` beside it should name the device. Each time a
+   merge is asked again it has a step of its own, `merge/<commit>`, then `merge/<commit>/2`,
+   `merge/<commit>/3` and so on, and an earlier one may hold another device's answer.
+3. As root, add it to `gate.confirmed_sessions` in `/var/lib/loop-warden/config.json`. The file must
+   stay `loop-warden`'s with mode 0600, or the warden won't start.
+4. Run `sudo systemctl restart loop-warden`.
+5. On the device, answer the card that is open now.
+
+A device that is signed out and in again has a new session, so add that one and take the old one off.
+A command as root and the use of a login also need the phone's key on the server (see "Signed answers").
 
 ### What the owner is shown
 
