@@ -355,8 +355,8 @@ interface Listed {
 /**
  * What a look at `now` has to read: the first of the nights that ended since, and whether one is missing,
  * by when the last one started. The others wait for later looks, as each is compared with what those
- * before it found, and none is begun while one is being read. `runs` is undefined where GitHub couldn't be read: then it is missing only
- * once GitHub hasn't answered for as long, as no one can say that none came.
+ * before it found, and none is begun while one is being read. `runs` is undefined where GitHub couldn't be
+ * read: then it is missing only once GitHub hasn't answered for as long, as no one can say that none came.
  */
 export const lookedAt = (
   before: Watch | undefined,

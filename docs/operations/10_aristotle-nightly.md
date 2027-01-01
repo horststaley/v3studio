@@ -15,7 +15,8 @@ project's dispatcher look at what it found ("Each night", in the [loop's guide](
 - **After a fault, every later night with new commits reviews the same code again,** until one passes. Before any night
   has passed, each one starts where the first did. A night run again that fails takes back the passes at its commit and
   after it.
-- **A green night isn't a proof.** Its "No result" counts what Aristotle neither proved nor refuted.
+- **A green night isn't a proof.** Its "No result" counts what Aristotle neither proved nor refuted. One in which it
+  stated no property is green too, and later nights start from it. V3 Studio then says that nothing was checked.
 - Anyone can read a public repository's logs, so a job prints counts alone. Aristotle's own output, which links the run
   and says how to set a fault off, stays on the runner. The rest is in the Aristotle project that the job names.
 
