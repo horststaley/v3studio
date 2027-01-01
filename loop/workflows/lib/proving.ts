@@ -86,7 +86,10 @@ const CONFIRM = "10 minutes";
 const CONFIRM_WAIT = "1 minute";
 /** How long the run waits before sending again an answer Aristotle surely didn't take. */
 const RESEND = "20 seconds";
-/** How often the run looks whether the card about a paused proof was answered, in milliseconds. */
+/**
+ * How often the run looks whether the card about a paused proof was answered, in milliseconds, and
+ * how soon it first looks at that proof.
+ */
 const CARD_LOOK = 5000;
 /** Why the run takes that card back, in the run's history. */
 const WENT_ON = "Aristotle went on with the run";
@@ -870,9 +873,10 @@ const pauseOver = Effect.fn("pauseOver")(function* (
 ) {
   yield* onPage(sent.url);
   const every = Duration.toMillis(span(ctx.watch));
-  const pause = card === undefined ? every : Math.min(CARD_LOOK, every);
+  const pause = Math.min(CARD_LOOK, every);
   const broke = paused.why !== "budget" && paused.credits !== "some";
-  for (let since = pause; ; since += pause) {
+  // The first look comes soon, as a restart starts this over: it must not put the look off.
+  for (let since = every; ; since += pause) {
     yield* Effect.sleep(pause);
     const end = card === undefined ? undefined : yield* T3.questionEnd(card);
     // Taken back by this step, before a restart.

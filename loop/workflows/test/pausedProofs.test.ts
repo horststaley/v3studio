@@ -500,6 +500,21 @@ describe("a restart while a proof is paused", () => {
     expect(pauseCards(ended)).toHaveLength(1);
     expect(card(ended.world, `merge/${H1}`).title).toContain("Aristotle: 3 proved.");
   });
+
+  it("looks again soon after it, however long the time between looks is", async () => {
+    const ended = await runTicket(
+      scenario({
+        script: [pausing(noCredits(2))],
+        // Without the restart, the look after the second would come in an hour.
+        prove: { wait: "2 hours", watch: "1 hour" },
+        answer: (name) => (PAUSED.test(name) ? WAIT : undefined),
+        restart: { when: (_, world) => (task(world)?.pausedLooks ?? 0) >= 2 },
+      }),
+    );
+    once(ended);
+    expect(pauseCards(ended)).toHaveLength(1);
+    expect(card(ended.world, `merge/${H1}`).title).toContain("Aristotle: 3 proved.");
+  });
 });
 
 describe("a restart while a proof waits for credits", () => {
