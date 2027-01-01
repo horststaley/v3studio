@@ -61,6 +61,14 @@ export const shortWhy = (found: Elsewhere | undefined, code?: number | null) =>
 export const inFolder = (folder: string, file: string) =>
   folder === "." ? file : `${folder}/${file}`;
 
+/** The line of `text` that reads `anchor`, where one alone does, as Aristotle's CLI finds it. */
+const lineOf = (text: string, anchor: string) => {
+  const wanted = anchor.trim();
+  const lines = text.split("\n").map((line) => line.trim());
+  const at = wanted === "" ? -1 : lines.indexOf(wanted);
+  return at === -1 || at !== lines.lastIndexOf(wanted) ? null : at + 1;
+};
+
 /**
  * What a check that finished came to, by what Aristotle holds of its run. `textOf` gives a file as it
  * was checked, and `folder` is the one the job sent.
@@ -88,9 +96,10 @@ export const cameOf = (
   }
   const faults = found.properties
     .filter(({ outcome }) => outcome === "refuted")
-    .map(({ name, file, line, states, why }) => {
+    .map(({ name, file, line: stored, anchor, states, why }) => {
       const path = file === null ? null : inFolder(folder, file);
-      const text = path === null || line === null ? undefined : textOf(path);
+      const text = path === null ? undefined : textOf(path);
+      const line = (text === undefined ? null : lineOf(text, anchor)) ?? stored;
       return {
         name,
         file: path,

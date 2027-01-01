@@ -32,8 +32,10 @@ project's dispatcher look at what it found ("Each night", in the [loop's guide](
    ARISTOTLE_PATHS="$(printf 'src\nlib')" aristotle review --directory . --scope changed --base-ref COMMIT --dry-run
    ```
 
-4. Its clock starts once it is on `main`. Start the first night by hand, to see what one costs. To stop the nights for a
-   while, disable the workflow on GitHub: V3 Studio then says once that it is switched off.
+4. Its clock starts once it is on `main`. Start the first night by hand, to see what one costs, but only once `main` has
+   a commit more than a day old. In a newer repository the nights fail with "No commit is older than …", and go on
+   failing later: wait until it has one, then delete this workflow's runs so far on GitHub, and start again.
+5. To stop the nights for a while, disable the workflow on GitHub: V3 Studio then says once that it is switched off.
 
 When the CLI has a new release, change the image's digest here and in each repository. Keep the names of the workflow
 and its run, of its job (`review`), and of the steps that find what changed and review it, and the `Properties:` line: V3

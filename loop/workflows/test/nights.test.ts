@@ -619,6 +619,39 @@ describe("reading Aristotle's nights", () => {
     expect(prompt).not.toMatch(/Found in that function before|aristotle\.test/);
   });
 
+  it("finds a fault's line by what it reads, as a conversation project gives no number", async () => {
+    const s = await studio();
+    const reads = (name: string, source_line: number | null, source_anchor: string) =>
+      Object.assign(property(name, "refuted"), { source_line, source_anchor });
+    await s.w
+      .run(
+        Effect.gen(function* () {
+          yield* begun(s);
+          yield* s.w.serve(
+            Effect.gen(function* () {
+              const found = [
+                reads("by what it reads", null, "ring.data[ring.head] = v;"),
+                // An edit moved it since Aristotle numbered it.
+                reads("moved", 3, "    ring.data[ring.head] = v;"),
+                // More than one line reads so, or none.
+                reads("by its number", 12, ""),
+                reads("nowhere", null, "ring.data[0] = v;"),
+              ];
+              yield* s.night(1, { how: 1, found });
+              expect(yield* s.w.nights).toHaveLength(1);
+              yield* s.w.watch;
+            }),
+          );
+        }),
+      )
+      .finally(s.close);
+    const prompt = told(s)[0]?.prompt ?? "";
+    for (const name of ["by what it reads", "moved", "by its number"]) {
+      expect(prompt).toContain(`"${name}", at "push in loop/src/ring.rs:12"`);
+    }
+    expect(prompt).toContain('"nowhere", at "loop/src/ring.rs"');
+  });
+
   /** As the night before left it: the fault in `push`, told. */
   const known = (made: number) =>
     JSON.stringify({

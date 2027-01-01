@@ -912,6 +912,8 @@ export interface Found {
   readonly why: string;
   readonly file: string | null;
   readonly line: number | null;
+  /** What that line reads. A conversation project gives this alone. */
+  readonly anchor: string;
 }
 
 /** A run started elsewhere, looked up by its project's name. */
@@ -1028,6 +1030,7 @@ export const endedNamed = (config: AristotleConfig, name: string) =>
           ),
           file: scrub(text(field(each, "source_file"))) || null,
           line: typeof line === "number" ? line : null,
+          anchor: text(field(each, "source_anchor")),
         };
       });
     const refuted = properties.filter(({ outcome }) => outcome === "refuted");
