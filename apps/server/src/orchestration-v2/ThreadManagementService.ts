@@ -83,6 +83,7 @@ import * as Stream from "effect/Stream";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { providerTurnCapabilities } from "./CommandPolicy.ts";
+import { waitsForWake } from "./dispatcherMessages.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
@@ -269,9 +270,10 @@ export interface ThreadManagementSendInput {
 export interface ThreadManagementSendResult {
   readonly dispatch: Orchestrator.OrchestratorV2DispatchResult;
   readonly message: OrchestrationV2ConversationMessage;
-  readonly run: OrchestrationV2Run;
+  /** Null for a message that waits for a dispatcher's next wake, which starts no run. */
+  readonly run: OrchestrationV2Run | null;
   readonly turnItem: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> | null;
-  readonly delivery: "started" | "queued" | "steered" | "restarted";
+  readonly delivery: "started" | "queued" | "steered" | "restarted" | "waiting";
   /** With `steered`: whether the provider has read the message yet. */
   readonly read?: boolean;
 }
@@ -1155,12 +1157,14 @@ const make = Effect.gen(function* () {
         problem: schemaProblem,
       });
     }
-    const steerableRun = mode === "queue" ? undefined : latestSteerableRun(target);
-    const explicitSteer = mode === "steer" || mode === "restart";
+    // It joins no turn and starts none, so there is no run to steer and no workspace to restore.
+    const waits = waitsForWake(target.thread, input);
+    const steerableRun = mode === "queue" || waits ? undefined : latestSteerableRun(target);
+    const explicitSteer = !waits && (mode === "steer" || mode === "restart");
     // A command receipt outlives its target turn. Dispatch validates and replays it.
     const replaysWithoutTarget =
       explicitSteer && steerableRun === undefined && (yield* hasReceipt(input.commandId));
-    if (mode === "restart" && steerableRun === undefined && !replaysWithoutTarget) {
+    if (!waits && mode === "restart" && steerableRun === undefined && !replaysWithoutTarget) {
       return yield* new ThreadManagementNoSteerableRunError({ threadId: input.threadId });
     }
     // With nothing to steer, a steer starts or queues a turn as `auto` does. The intent lets
@@ -1189,6 +1193,7 @@ const make = Effect.gen(function* () {
     // A live steer, a receipt replay without a target turn and a compaction need no workspace.
     if (
       !replaysWithoutTarget &&
+      !waits &&
       dispatchMode.type !== "steer_active" &&
       !isCompactionCommandMessage({
         role: "user",
@@ -1250,6 +1255,9 @@ const make = Effect.gen(function* () {
         ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
           candidate.type === "user_message" && candidate.messageId === input.messageId,
       ) ?? null;
+    if (waits && message !== undefined && message.runId === null) {
+      return { dispatch: dispatched, message, run: null, turnItem, delivery: "waiting" };
+    }
     if (
       message === undefined ||
       run === undefined ||

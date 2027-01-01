@@ -37,6 +37,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import {
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
+  ORCHESTRATOR_MCP_WAITING_SEND_NEXT,
   OrchestratorMcpTarget,
   type OrchestratorMcpCapabilitiesResult,
   type OrchestratorMcpThreadListResult,
@@ -47,6 +48,7 @@ import type { ScheduledTask, ScheduledTaskUpsertInput } from "@t3tools/contracts
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -61,6 +63,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -91,6 +94,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as WorkflowSettings from "../workflows/WorkflowSettings.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -5749,6 +5753,73 @@ describe("OrchestratorMcpService thread stop", () => {
     }),
   );
 
+  it.effect("t3_thread_send tells its caller whether a dispatcher keeps the message", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const projectId = ProjectId.make("project:mcp-send-dispatcher");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create"),
+        threadId,
+        projectId,
+        title: "Dispatcher",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+        workflowRun: {
+          environmentId: EnvironmentId.make("env-1"),
+          runId: "run-1",
+          workflow: "loop-dispatcher",
+          step: "thread",
+          role: "dispatcher",
+        },
+      });
+      const send = service.sendToThread(client, {
+        threadId,
+        message: "The export is broken",
+        clientRequestId: "k1",
+      });
+      const off = yield* Effect.flip(send);
+      assert.equal(off.code, "thread_not_sendable");
+      assert.include(off.message, "dispatcher is off");
+
+      const settings = yield* WorkflowSettings.makeStore;
+      yield* settings.insert(
+        "loop",
+        0,
+        {
+          shared: {},
+          entries: { example: { on: true, values: { project: projectId, dispatcher: true } } },
+        },
+        { label: "A test" },
+        null,
+      );
+      const sql = yield* SqlClient.SqlClient;
+      const looked = JSON.stringify({
+        project: projectId,
+        looked: yield* Clock.currentTimeMillis,
+      });
+      yield* sql`INSERT INTO workflow_store (key, value_json, updated_at)
+        VALUES ('loop/dispatcher/example/watched/', ${looked}, '')`;
+      // The same call again: what was refused is sent now.
+      const kept = yield* send;
+      assert.deepInclude(kept, {
+        status: "queued",
+        delivery: "waiting",
+        next: ORCHESTRATOR_MCP_WAITING_SEND_NEXT,
+      });
+      assert.notProperty(kept, "runId");
+      assert.deepEqual((yield* orchestrator.getThreadProjection(threadId)).runs, []);
+    }).pipe(
+      Effect.provide(layerIsolatedMcpEnvironment({ name: "mcp-send-dispatcher", adapters: [] })),
+    ),
+  );
+
   it.effect("t3_thread_send refuses a different message under a clientRequestId already used", () =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("mcp-thread-send-reused-key");
@@ -5822,7 +5893,7 @@ describe("OrchestratorMcpService thread stop", () => {
           yield* threads.steerQueuedRun({
             threadId,
             commandId: CommandId.make("promote:k1"),
-            queuedRunId: RunId.make(first.runId),
+            queuedRunId: RunId.make(first.runId!),
           }),
         );
         assert.deepEqual(
@@ -5833,7 +5904,7 @@ describe("OrchestratorMcpService thread stop", () => {
           type: "queued-run.edit",
           commandId: CommandId.make("edit:k1"),
           threadId,
-          runId: RunId.make(first.runId),
+          runId: RunId.make(first.runId!),
           text: "Message A, edited by the user",
         });
 

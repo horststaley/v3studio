@@ -588,6 +588,8 @@ export const world = (
     ticket,
     run,
     write,
+    /** The database's file, for a test that runs more of the server on it. */
+    database: state,
     migrate: Effect.provide(MIGRATIONS, database),
   };
 };

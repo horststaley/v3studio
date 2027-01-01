@@ -255,6 +255,8 @@ export interface EventSinkV2Shape {
     readonly cancelUnsettledEffects?: EffectCancellation;
     /** Like writeWithEffects' updateDelegatedCompletionOnly, for this run's run.updated only. */
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
+    /** Written in the same transaction, only when this call commits the command. */
+    readonly alongside?: Effect.Effect<void>;
   }) => Effect.Effect<
     {
       readonly receipt: CommandReceiptStore.CommandReceiptV2;
@@ -1454,6 +1456,7 @@ const layerBase: Layer.Layer<
             input.cancelUnsettledEffects,
           );
           yield* effectOutbox.enqueue(input.effects);
+          if (input.alongside !== undefined) yield* input.alongside;
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,
             threadId: input.threadId,

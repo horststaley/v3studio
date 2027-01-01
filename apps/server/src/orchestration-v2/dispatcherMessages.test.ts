@@ -1,0 +1,324 @@
+// What others than the owner write in a project's dispatcher's chat, on the server's side: each
+// waits for the loop's next wake. `loop/workflows/test/dispatcherMessages.test.ts` has the wake.
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { describe, expect, it } from "@effect/vitest";
+import {
+  CommandId,
+  EnvironmentId,
+  EventId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { ownerTurnOf } from "../workflows/http.ts";
+import { KeyValues, layerKeyValues } from "../workflows/stepServices.ts";
+import * as WorkflowSettings from "../workflows/WorkflowSettings.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import * as EventSink from "./EventSink.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ThreadManagementService from "./ThreadManagementService.ts";
+
+const projectId = ProjectId.make("project-1");
+const dispatcher = ThreadId.make("thread-dispatcher");
+const instanceId = ProviderInstanceId.make("codex");
+const modelSelection = { instanceId, model: "gpt-5.4" };
+
+const layer = Effect.sync(() => {
+  const layerDb = SqlitePersistence.layerMemory;
+  const layerCore = ProviderReplayHarness.layerWithRegistry(
+    { name: "dispatcher-messages" },
+    ProviderAdapterRegistry.layerFromAdapters([
+      {
+        instanceId,
+        driver: ProviderDriverKind.make("codex"),
+        getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+        planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+        openSession: () => Effect.die("No turn reaches a provider here"),
+      },
+    ]),
+    { databaseLayer: layerDb, runEffectWorker: false },
+  );
+  const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDb));
+  return Layer.fresh(ThreadManagementService.layerWithLegacyImporter).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        layerCore,
+        layerReceipts,
+        ServerSettings.layerTest(),
+        layerKeyValues.pipe(Layer.provide(layerDb)),
+      ),
+    ),
+    Layer.provideMerge(layerDb),
+    Layer.provideMerge(NodeCrypto.layer),
+  );
+}).pipe(Layer.unwrap);
+
+/** The loop's settings with the project's dispatcher on, as saved in the app. */
+const turnOn = Effect.gen(function* () {
+  yield* (yield* WorkflowSettings.makeStore).insert(
+    "loop",
+    0,
+    {
+      shared: {},
+      entries: { example: { on: true, values: { project: projectId, dispatcher: true } } },
+    },
+    { label: "A test" },
+    null,
+  );
+  yield* looked;
+});
+/** The loop's watcher looked at the dispatcher just now. */
+const looked = Effect.gen(function* () {
+  const now = yield* Clock.currentTimeMillis;
+  yield* (yield* KeyValues).set(
+    "loop/dispatcher/example/watched/",
+    JSON.stringify({ project: projectId, looked: now }),
+  );
+});
+
+const createThread = (threadId: ThreadId, role?: "dispatcher" | "builder") =>
+  Effect.flatMap(Orchestrator.OrchestratorV2, (orchestrator) =>
+    orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`${threadId}:create`),
+      threadId,
+      projectId,
+      title: role === undefined ? "Studio help" : "Dispatcher",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+      ...(role === undefined
+        ? {}
+        : {
+            workflowRun: {
+              environmentId: EnvironmentId.make("env-1"),
+              runId: "run-1",
+              workflow: role === "dispatcher" ? "loop-dispatcher" : "loop-ticket",
+              step: "thread",
+              role,
+            },
+          }),
+    }),
+  );
+
+const write = (
+  id: string,
+  fields: Partial<Extract<OrchestrationV2Command, { type: "message.dispatch" }>> = {},
+) =>
+  Effect.flatMap(Orchestrator.OrchestratorV2, (orchestrator) =>
+    orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`send:${id}`),
+      threadId: dispatcher,
+      messageId: MessageId.make(id),
+      text: `Text of ${id}`,
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+      ...fields,
+    }),
+  );
+
+/** What the chat shows, the turns it has, and what waits for the next wake. */
+const chat = (threadId = dispatcher) =>
+  Effect.gen(function* () {
+    const { messages, runs, turnItems } =
+      yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(threadId);
+    const waiting = yield* (yield* KeyValues).list("dispatcher-messages/");
+    return {
+      messages: messages.map(({ id, runId }) => ({ id, turn: runId !== null })),
+      items: turnItems.map((item) => item.type),
+      runs: runs.map((run) => run.status),
+      waiting: waiting
+        .map(({ key, valueJson }) => ({ key, ...(JSON.parse(valueJson) as object) }))
+        .toSorted((a, b) => a.key.localeCompare(b.key)),
+    };
+  });
+
+describe("a message in a dispatcher's chat", () => {
+  it.effect("from anyone but the owner stays there and waits for a wake, with no turn", () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const other = ThreadId.make("thread-other");
+      yield* turnOn;
+      yield* createThread(dispatcher, "dispatcher");
+      yield* createThread(other);
+      yield* write("m1-token");
+      // The same command again, as after a lost answer, is the same message.
+      yield* write("m1-token");
+      yield* write("m2-schedule", { scheduledTaskId: "task-1" as never });
+      const sent = yield* threads.sendToThread({
+        projectId,
+        threadId: dispatcher,
+        commandId: CommandId.make("send:m3-agent"),
+        messageId: MessageId.make("m3-agent"),
+        text: "The export is broken",
+        attachments: [],
+        // Nothing of the dispatcher's is going, which a steer of any other thread needs.
+        mode: "steer",
+        senderThreadId: other,
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      expect(sent).toMatchObject({
+        delivery: "waiting",
+        run: null,
+        message: { senderThreadId: other, runId: null },
+      });
+      const at = expect.any(String);
+      expect(yield* chat()).toEqual({
+        messages: ["m1-token", "m2-schedule", "m3-agent"].map((id) => ({ id, turn: false })),
+        items: ["user_message", "user_message", "user_message"],
+        runs: [],
+        waiting: [
+          {
+            key: "dispatcher-messages/project-1/m1-token",
+            at,
+            from: { kind: "program", title: null },
+            text: "Text of m1-token",
+            files: 0,
+          },
+          {
+            key: "dispatcher-messages/project-1/m2-schedule",
+            at,
+            from: { kind: "schedule", title: null },
+            text: "Text of m2-schedule",
+            files: 0,
+          },
+          {
+            key: "dispatcher-messages/project-1/m3-agent",
+            at,
+            from: { kind: "thread", title: "Studio help" },
+            text: "The export is broken",
+            files: 0,
+          },
+        ],
+      });
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("starts a turn as ever when the owner's app or the loop sends it", () =>
+    Effect.gen(function* () {
+      yield* turnOn;
+      for (const [name, fields] of [
+        ["owner", { fromSignedInApp: true }],
+        ["wake", { createdBy: "system", creationSource: "server" }],
+      ] as const) {
+        const threadId = ThreadId.make(`thread-${name}`);
+        yield* createThread(threadId, "dispatcher");
+        yield* write(name, { threadId, ...fields });
+        expect(yield* chat(threadId)).toMatchObject({
+          messages: [{ id: name, turn: true }],
+          runs: ["starting"],
+          waiting: [],
+        });
+      }
+      // Any other step's thread, or one that is no step's, takes everyone's messages.
+      for (const role of ["builder", undefined] as const) {
+        const threadId = ThreadId.make(`thread-${role}`);
+        yield* createThread(threadId, role);
+        yield* write(`to-${role}`, { threadId });
+        expect(yield* chat(threadId)).toMatchObject({
+          messages: [{ turn: true }],
+          waiting: [],
+        });
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("never joins the turn the owner started, which stays the owner's", () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* turnOn;
+      yield* createThread(dispatcher, "dispatcher");
+      yield* write("owner", { fromSignedInApp: true });
+      const run = (yield* orchestrator.getThreadProjection(dispatcher)).runs[0]!;
+      const now = yield* DateTime.now;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("owner-running"),
+            type: "run.updated",
+            threadId: dispatcher,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "running", startedAt: now },
+          },
+        ],
+      });
+      for (const mode of ["auto", "steer", "restart", "queue"] as const) {
+        const sent = yield* threads.sendToThread({
+          projectId,
+          threadId: dispatcher,
+          commandId: CommandId.make(`send:${mode}`),
+          messageId: MessageId.make(mode),
+          text: "Stop that",
+          attachments: [],
+          mode,
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        expect(sent.delivery, mode).toBe("waiting");
+      }
+      // As an app connected with a token asks for it.
+      yield* write("raw", { dispatchMode: { type: "steer_active", targetRunId: run.id } });
+      const after = yield* chat();
+      expect(after.runs).toEqual(["running"]);
+      expect(after.messages.filter((message) => message.turn)).toEqual([
+        { id: "owner", turn: true },
+      ]);
+      expect(after.waiting).toHaveLength(5);
+      expect(yield* ownerTurnOf(threads, dispatcher)).toBe(true);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("is refused at once while the dispatcher is off, and nothing waits", () =>
+    Effect.gen(function* () {
+      yield* createThread(dispatcher, "dispatcher");
+      const refused = yield* Effect.flip(write("m1"));
+      expect(refused._tag).toBe("OrchestratorDispatcherOffError");
+      expect(refused.message).toContain("dispatcher is off, so your message was not sent");
+      expect(yield* chat()).toEqual({ messages: [], items: [], runs: [], waiting: [] });
+      // The same send works once it is on.
+      yield* turnOn;
+      yield* write("m1");
+      expect((yield* chat()).waiting).toHaveLength(1);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("is refused if it asks for what only a turn gives, or is there already", () =>
+    Effect.gen(function* () {
+      yield* turnOn;
+      yield* createThread(dispatcher, "dispatcher");
+      yield* write("m1");
+      for (const again of [
+        write("m2", { freshContext: true }),
+        write("m3", { outputSchema: { type: "object" } }),
+        // Another command with the id of a message a wake may have told by now.
+        write("m1", { commandId: CommandId.make("send:m1:other") }),
+      ]) {
+        expect((yield* Effect.flip(again))._tag).toBe("OrchestratorCommandRejectedError");
+      }
+      expect(yield* chat()).toMatchObject({ messages: [{ id: "m1" }], runs: [] });
+      expect((yield* chat()).waiting).toHaveLength(1);
+    }).pipe(Effect.provide(layer)),
+  );
+});

@@ -247,6 +247,11 @@ export const make = Effect.gen(function* () {
         // There, only a thread this link started for this run takes it.
         ...(carries ? { workflowRun: step } : {}),
       });
+      if (sent.runId === undefined) {
+        return yield* new WorkflowAgentError({
+          reason: `Thread ${sent.threadId} started no turn for the step's message.`,
+        });
+      }
       return { threadId: sent.threadId, turnId: sent.runId, environment };
     }
     if (input.project === undefined) {

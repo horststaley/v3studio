@@ -595,8 +595,8 @@ loop has its dispatcher on (its saved settings say so, and the watcher looked at
 three minutes), for its thread's latest step, and only for a turn a message from an app you signed in to started, with no
 other message added to it: a message from a command-line token, an agent's thread tools, a schedule
 or a guest, or one stored before messages said where they came from, starts no turn of yours, and
-an agent's steer into your turn ends it as yours, as another sender's edit of your queued message
-does. A read that fails counts as no turn of yours.
+another sender's edit of your queued message ends its turn as yours. What they write waits in the
+chat for the dispatcher's next wake instead, and never joins your turn. A read that fails counts as no turn of yours.
 What you write lets it answer and act within what it may already do: it is never a Yes to start a
 ticket, which stays on the card.
 
@@ -724,8 +724,8 @@ leave the project's tickets to it. Through `t3_dispatch` it:
 - sets itself a wake-up, as a `loop-dispatcher-wake` run under `loop/dispatcher-wakes/<project id>/`
   that sleeps up to 30 days, then ends with the line it was set with. The watcher tells it as it
   tells a proposal's end, so it counts to "Messages an hour" like any other news; one cancelled
-  tells it nothing. T3's own scheduled tasks aren't its: a message from one would run in its thread
-  outside the run's steps.
+  tells it nothing. T3's own scheduled tasks aren't its: a message from one waits for its next wake,
+  as anyone else's does.
 
 A ticket whose last run ended without a merge starts again only on a new Yes: to the ticket as it
 now reads, answered after that run ended, and not used by another start. The dispatcher asks for it
@@ -780,6 +780,13 @@ same store key). The tracker is read for that at most every five minutes, and at
 ends, reading every page of the listing; a listing that left out a scope it couldn't read tells
 neither. Its first look at a project only notes the runs as they are, telling none of their events
 but messages left with one, though it tells whether ready tickets wait or none is left.
+
+A message in the dispatcher's chat from anyone but you in a signed-in app (an agent, a command-line
+token, a schedule or a guest) wakes it too, within the same look and the same hourly limit, quoted
+as information and never as your word. The server keeps each under
+`dispatcher-messages/<project id>/` in the write that puts it in the chat, and the wake that tells
+it removes it as it counts as sent, so each is told once. With the dispatcher off the sender is
+refused at once, and nothing waits.
 
 A round's reviews are one event, which the run queues itself (`told/<round>`, by `reviewsIn` in
 `lib/tellDispatcher.ts`) once the round's reviews are done and the PR is read again: a round whose head was

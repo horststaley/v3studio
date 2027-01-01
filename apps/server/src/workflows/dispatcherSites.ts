@@ -15,6 +15,8 @@ import * as WorkflowSettings from "./WorkflowSettings.ts";
 
 /** The settings `loop/workflows` declares, whose entries turn each project's dispatcher on. */
 const LOOP_SETTINGS = "loop";
+/** Where the loop keeps what it knows of each project entry's dispatcher. */
+export const DISPATCHER_STORE = "loop/dispatcher/";
 /** Where the loop's watcher keeps, for each project entry, what it saw at its last look. */
 const WATCHED = /^loop\/dispatcher\/([^/]+)\/watched\/$/;
 /** The watcher looks each minute at each dispatcher the loop has on, and at no other. */
@@ -151,7 +153,7 @@ export const layer = Layer.effect(
         const saved = yield* settings.latest;
         const values = dispatcherEntryIn(
           saved,
-          yield* workflows.stored("loop/dispatcher/"),
+          yield* workflows.stored(DISPATCHER_STORE),
           projectId,
           yield* Clock.currentTimeMillis,
         );
