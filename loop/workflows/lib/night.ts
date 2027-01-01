@@ -138,10 +138,9 @@ export const cameOf = (
       found.cut === null &&
       (found.asks || (counted?.errors ?? 0) > 0 || (!passed && faults.length === 0)),
     cut: found.cut === null ? null : ranOut ? RAN_OUT : SHORT[found.cut],
-    // As the CLI has it, what a run refuted counts if it failed or someone cancelled it, but not if the
-    // job cancelled it, out of time. Without that exit code or 1, no one can say which of them did.
-    unsure:
-      found.cut !== null && (ranOut || (ended.state === "short" && found.cut === "cancelled")),
+    // As the CLI has it, what a run refuted counts if it failed or someone cancelled it, and the job then
+    // exits with 1. Not if the job's own time ran out, and with any other exit code that can be so.
+    unsure: found.cut !== null && ended.state === "short",
     summary: found.summary,
   };
 };

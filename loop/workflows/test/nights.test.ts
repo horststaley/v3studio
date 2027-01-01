@@ -952,6 +952,15 @@ describe("reading Aristotle's nights", () => {
               expect(yield* last).toBe(
                 "stopped: 1 new possible fault. Changed code: 1 refuted, which Aristotle didn't confirm, and the rest not checked, as it ran out of time",
               );
+              // So may one be whose job can't say why its run broke off.
+              const lost = {
+                found: [property("Lost.a", "refuted", "src/lost.rs")],
+                ended: "FAILED",
+              };
+              yield* s.night(8, { how: 3, ...lost });
+              expect(yield* last).toBe(
+                "stopped: 1 new possible fault. Changed code: 1 refuted, which Aristotle didn't confirm, and the rest not checked, as its run failed on Aristotle",
+              );
               // Nor is a proxy's refusal Aristotle's word that it has none.
               s.change((state) => void (state.lookupBlocked = true));
               yield* s.night(6, { how: 3 });

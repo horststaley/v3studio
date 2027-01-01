@@ -303,9 +303,9 @@ one at a time for a project and the oldest first, which is the night's page unde
   night shows as stopped if the rest wasn't checked. Not one stopped on GitHub.
 - **A night that ran out of time** counts for that too, as the next one has more to review and can run out as well, and
   then no fault would ever be told. But Aristotle checks a run's results only at its end, so the night speaks of
-  possible faults, and the message tells the dispatcher that each is only a claim. So does one whose run was cancelled
-  and whose job can't say why. A claim the dispatcher was told of isn't told again when a later night confirms it in
-  the same words: it has read that code by then.
+  possible faults, and the message tells the dispatcher that each is only a claim. So does one whose run broke off
+  and whose job can't say whether its time ran out. A claim the dispatcher was told of isn't told again when a later
+  night confirms it in the same words: it has read that code by then.
 - **Many faults**, of one place side by side, go to the dispatcher in one message while they fit. It proposes one ticket
   for each cause, not for each property.
 - **Only refuted properties read from Aristotle** lead to a ticket, never a red job alone.
