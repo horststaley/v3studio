@@ -568,6 +568,27 @@ describe("Spec: Provider turn startup", () => {
       );
     });
 
+    it.effect("gives up once on a turn that a server restart continues into the wait", () => {
+      const thread = Thread.ref("continued-into-wait");
+      return Story.make({
+        name: "sign-in-changing-continued",
+        continueThreadsAfterServerUpdate: true,
+        ...changing(1, 120),
+      })(
+        Story.when(stepThread(thread, "builder")),
+        Story.when(Thread.send(thread, "Build it", sentByStep("build"))),
+        Story.turnStarts(thread, "Build it"),
+        Story.advance("1 minute"),
+        Story.reconcile("startup"),
+        Story.runs(thread, ["cancelled", "starting"]),
+        Story.advance("15 minutes"),
+        Story.runs(thread, ["cancelled", "failed"]),
+        // A continuation that failed to start is otherwise tried again after a minute.
+        Story.advance("2 minutes"),
+        Story.runs(thread, ["cancelled", "failed"]),
+      );
+    });
+
     it.effect("still carries an owner's message whose own turn gave up into their next", () => {
       const thread = Thread.ref("owner-gives-up");
       return signIn(20)(
