@@ -348,6 +348,39 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("looks back up for a row that scrolling down jumped over, up to the top", () =>
+    Effect.gen(function* () {
+      const pages = [
+        { name: "card", press: ["control:Workflows", "a row"] as const, shows: "a card" },
+      ];
+      const ups = (calls: ReadonlyArray<string>) =>
+        calls.filter((call) => call === "scroll up 0.5").length;
+      // The list stands at its end, and `top` scrolls up is all there is of it.
+      const list = (row: number, top: number) => {
+        let up = 0;
+        return walk(
+          (call) => {
+            if (call.includes("scroll up")) up = Math.min(up + 1, top);
+            return call.includes("expect a row") && up !== row;
+          },
+          { pages, screen: () => ` at ${up}` },
+        );
+      };
+      const found = yield* list(3, 5);
+      assert.deepEqual([found.missed, ups(found.calls)], [[], 3]);
+      assert.isAbove(
+        found.calls.indexOf("ax-action activate a row"),
+        found.calls.lastIndexOf("scroll up 0.5"),
+      );
+      assert.isBelow(found.calls.indexOf("scroll down 0.3"), found.calls.indexOf("scroll up 0.5"));
+      // Both tries of the step: the second starts at the top, where the first ended.
+      const never = yield* list(99, 5);
+      assert.deepEqual([never.missed.length, ups(never.calls)], [1, 6 + 1]);
+      const long = yield* list(99, 99);
+      assert.deepEqual([long.missed.length, ups(long.calls)], [1, 10 + 10]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("touches what it pressed last when the page doesn't come, and names the step", () =>
     Effect.gen(function* () {
       const steps = ["duo-open card"];
