@@ -914,6 +914,11 @@ describe("reading Aristotle's nights", () => {
               expect(yield* last).toBe(
                 "stopped: 1 new fault. Changed code: 1 refuted, and the rest not checked, as its run failed on Aristotle",
               );
+              s.change((state) => void (state.lookupLimited = true));
+              yield* s.night(6, { how: 3 });
+              expect(yield* last).toMatch(
+                /^stopped: .*not checked, as it didn't finish \(exit code 3\)\. V3 Studio couldn't read its run on Aristotle: ./,
+              );
             }),
           );
         }),

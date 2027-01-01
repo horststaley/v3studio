@@ -458,7 +458,8 @@ export interface ListedRun {
 export type WorkflowState = "on" | "off" | "lapsed" | "absent";
 
 /**
- * The newest runs of the workflow file `file` on `branch` that one of `events` started.
+ * The newest runs of the workflow file `file` on `branch` that one of `events` started. GitHub runs one
+ * again for 30 days, and a hundred hold those days' nights.
  */
 export const runsOf = (
   config: GitHubConfig,
@@ -482,7 +483,7 @@ export const runsOf = (
       if (found.status !== 200) throw failed("GET", at, found);
       const listed = (await ok(
         call,
-        `${at}/runs?branch=${encodeURIComponent(branch)}&per_page=30`,
+        `${at}/runs?branch=${encodeURIComponent(branch)}&per_page=100`,
       )) as { readonly workflow_runs: ReadonlyArray<ActionsRun> };
       const { state } = found.json as { readonly state?: string };
       return {

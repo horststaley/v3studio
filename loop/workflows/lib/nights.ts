@@ -240,7 +240,7 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
           ends: endsOf(got.jobs),
         };
       });
-      const label = {
+      const label = (unread: string) => ({
         title: "Reading how the night ended on GitHub",
         outcome: (
           got:
@@ -248,17 +248,25 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
             | { readonly outcome: "failed"; readonly reason: string },
         ) =>
           got.outcome === "failed"
-            ? `GitHub didn't show the night: ${got.reason}`
+            ? `${unread}: ${got.reason}`
             : "Read how the night ended on GitHub",
-      };
-      const first = yield* step.try("jobs", { returns: OnGitHub, retry, label }, reading(false));
+      });
+      const first = yield* step.try(
+        "jobs",
+        { returns: OnGitHub, retry, label: label("GitHub didn't show all of the night") },
+        reading(false),
+      );
       // Its log stays out of reach: GitHub still says which step failed, and Aristotle what it found.
       const read =
         first.outcome === "done"
           ? first
           : yield* step.try(
               "jobs/bare",
-              { returns: OnGitHub, retry: { times: 0 }, label },
+              {
+                returns: OnGitHub,
+                retry: { times: 0 },
+                label: label("GitHub didn't show the night"),
+              },
               reading(true),
             );
       if (read.outcome === "failed") {
@@ -306,7 +314,7 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
               state: "unfinished",
               why:
                 ended.state === "short"
-                  ? shortWhy(undefined, ended.code)
+                  ? `${shortWhy(undefined, ended.code)}. V3 Studio couldn't read its run on Aristotle: ${why}`
                   : `V3 Studio couldn't read it: ${why}`,
             } as const;
           }
