@@ -142,6 +142,7 @@ const offerBrief = (
     "Say whether part of this change is worth having Aristotle, a proof checker, prove before the merge. It proves properties of C, C++, Rust and Verilog code, such as bounds and indexes, overflow, state machines, parsers, and protocol or hardware invariants. Many changes have nothing worth proving.",
     "If nothing is, submit `worth` false, `why` in a sentence, and empty `files`, `context` and `properties`.",
     `If something is, submit \`worth\` true; \`files\`, the files to prove by their paths in the repo, at least one of them changed by this pull request; \`context\`, unchanged files the code needs, such as its headers and build files; \`properties\`, each property in plain English: what must always hold, and what the code should do in each edge case, saying which are the ticket's decisions and which are yours; and \`why\`, in a sentence. At most ${proof.LIMITS.files} files in all.`,
+    "Only code, its headers and build files can go: a document you name is left out. What a property needs from a document must stand in the property's own words.",
     "Every file named goes to Aristotle's service once the owner says yes. Name no file that holds a credential or text shaped like one: the run refuses it.",
   ]);
 
@@ -274,7 +275,12 @@ type Came =
   | { readonly kind: "none" }
   | { readonly kind: "moved" }
   | { readonly kind: "skipped" }
-  | { readonly kind: "refused"; readonly problems: ReadonlyArray<string> }
+  | {
+      readonly kind: "refused";
+      readonly problems: ReadonlyArray<string>;
+      /** All of them in plain words, where the ticket asked for it. */
+      readonly why?: string | undefined;
+    }
   /** `told` is the reason for others than the owner, where `why` has words of Aristotle's CLI. */
   | { readonly kind: "failed" | "lost"; readonly why: string; readonly told?: string }
   | {
@@ -304,7 +310,7 @@ const provenLine = (proven: Proven) => {
     case "skipped":
       return "You skipped the proof.";
     case "refused":
-      return "No proof: some files couldn't go to Aristotle.";
+      return `No proof: ${proven.why ?? "some files couldn't go to Aristotle"}.`;
     case "failed":
     case "lost":
       return `No proof: ${proven.why}.`;
@@ -348,8 +354,14 @@ const gather = Effect.fn("gather")(function* (
 ) {
   const differs = plan?.kind === "continue" ? plan.named : undefined;
   const older = differs?.older ?? [];
-  const wrong = proof.pathProblems(offer.files, offer.context, changed, older);
-  if (wrong.length > 0) return { state: "refused" as const, problems: wrong };
+  const refused = (problems: ReadonlyArray<string>) => ({
+    state: "refused" as const,
+    problems,
+    // The ticket named the files itself, whatever the pull request changes.
+    ...(changed === null ? { why: proof.plainly(problems) } : {}),
+  });
+  const wrong = proof.pathProblems(offer.files, offer.context, changed, older, offer.left);
+  if (wrong.length > 0) return refused(wrong);
   const { read, problems } = yield* github.filesAt(ctx.p.github, ctx.p.repo, job.head, [
     ...offer.files,
     ...offer.context,
@@ -375,9 +387,7 @@ const gather = Effect.fn("gather")(function* (
       ? [`${bytes} bytes in all, more than ${proof.LIMITS.bytes}`]
       : []),
   ];
-  return all.length > 0
-    ? { state: "refused" as const, problems: all }
-    : { state: "ok" as const, read, bytes, prompt };
+  return all.length > 0 ? refused(all) : { state: "ok" as const, read, bytes, prompt };
 });
 
 /** A fresh folder holding just `read`, removed once `use` is done with it. */
@@ -806,9 +816,7 @@ const ready = Effect.fn("ready")(function* (
     changed,
     continuing(project, "", found, new Map()),
   );
-  return gathered.state === "refused"
-    ? ({ state: "refused", problems: gathered.problems } satisfies ProofReady)
-    : found;
+  return gathered.state === "refused" ? (gathered satisfies ProofReady) : found;
 });
 
 /**
@@ -1016,7 +1024,7 @@ const continueNamed = Effect.fn("continueNamed")(function* (
     );
     if (now.state === "ready") return continuing(own.id, own.name, now, unsent);
     if (now.state === "refused") {
-      return { kind: "refused", problems: now.problems } satisfies Came;
+      return { kind: "refused", problems: now.problems, why: now.why } satisfies Came;
     }
     if (now.state === "gone" || (now.state === "unread" && ++unread > LOOKS)) {
       return {
@@ -1138,13 +1146,15 @@ const prove = Effect.fn("prove")(function* (
 const through = Effect.fn("through")(function* (
   ctx: Proving,
   job: Job,
-  offer: proof.Offered,
+  offered: proof.Offered,
   changed: ReadonlyArray<string> | null,
   last: Last,
   unsent: Unsent,
 ) {
   const name = (rest: string) => `${job.at}/${rest}`;
   const rows: Rows = job.group === undefined ? {} : { group: job.group };
+  const offer = proof.withoutOthers(offered);
+  const left = offer.left === undefined ? {} : { left: offer.left.map(proof.scrub) };
   const checked = yield* step(
     name("check"),
     {
@@ -1153,17 +1163,17 @@ const through = Effect.fn("through")(function* (
         title: "Checking what would go to Aristotle",
         ...rows,
         outcome: proof.checkedOutcome,
-        bookkeeping: (read) => read.state === "ok",
+        bookkeeping: (read) => read.state === "ok" && read.left === undefined,
       },
     },
     Effect.map(gather(ctx, job, offer, changed), (gathered): typeof ProofChecked.Type =>
       gathered.state === "ok"
-        ? { state: "ok", bytes: gathered.bytes }
-        : { state: "refused", problems: gathered.problems },
+        ? { state: "ok", bytes: gathered.bytes, ...left }
+        : { ...gathered, ...left },
     ),
   );
   if (checked.state === "refused")
-    return { kind: "refused", problems: checked.problems } satisfies Came;
+    return { kind: "refused", problems: checked.problems, why: checked.why } satisfies Came;
 
   const own = proof.folderOf(ctx.folders, offer.files);
   if (own === undefined) return yield* runs(ctx, job, offer, changed, undefined, last, unsent);
@@ -1315,6 +1325,7 @@ const runs = Effect.fn("runs")(function* (
           head,
           files: offer.files,
           context: offer.context,
+          left: offer.left,
           properties: offer.properties,
           why: offer.why,
           project: plan.why,
@@ -1950,9 +1961,13 @@ export const beforeBuild = Effect.fn("beforeBuild")(function* (proofs: Proofs, a
   const job: Job = { purpose: "spec", at: "spec", head };
   const proven = yield* through(ctx, job, { ...asked, why: "" }, null, undefined, new Map());
   keepLast(proofs, proven, false);
-  // Only a refused run's can hold what `scrub` takes out.
-  const files = asked.files.map(proof.scrub);
-  const none = (why: string): Spec => ({ kind: "none", head, files, why });
+  const none = (why: string): Spec => ({
+    kind: "none",
+    head,
+    // All the ticket asked for: only a refused run's can hold what `scrub` takes out.
+    files: asked.files.map(proof.scrub),
+    why,
+  });
   switch (proven.kind) {
     case "ended": {
       const { result, results } = proven;
@@ -1961,7 +1976,7 @@ export const beforeBuild = Effect.fn("beforeBuild")(function* (proofs: Proofs, a
       return {
         kind: "found",
         head,
-        files,
+        files: proof.toldFiles(asked.files),
         results,
         ...(result.earlier === undefined
           ? {}

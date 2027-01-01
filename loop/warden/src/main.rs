@@ -301,10 +301,11 @@ fn run(options: &Options) -> Result<(), String> {
     let audit = AuditLog::open(&options.audit)?;
     let mut warden = Warden::new(policies, audit);
     if let Some(config) = &options.config {
-        let config = Config::load(config)?;
+        let path = config;
+        let config = Config::load(path)?;
         warden = warden.with_credentials(config.credentials()?, unix_now())?;
         eprintln!("loop-warden: credentials and spending configured");
-        if let Some(outside) = config.outside()? {
+        if let Some(outside) = config.outside(path)? {
             warden = warden.with_outside(outside);
             eprintln!("loop-warden: the gate is configured");
         }

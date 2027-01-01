@@ -2,7 +2,13 @@
 import * as NodeEvents from "node:events";
 
 import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
-import { chromium, type Browser, type BrowserContext, type BrowserType } from "playwright-core";
+import {
+  chromium,
+  type Browser,
+  type BrowserContext,
+  type BrowserType,
+  type LaunchOptions,
+} from "playwright-core";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { ServerBrowserContexts } from "./ServerBrowserContexts.ts";
@@ -152,17 +158,49 @@ describe("ServerBrowserContexts", () => {
     for (const context of browser.created) expect(context.close).toHaveBeenCalled();
   });
 
-  it("adds to the features Playwright disables instead of replacing them", async () => {
+  it("adds to Playwright's own switches instead of replacing them", async () => {
     launches.launch.mockResolvedValue(makeBrowser() as unknown as Browser);
     const browserType = Object.assign(Object.create(chromium), { launch: launches.launch });
     const pool = new ServerBrowserContexts({ ...options(), browserType });
     await pool.contextFor("default", "agent");
     const { args, ignoreDefaultArgs } = launches.launch.mock.calls[0]![0]!;
-    const isFeatures = (arg: string) => arg.startsWith("--disable-features=");
-    const replaced = (ignoreDefaultArgs as string[]).filter(isFeatures);
-    expect(replaced).toEqual([expect.stringContaining("Translate")]);
-    expect(args!.filter(isFeatures)).toEqual([`${replaced[0]},WebAssemblyTrapHandler`]);
+    for (const [name, playwrights, added] of [
+      ["--disable-features=", "Translate", "WebAssemblyTrapHandler"],
+      ["--blink-settings=", "primaryHoverType=2", "middleClickPasteAllowed=false"],
+    ] as const) {
+      const isIt = (arg: string) => arg.startsWith(name);
+      const replaced = (ignoreDefaultArgs as string[]).filter(isIt);
+      expect(replaced).toEqual([expect.stringContaining(playwrights)]);
+      expect(args!.filter(isIt)).toEqual([`${replaced[0]},${added}`]);
+    }
     await pool.close();
+  });
+
+  it("lets no page paste what is merely selected in another", async () => {
+    const pool = new ServerBrowserContexts({
+      ...options(),
+      env: { ...process.env, T3CODE_SERVER_BROWSER_SANDBOX: "0" },
+      browserType: Object.assign(Object.create(chromium), {
+        // Playwright's own headless shell.
+        launch: ({ executablePath: _, ...options }: LaunchOptions) => chromium.launch(options),
+      }),
+    });
+    try {
+      const [one, other] = await Promise.all(
+        ["agent-a", "agent-b"].map(async (agent) =>
+          (await pool.contextFor("default", agent)).newPage(),
+        ),
+      );
+      await one!.setContent(`<input value="made up words">`);
+      await one!.click("input", { clickCount: 3 });
+      await other!.setContent(`<textarea></textarea>`);
+      await other!.click("textarea", { button: "middle" });
+      // Takes its turn after the click's own work in the page.
+      await other!.keyboard.type("x");
+      expect(await other!.inputValue("textarea")).toBe("x");
+    } finally {
+      await pool.close();
+    }
   });
 
   it("keeps human profiles persistent without sharing their storage with agents", async () => {

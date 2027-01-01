@@ -313,7 +313,14 @@ class Run:
             command[0] = str(checkout / command[0])
         with (folder / "log.txt").open("wb") as output:
             self.process = subprocess.Popen(
-                command, cwd=checkout, stdin=subprocess.DEVNULL, stdout=output, stderr=output, start_new_session=True
+                command,
+                cwd=checkout,
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=output,
+                start_new_session=True,
+                # The unit's 0077 would keep its files from a container that reads them as another user.
+                umask=0o022,
             )
 
     def left(self):

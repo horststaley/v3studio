@@ -305,25 +305,41 @@ export function dispatcherQuestionsFoldWith(
 export const dispatcherQuestionsShown = (fold: DispatcherQuestionsFold, typing: boolean) =>
   fold.open && !typing;
 
+interface AskedThread {
+  readonly id: string;
+  readonly environmentId: EnvironmentId;
+}
+
+/** Whether a question's run is about the thread itself. */
+const asksAboutThread = (item: NeedsYouQuestion, thread: AskedThread): boolean =>
+  item.environmentId === thread.environmentId &&
+  item.run?.subject !== undefined &&
+  workflowReferenceThreadId(item.run.subject) === thread.id;
+
 /**
  * The questions a dispatcher thread shows: its project's, and those of runs about the thread
  * itself, such as its proposals after the thread moved to another project.
  */
 export function dispatcherThreadQuestions(
   items: ReadonlyArray<NeedsYouItem>,
-  thread: {
-    readonly id: string;
-    readonly environmentId: EnvironmentId;
-    readonly projectId: string;
-  },
+  thread: AskedThread & { readonly projectId: string },
 ): ReadonlyArray<NeedsYouQuestion> {
   return items.filter(
     (item): item is NeedsYouQuestion =>
       item.kind === "question" &&
       ((item.projectId === thread.projectId &&
         item.projectEnvironmentId === thread.environmentId) ||
-        (item.environmentId === thread.environmentId &&
-          item.run?.subject !== undefined &&
-          workflowReferenceThreadId(item.run.subject) === thread.id)),
+        asksAboutThread(item, thread)),
+  );
+}
+
+/** The questions any other thread shows: whether its own agent may use one of the owner's logins. */
+export function threadLoginQuestions(
+  items: ReadonlyArray<NeedsYouItem>,
+  thread: AskedThread,
+): ReadonlyArray<NeedsYouQuestion> {
+  return items.filter(
+    (item): item is NeedsYouQuestion =>
+      item.kind === "question" && item.question.kind === "login" && asksAboutThread(item, thread),
   );
 }

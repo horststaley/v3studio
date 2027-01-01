@@ -4,7 +4,7 @@
  */
 import * as Schema from "effect/Schema";
 
-import { PositiveInt } from "./baseSchemas.ts";
+import { IsoDateTime, PositiveInt } from "./baseSchemas.ts";
 
 /** What the store tells about a login. It never tells the password or the 2-factor key. */
 export const LoginSummary = Schema.Struct({
@@ -16,13 +16,30 @@ export const LoginSummary = Schema.Struct({
   userName: Schema.String,
   /** Whether the store makes 2-factor codes for it. */
   hasCode: Schema.Boolean,
+  /** The last time an agent used it: when, and from which thread of which project. */
+  lastUse: Schema.optionalKey(
+    Schema.Struct({ at: IsoDateTime, thread: Schema.String, project: Schema.String }),
+  ),
 });
 export type LoginSummary = typeof LoginSummary.Type;
+
+/** A Yes of the owner that still holds. */
+export const LoginYes = Schema.Struct({
+  loginId: PositiveInt,
+  site: Schema.String,
+  /** The titles of the thread it is for and of its project, as its card had them. */
+  thread: Schema.String,
+  project: Schema.String,
+  until: IsoDateTime,
+});
+export type LoginYes = typeof LoginYes.Type;
 
 export const LoginList = Schema.Struct({
   /** `missing`: no store runs on this server. `unsupported`: none can, as it isn't Linux. */
   store: Schema.Literals(["ready", "missing", "unsupported"]),
   logins: Schema.Array(LoginSummary),
+  /** The Yeses that still let an agent use a login. Absent when the store tells none. */
+  yeses: Schema.optionalKey(Schema.Array(LoginYes)),
 });
 export type LoginList = typeof LoginList.Type;
 
@@ -76,6 +93,13 @@ export class LoginStoreError extends Schema.TaggedError<LoginStoreError>()("Logi
     return LOGIN_FAILURE_MESSAGES[this.reason];
   }
 }
+
+/**
+ * A use of a login that the server is asking the store for right now, and the workflow run whose
+ * question the owner said Yes to. The store has the warden read it, to learn whether this server asked.
+ */
+export const LoginUseAsked = Schema.Struct({ use: Schema.String, run: Schema.String });
+export type LoginUseAsked = typeof LoginUseAsked.Type;
 
 /**
  * A change a client asked for that the server is passing on right now, and the client session that

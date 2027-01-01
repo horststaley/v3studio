@@ -8,8 +8,14 @@ import type {
 } from "@t3tools/contracts/projectSetup";
 
 import { projectFirstTicket, projectSetupTurns } from "./keys.ts";
-import { cardBody, listWords, type ProjectSettings, sameList } from "./projectCard.ts";
-import { asked, readFacts } from "./projectFacts.ts";
+import {
+  cardBody,
+  cardProblems,
+  listWords,
+  type ProjectSettings,
+  sameList,
+} from "./projectCard.ts";
+import { asked, readFacts, readImage } from "./projectFacts.ts";
 import * as files from "./projectFiles.ts";
 import * as github from "./projectGitHub.ts";
 import { appOn } from "./github.ts";
@@ -22,6 +28,7 @@ import {
   hasStates,
   isHeld,
   problemsOf,
+  sameImage,
   serverOf,
   settingsOf,
 } from "./projectRules.ts";
@@ -258,7 +265,11 @@ const lacks = (slug: string, permissions: ReadonlyArray<string>) =>
  * can't be built leaves all as it is, and is built again when only Ubuntu's archive was out of reach.
  * Undefined when no Yes counted.
  */
-const buildIt = Effect.fn("buildIt")(function* (run: { readonly id: string }, times: Times) {
+const buildIt = Effect.fn("buildIt")(function* (
+  run: { readonly id: string },
+  { checkout, image }: ProjectSettings,
+  times: Times,
+) {
   let archiveTries = 0;
   for (let nth = 1; ; nth++) {
     const tried = yield* step.try(
@@ -279,13 +290,21 @@ const buildIt = Effect.fn("buildIt")(function* (run: { readonly id: string }, ti
                 : missed("workspace"),
         },
       },
-      asked(() => programs.build(run.id)),
+      asked(async () => {
+        // The server takes the commit's files from the project's folder.
+        if (image !== undefined) await programs.fetchAll(checkout);
+        return programs.build(run.id);
+      }),
     );
     const said: programs.Built =
       tried.outcome === "done" ? tried.value : { end: "failed", why: tried.reason };
     switch (said.end) {
       case "done":
-        return done("It is built, and it has all that you picked.");
+        return done(
+          image === undefined
+            ? "It is built, and it has all that you picked."
+            : `It is built from ${image.path}.`,
+        );
       case "no yes":
         return undefined;
       case "failed":
@@ -304,6 +323,16 @@ const buildIt = Effect.fn("buildIt")(function* (run: { readonly id: string }, ti
             "It couldn't be built, as Ubuntu's archive, where its packages come from, was out of reach.",
             "Start the setup again later with the same choices.",
           );
+        }
+        // What the file does is for the owner to change. The rest is for the server.
+        if (said.why.startsWith("the image file ")) {
+          return {
+            ...missing(
+              `It couldn't be built. ${sentence(line(said.why.replace(/^t/, "T")))}`,
+              "Change the file and merge that, then look at the project again. Or pick tools from Ubuntu instead.",
+            ),
+            choice: "image",
+          };
         }
         // Which package it was is for the owner to change. The rest is for the server.
         return /^(?:Ubuntu has no package called |the list: |[a-z0-9][a-z0-9+.-]+: )/.test(said.why)
@@ -478,7 +507,10 @@ const readBack = Effect.fn("readBack")(function* (
   const tools = (names: ReadonlyArray<string> | undefined) => [...(names ?? [])].toSorted().join();
   if (
     !right(["dailyUsdMicros", "checks", "workspace", "sites"]) ||
-    (choices.packages !== undefined && tools(choices.packages) !== tools(held.packages)) ||
+    (settings.packages !== undefined && tools(settings.packages) !== tools(held.packages)) ||
+    (settings.packages !== undefined && held.image !== undefined) ||
+    (settings.image !== undefined &&
+      (settings.image.path !== held.image?.path || settings.image.commit !== held.image.commit)) ||
     choices.buildersChangeChecks !== (held.buildersChangeChecks === true)
   ) {
     wrong.push("server");
@@ -787,13 +819,13 @@ const theRest = Effect.fn("theRest")(function* (
   }
 });
 
-const decidedOn = (facts: Facts, choices: Choices): Ready | undefined => {
+const decidedOn = (facts: Facts, choices: Choices, text?: string): Ready | undefined => {
   const repository = githubOf(facts);
   const machine = loadMachine();
   if (repository === undefined || machine === undefined || "problem" in facts.app) return undefined;
   const app = facts.app.found;
   return {
-    settings: settingsOf(facts, choices),
+    settings: settingsOf(facts, choices, text),
     choices,
     repository,
     app,
@@ -826,6 +858,40 @@ const notUbuntus = async (facts: Facts, choices: Choices, archive: string) => {
     return [
       problem(`${error instanceof Error ? error.message : String(error)}. Try again in a moment.`),
     ];
+  }
+};
+
+/**
+ * The image file picked with its text, or why no card can show it. It is the one at the newest commit
+ * of the branch picked, which may be another than was offered, and the card names it. Only the one in
+ * use stays at its commit, while the branch has that.
+ */
+const imagePicked = async (
+  facts: Facts,
+  choices: Choices,
+): Promise<{
+  readonly choices: Choices;
+  readonly text?: string;
+  readonly problems: ReadonlyArray<Problem>;
+}> => {
+  const { repo, base, image } = choices;
+  if (image == null) return { choices, problems: [] };
+  const problem = (text: string) => ({ choices, problems: [{ choice: "image", text }] });
+  const newest = githubOf(facts)?.head ?? image.commit;
+  const commits = sameImage(image, facts.held.image) ? [image.commit, newest] : [newest];
+  try {
+    for (const commit of commits) {
+      const at = { ...choices, image: { path: image.path, commit } };
+      const text = await readImage(repo, base, at.image);
+      if (text !== undefined) {
+        return { choices: at, text, problems: cardProblems(settingsOf(facts, at, text)) };
+      }
+    }
+    return problem("The branch doesn't have that file. Pick another, or tools from Ubuntu.");
+  } catch (error) {
+    return problem(
+      `${error instanceof Error ? error.message : String(error)}. Try again in a moment.`,
+    );
   }
 };
 
@@ -872,11 +938,17 @@ export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES, archive: 
             })),
             ...problemsOf(facts, choices),
           ];
-          const all =
-            problems.length > 0
-              ? problems
-              : yield* asked(() => notUbuntus(facts, choices, archive));
-          return all.length > 0 ? { problems: all } : (decidedOn(facts, choices) ?? null);
+          if (problems.length > 0) return { problems };
+          const file = yield* asked(() => imagePicked(facts, choices));
+          const all = [
+            ...file.problems,
+            ...(choices.image == null
+              ? yield* asked(() => notUbuntus(facts, choices, archive))
+              : []),
+          ];
+          return all.length > 0
+            ? { problems: all }
+            : (decidedOn(facts, file.choices, file.text) ?? null);
         }),
       );
       if (checked === null) return yield* stop("V3 Studio has no such project any more");
@@ -917,7 +989,7 @@ export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES, archive: 
         },
         Effect.gen(function* () {
           const had = Option.getOrNull(yield* last.get);
-          yield* last.set({ run: run.id, choices });
+          yield* last.set({ run: run.id, choices: checked.choices });
           return had?.run === run.id ? null : had;
         }),
       );
@@ -932,8 +1004,8 @@ export const projectSetupWorkflow = (loop: Loop, times: Times = TIMES, archive: 
           ),
         );
 
-      const builds = (settings.packages ?? []).length > 0;
-      const built = builds ? yield* buildIt(run, times) : done("");
+      const builds = (settings.packages ?? []).length > 0 || settings.image !== undefined;
+      const built = builds ? yield* buildIt(run, settings, times) : done("");
       const server =
         built === undefined
           ? undefined

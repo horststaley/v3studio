@@ -164,6 +164,7 @@ fn round_trip(
         session: None,
         settings: None,
         confirmed: None,
+        login: None,
     })
 }
 
@@ -531,6 +532,7 @@ fn settings_without_a_config_shows_only_the_policy_files() {
             "gate": null,
             "policies": ["base.cedar"],
             "project_tickets": true,
+            "project_image": true,
         })
     );
     // It takes nothing else.

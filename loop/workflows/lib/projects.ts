@@ -118,10 +118,33 @@ const Entry = Schema.Struct({
 const Absolute = Schema.String.check(Schema.isPattern(/^\//));
 const Commit = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/));
 
+const ENVIRONMENT_MOST = 20;
+/** Names the loop sets itself, or that change how programs load. */
+const TAKEN = /^(?:PATH|LANG|HOME|BASH_ENV|ENV|IFS|(?:LD_|NODE_|PYTHON|GIT_).*)$/;
+/** What is wrong with a program's variable, never with its value in the words. */
+const wrongVariable = (name: string, value: string) =>
+  !/^[A-Z_][A-Z0-9_]*$/.test(name)
+    ? "A variable's name is capital letters, digits and _, and doesn't start with a digit"
+    : TAKEN.test(name)
+      ? "This variable can't be set here"
+      : !/^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]{1,1000}$/u.test(value)
+        ? "A variable's value is one line of 1 to 1000 characters, with no control characters"
+        : undefined;
+const Environment = Schema.Record(Schema.String, Schema.String).check(
+  Schema.makeFilter((variables) => {
+    const all = Object.entries(variables);
+    if (all.length > ENVIRONMENT_MOST) return `At most ${ENVIRONMENT_MOST} variables fit here`;
+    return all.flatMap(([name, value]) => {
+      const issue = wrongVariable(name, value);
+      return issue === undefined ? [] : [{ path: [name], issue }];
+    });
+  }),
+);
+
 /**
  * A project's own program for paid experiments: the owner's clone of it, which no box mounts, the
- * commit it is built at, the folder for its builds and the runs' folders, and all that a proposal
- * may set.
+ * commit it is built at, the folder for its builds and the runs' folders, all that a proposal may
+ * set, and the variables the program alone gets, which nothing else may show.
  */
 const Paid = Schema.Struct({
   checkout: Absolute,
@@ -146,6 +169,7 @@ const Paid = Schema.Struct({
       }),
     ]),
   ),
+  environment: Schema.optional(Environment),
 });
 export type Paid = typeof Paid.Type;
 

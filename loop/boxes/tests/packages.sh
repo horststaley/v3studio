@@ -59,7 +59,7 @@ test_ "a full disk stops it before it starts"
 mkdir "$work/bin"
 printf '#!/bin/sh\nprintf "Avail\\n2\\n"\n' >"$work/bin/df"
 chmod +x "$work/bin/df"
-PATH=$work/bin:$PATH refuses "the disk is full: a build needs 6 GiB, and 2 are left" <<<jq
+PATH=$work/bin:$PATH refuses "the disk has too little room: this build needs 6 GiB free, and 2 GiB are free" <<<jq
 
 test_ "one that is cut off leaves no image, and the next one builds"
 setsid "$packages" build "$standard" "$name" <<<jq >"$work/image" 2>"$work/said" &

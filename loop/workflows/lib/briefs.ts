@@ -129,6 +129,7 @@ const section = (lines: ReadonlyArray<string>) =>
 const ASKS_ARISTOTLE = [
   "This project can have Aristotle, a proof checker, check C, C++, Rust and Verilog code. Only when the ticket itself asks for it, submit `spec`, for a run before the build that states and checks properties of files as they are on the base branch, or `proof`, for a proof of the finished pull request, or both. When the ticket doesn't ask, leave both out: the builder may still offer a proof later.",
   "In each, submit `files`, the files the ticket names, by their paths in the repo; `context`, other files that code needs, such as its headers and build files; and `properties`, each thing the ticket wants stated, checked or proved, in plain English. Add no property the ticket doesn't ask for.",
+  "Only code, its headers and build files can go to Aristotle: a document you list is left out. What a property needs from a document must stand in the property's own words.",
   "If the ticket asks for one but doesn't say which files, or what to check, leave that one out and say so in `reason`.",
 ];
 

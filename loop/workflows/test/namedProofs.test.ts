@@ -1,5 +1,9 @@
 // Proofs in an Aristotle project the settings name for a code folder, and the runs a ticket asks
 // for, end to end against the fake Aristotle CLI: no real run, key or credit.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import { describe, expect, it } from "vite-plus/test";
 
 import { branchOf } from "../lib/decide.ts";
@@ -788,13 +792,15 @@ describe("a run the ticket asks for before the build", () => {
       scenario({
         agent: (turn) =>
           turn.step === "dispatch"
-            ? { ...dispatches(), spec: { ...SPEC, files: [`src/${secret}.c`] } }
+            ? { ...dispatches(), spec: { ...SPEC, files: [`src/${secret}.c`, "docs/spec.md"] } }
             : nothingWorth(turn, undefined as never),
       }),
     );
     expect(ended.run.status).toBe("completed");
     expect(sends(ended.world)).toEqual([]);
     expect(prompt(ended, "build")).toContain("some files couldn't go to Aristotle: ");
+    // All the ticket asked for, as before documents were left out.
+    expect(prompt(ended, "build")).toMatch(/properties of [^\n]*docs\/spec\.md ?` as they are/);
     expect(prompt(ended, "build")).toContain("[removed]");
     expect(prompt(ended, "build")).not.toContain(secret);
   });
@@ -853,6 +859,7 @@ describe("a run the ticket asks for before the build", () => {
   it("is asked of the planner only in a project that proves", async () => {
     const proves = await runTicket(scenario({ agent: nothingWorth, script: [refuted] }));
     expect(prompt(proves, "dispatch")).toContain("submit `spec`");
+    expect(prompt(proves, "dispatch")).toContain("Only code, its headers and build files can go");
     const plain = await runTicket(scenario({ project: {}, agent: asksSpec }));
     expect(plain.run.status).toBe("completed");
     expect(prompt(plain, "dispatch")).not.toContain("Aristotle");
@@ -890,6 +897,133 @@ describe("a proof the ticket asks for", () => {
     expect(sends(ended.world)).toHaveLength(1);
     expect(comments(ended.world)[0]).toContain(`Aristotle checked src/ring.c at ${H1}.`);
     expect(prompt(ended, "build")).toContain("the run asks the owner whether Aristotle proves");
+  });
+
+  const asking =
+    (files: ReadonlyArray<string>, context: ReadonlyArray<string> = []): Agent =>
+    (turn) =>
+      turn.step === "dispatch"
+        ? { ...dispatches(), proof: { files, context, properties: ["It follows docs/spec.md."] } }
+        : undefined;
+  const NAMED = { files: ["src/ring.c", "docs/spec.md"], context: ["src/ring.h", "README.md"] };
+
+  it("starts without a document it names, and the card, the page and the prompt name it", async () => {
+    const ended = await runTicket(
+      scenario({
+        script: [proved(), proved()],
+        agent: (turn) =>
+          turn.step === "dispatch"
+            ? {
+                ...dispatches(),
+                spec: { ...NAMED, properties: ["It follows docs/spec.md."] },
+                proof: { ...NAMED, properties: ["It follows docs/spec.md."] },
+              }
+            : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(sends(ended.world)).toHaveLength(2);
+    for (const at of ["spec", "proof/1"]) {
+      const check = ended.steps.find(({ name }) => name === `${at}/check`)!;
+      expect(check.outcome).toBe(
+        "Left out docs/spec.md and README.md, which aren't code Aristotle takes",
+      );
+      expect(check.bookkeeping).not.toBe(true);
+      const { title, data } = card(ended.world, `${at}/ask`);
+      expect(title).toContain("src/ring.c for GEN-89");
+      expect(data.body).toContain(
+        "Left out, as Aristotle takes only code and build files: `docs/spec.md`, `README.md`.",
+      );
+    }
+    for (const task of project(ended.world).tasks.slice(-2)) {
+      expect(task.prompt).toContain(
+        "not sent, as they aren't code you take: docs/spec.md, README.md.",
+      );
+    }
+    expect(Object.keys(project(ended.world).files).toSorted()).toEqual([
+      "src/ring.c",
+      "src/ring.h",
+    ]);
+    const build = prompt(ended, "build");
+    expect(build).toMatch(/to state and check properties of ` ?src\/ring\.c ?` as they are/);
+    expect(build).toMatch(/whether Aristotle proves ` ?src\/ring\.c ?` at the approved commit/);
+  });
+
+  it.each([
+    [
+      "only documents",
+      ["docs/spec.md", "README.md"],
+      [],
+      "none of the files to prove is code Aristotle takes",
+    ],
+    [
+      "a name like a credential's next to code",
+      ["src/ring.c"],
+      ["deploy/server.pem"],
+      "a file looks like it holds a key",
+    ],
+  ])("is refused for %s, and the merge question says why", async (_, files, context, why) => {
+    const ended = await runTicket(scenario({ agent: asking(files, context) }));
+    expect(ended.run.status).toBe("completed");
+    expect(steps(ended)).not.toContain("proof/1/ask");
+    expect(sends(ended.world)).toEqual([]);
+    expect(card(ended.world, `merge/${H1}`).title).toContain(`No proof: ${why}.`);
+  });
+
+  it("leaves a list refused before documents were left out as it was", async () => {
+    const before = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-before-"));
+    const here = NodePath.join(import.meta.dirname, "..");
+    NodeFS.cpSync(NodePath.join(here, "lib"), NodePath.join(before, "lib"), { recursive: true });
+    NodeFS.copyFileSync(NodePath.join(here, "ticket.ts"), NodePath.join(before, "ticket.ts"));
+    const older = (file: string, changes: ReadonlyArray<readonly [string, string]>) => {
+      const path = NodePath.join(before, file);
+      const source = changes.reduce(
+        (text, [now, then]) => {
+          if (!text.includes(now)) throw new Error(`${file} no longer has ${now}`);
+          return text.replace(now, then);
+        },
+        NodeFS.readFileSync(path, "utf8"),
+      );
+      NodeFS.writeFileSync(path, source);
+    };
+    older("lib/proving.ts", [
+      ["proof.withoutOthers(offered)", "offered"],
+      ["...(changed === null ? { why: proof.plainly(problems) } : {}),", ""],
+    ]);
+    // It stops at the gate at once, so the newer version asks the merge question itself.
+    older("lib/warden.ts", [
+      [
+        'Effect.flatMap(ask(address, { op: "gate", ...request }), (reply) =>',
+        'Effect.flatMap(Effect.fail(new Error("the warden is down")), (reply: any) =>',
+      ],
+    ]);
+    older("ticket.ts", [
+      ['retry: { times: 5, schedule: Schedule.exponential("10 seconds") },', ""],
+    ]);
+    try {
+      const ended = await runTicket(
+        scenario({
+          agent: asking(NAMED.files, NAMED.context),
+          upgrade: { from: NodePath.join(before, "ticket.ts"), at: "gate/1/1" },
+        }),
+      );
+      expect(ended.run.status).toBe("completed");
+      const check = (run: { steps: typeof ended.steps }) =>
+        run.steps.find(({ name }) => name === "proof/1/check")!;
+      expect(check(ended).result).toEqual({
+        state: "refused",
+        problems: ["docs/spec.md", "README.md"].map(
+          (path) => `${path}: not C, C++, Rust or Verilog, nor a build file they need`,
+        ),
+      });
+      expect(check(ended)).toEqual(check(ended.world.paused!));
+      expect(sends(ended.world)).toEqual([]);
+      expect(card(ended.world, `merge/${H1}`).title).toContain(
+        "No proof: some files couldn't go to Aristotle.",
+      );
+    } finally {
+      NodeFS.rmSync(before, { recursive: true, force: true });
+    }
   });
 
   it("tells the builder of its files without what a name gives away", async () => {

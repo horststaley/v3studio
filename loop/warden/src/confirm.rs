@@ -14,7 +14,7 @@ pub struct ConfirmRequest {
     pub change: String,
 }
 
-/// A change's number as V3 Studio makes them: 64 lowercase hex digits.
+/// The number of a change, or of a use of a login, as V3 Studio makes them: 64 lowercase hex digits.
 pub fn is_change(text: &str) -> bool {
     text.len() == 64
         && text

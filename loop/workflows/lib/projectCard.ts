@@ -3,12 +3,13 @@
 // this one for its settings, to the letter: `loop/warden/tests/project-cards.json` holds both to it.
 import type {
   ProjectSetupChoices,
+  ProjectSetupImage,
   ProjectSetupModel,
   ProjectSetupTickets,
 } from "@t3tools/contracts/projectSetup";
 
 /** All of a setup: the choices, and what code works out beside them. */
-export interface ProjectSettings extends ProjectSetupChoices {
+export interface ProjectSettings extends Omit<ProjectSetupChoices, "image"> {
   /** The V3 Studio project's id. */
   readonly project: string;
   /** Its entry in the loop's settings. */
@@ -16,6 +17,8 @@ export interface ProjectSettings extends ProjectSetupChoices {
   /** The project's folder on the server, and the folder its worktrees are made in. */
   readonly checkout: string;
   readonly worktrees: string;
+  /** Its own image file, with the text it has at that commit; left out for none. */
+  readonly image?: (ProjectSetupImage & { readonly text: string }) | undefined;
   /** The list of tickets the project was bound to and leaves; left out for one bound to none. */
   readonly from?: ProjectSetupTickets | undefined;
 }
@@ -33,6 +36,7 @@ export const MOST = {
   options: 10,
   reviewers: 6,
   packages: 100,
+  image: 16_000,
 } as const;
 export const DAILY = { min: 1_000_000, max: 500_000_000 } as const;
 const CENT = 10_000;
@@ -79,6 +83,10 @@ export const isFolder = (text: string) =>
   !/\/(?:\.{1,2}(?:\/|$)|-)/.test(text) &&
   !text.includes("__");
 
+/** A file's path in a repository, with nothing a program takes for an option or a step up. */
+export const isFile = (text: string) =>
+  showsAsWritten(text) && isFolder(`/${text}`) && !text.startsWith("/");
+
 const isId = (text: string) => /^[A-Za-z0-9-]{1,100}$/.test(text);
 export const isEntryName = (text: string) => /^[a-z0-9][a-z0-9-]{0,39}$/.test(text);
 
@@ -113,6 +121,18 @@ const modelProblem = (model: ProjectSetupModel) =>
         )
       ? "One of its options can't be shown on a card."
       : undefined;
+
+/** Why a card can't show an image file's text, with the first line it is about. */
+const unshown = (text: string) => {
+  const at = text
+    .split("\n")
+    .findIndex((line) => !/^[\t\x20-\x7e]*$/.test(line) || /`|\*\*|__/.test(line));
+  return `A card can't show this file whole. It can have plain English letters and signs, without \`, ** or __, and ${MOST.image} characters at most.${
+    at < 0
+      ? ""
+      : ` Look at its line ${at + 1}. What needs such signs can go into a script beside it.`
+  }`;
+};
 
 export const unlike = (texts: ReadonlyArray<string>) => new Set(texts).size === texts.length;
 
@@ -181,6 +201,22 @@ export const cardProblems = (
     packages.length <= MOST.packages && unlike(packages),
     "packages",
     `Pick at most ${MOST.packages} tools, each once.`,
+  );
+  const { image } = settings;
+  need(
+    image === undefined || packages.length === 0,
+    "image",
+    "A workspace gets tools or is built from an image file, not both.",
+  );
+  need(
+    image === undefined || (isFile(image.path) && /^[0-9a-f]{40}$/.test(image.commit)),
+    "image",
+    "The file has a name that a card can't show.",
+  );
+  need(
+    image === undefined || fencedAsWritten(image.text, MOST.image),
+    "image",
+    image === undefined ? "" : unshown(image.text),
   );
   need(showsAsWritten(settings.sites), "sites", plain);
   need(
@@ -283,6 +319,12 @@ export const cardBody = (settings: ProjectSettings) =>
     ...(settings.packages === undefined
       ? []
       : [`- Ubuntu packages added to it: ${settings.packages.join(", ") || "none"}`]),
+    ...(settings.image === undefined
+      ? []
+      : [
+          `- Image file it is built from: ${settings.image.path}`,
+          `- With the files of this commit: ${settings.image.commit}`,
+        ]),
     `- Sites its agents may reach: ${settings.sites}`,
     ...(settings.tickets === undefined
       ? []
@@ -312,6 +354,16 @@ export const cardBody = (settings: ProjectSettings) =>
       : [
           "",
           "The server builds that workspace for this project alone, with exactly these packages and what they need, from Ubuntu's own archive.",
+        ]),
+    ...(settings.image === undefined
+      ? []
+      : [
+          "",
+          "What that image file says:",
+          "",
+          ...block(settings.image.text),
+          "",
+          "The server builds that workspace for this project alone, by running this file with the files of that commit. The build may use the internet. The file adds to the workspace: if it changes how a box starts, what V3 Studio tells its agents, or the settings of git and npm, it isn't used. When the workspace itself is a new one, the server builds this same file on it again. A later change to the file needs a new Yes.",
         ]),
     ...(settings.tickets?.tracker === OWN_LIST
       ? [

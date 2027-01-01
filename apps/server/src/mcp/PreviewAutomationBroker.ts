@@ -172,7 +172,7 @@ const selectorDiagnosticsFromInput = (
 };
 
 /** One agent per thread: its MCP credential rotates between turns, but its tabs and host stay. */
-const hostAssignmentKey = (scope: McpInvocationContext.McpThreadInvocationScope): string =>
+export const hostAssignmentKey = (scope: McpInvocationContext.McpThreadInvocationScope): string =>
   `${scope.environmentId}\u0000${scope.thread.threadId}`;
 
 const isPreviewTabId = Schema.is(PreviewTabId);

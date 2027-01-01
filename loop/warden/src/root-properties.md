@@ -26,7 +26,9 @@ root then runs exactly as given, or says why there is none.
 
 ## What is known
 
-An Aristotle run checked `root.rs` as it is at `dd8a61bda1`. A change to it, or to what it calls, needs a new run.
+Two Aristotle runs checked `root.rs`: as it is at `dd8a61bda1`, and again at `0b81a75adc` (GEN-280), with the same
+outcome. No run has seen one change since then: `signed.rs`, whose check `owner_yes` calls, refuses a question with more
+than 10 choices. A change to `root.rs`, or to what it calls, needs a new run.
 
 - **Proved:** 1 to 5, and in 6 what `whole_seconds` takes and gives, each for every call that returns.
 - **Open:** that `whole_seconds` never panics. The run couldn't decide it, and found no counterexample.

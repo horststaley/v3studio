@@ -1,4 +1,5 @@
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -337,19 +338,23 @@ describe("a project's own workspace", () => {
   const build = (on: Server, digit: string, words = ["wanted"], said?: object): Server => {
     const { stdout, folder } = change(on, words, said);
     const lines = stdout.split("\n").filter((line) => line !== "");
-    for (const line of lines) {
-      const list = NodePath.join(folder, "packages", line.split(" ")[1]!);
-      expect(NodeFS.readFileSync(list, "utf8")).toMatch(/^(?:[a-z0-9.+-]+\n)+$/);
-    }
-    return {
-      ...on,
-      built: lines
-        .map((line) => `${line} localhost/${line.split(" ")[1]}@sha256:${digit.repeat(64)}\n`)
-        .join(""),
-    };
+    const built = lines.map((line) => {
+      const [from, name, file] = line.split(" ") as [string, string, string?];
+      if (file === undefined) {
+        const list = NodePath.join(folder, "packages", name);
+        expect(NodeFS.readFileSync(list, "utf8")).toMatch(/^(?:[a-z0-9.+-]+\n)+$/);
+      }
+      return `${from} ${name} localhost/${name}@sha256:${digit.repeat(64)}\n`;
+    });
+    return { ...on, built: built.join("") };
   };
-  const setUp = (on: Server, digit: string, packages: ReadonlyArray<string> | undefined) => {
-    const said = agreed({ packages });
+  const setUp = (
+    on: Server,
+    digit: string,
+    packages: ReadonlyArray<string> | undefined,
+    more: object = {},
+  ) => {
+    const said = agreed({ packages, ...more });
     const done = change(build(on, digit, undefined, said), ["plan"], said);
     expect(done).toMatchObject({ status: 0 });
     return done;
@@ -441,6 +446,91 @@ describe("a project's own workspace", () => {
     expect(digits(none.now)).toEqual(["3", "4"]);
     expect(listed(none.now).projects.at(-1)).toMatchObject({ workspace: "node", packages: [] });
     expect(digits(change(none.now, ["back", repo]).now)).toEqual(["8", "8"]);
+  });
+
+  describe("from its own image file", () => {
+    const text = "FROM $BASE\nRUN true\n";
+    const file = (commit: string, change: object = {}) => ({
+      image: { path: "loop/Containerfile", commit: commit.repeat(40), text, ...change },
+    });
+    const sha256 = NodeCrypto.createHash("sha256").update(text).digest("hex");
+    const at = (on: Server) => listed(on).projects.at(-1);
+    const words = (commit: string) =>
+      `${commit.repeat(40)} ${sha256} loop/Containerfile ${cards.settings.checkout}`;
+
+    it("is built from the commit agreed to, and from no later one without another Yes", () => {
+      const said = agreed(file("a"));
+      const { stdout } = change(server(), ["wanted"], said);
+      const [builder, dispatcher] = stdout.split("\n");
+      expect(builder).toMatch(/^localhost\/box@sha256:3{64} v3studio-project\/example-engine-/);
+      expect(builder!.endsWith(` ${words("a")}`)).toBe(true);
+      expect(dispatcher).toMatch(/^localhost\/box@sha256:4{64} /);
+
+      const first = setUp(server(), "7", undefined, file("a")).now;
+      expect(digits(first)).toEqual(["7", "7"]);
+      expect(at(first)).toMatchObject({
+        workspace: "node",
+        packages: [],
+        image: { path: "loop/Containerfile", commit: "a".repeat(40) },
+      });
+      // Its text is only the Yes's.
+      expect(JSON.stringify([first.saved, listed(first)])).not.toContain("RUN");
+      expect(change(first, ["wanted"], said).stdout).toBe("");
+
+      const newer = structuredClone(first);
+      newer.box.workspaces[0].images.builder = image("5");
+      const again = change(newer, ["wanted", "all"]).stdout.split("\n");
+      expect(again.map((line) => line.split(" ").slice(2).join(" "))).toEqual([
+        words("a"),
+        words("a"),
+      ]);
+      const switched = change(build(newer, "8", ["wanted", "all"]), ["switch"]);
+      expect(switched.stdout).toBe(repo);
+      expect(at(switched.now)).toMatchObject({ image: { commit: "a".repeat(40) } });
+
+      const second = setUp(switched.now, "9", undefined, file("b")).now;
+      expect(digits(second)).toEqual(["9", "9"]);
+      const back = change(second, ["back", repo]).now;
+      expect(digits(back)).toEqual(["8", "8"]);
+      expect(at(back)).toMatchObject({ image: { commit: "a".repeat(40) } });
+    });
+
+    it("stays when nothing is said of it, and goes when there are packages or none", () => {
+      const first = setUp(server(), "7", undefined, file("a")).now;
+      const same = setUp(first, "x", undefined).now;
+      expect(digits(same)).toEqual(["7", "7"]);
+      expect(at(same)).toHaveProperty("image");
+
+      const listOnly = setUp(first, "8", ["xvfb"]).now;
+      expect(digits(listOnly)).toEqual(["8", "8"]);
+      expect(at(listOnly)).toMatchObject({ packages: ["xvfb"] });
+      expect(at(listOnly)).not.toHaveProperty("image");
+      const back = setUp(listOnly, "9", undefined, file("a")).now;
+      expect(at(back)).toMatchObject({ packages: [], image: { commit: "a".repeat(40) } });
+
+      const none = setUp(first, "x", []).now;
+      expect(digits(none)).toEqual(["3", "4"]);
+      expect(at(none)).not.toHaveProperty("image");
+      expect(change(none, ["wanted", "all"]).stdout).toBe("");
+    });
+
+    it("isn't put in unless it was built for every role", () => {
+      const said = agreed(file("a"));
+      const whole = build(server(), "8", undefined, said);
+      const done = change({ ...whole, built: whole.built.split("\n")[0]! }, ["plan"], said);
+      expect(done).toMatchObject({ status: 1, changed: [] });
+      expect(done.stderr).toContain("isn't built");
+    });
+
+    it.each<[string, object]>([
+      ["an option for its path", file("a", { path: "-f" })],
+      ["a path that leads out", file("a", { path: "loop/../../x" })],
+      ["a path of two words", file("a", { path: "a b" })],
+      ["a branch for its commit", file("a", { commit: "main" })],
+      ["packages beside it", { ...file("a"), packages: ["xvfb"] }],
+    ])("isn't built with %s", (_, said) => {
+      expect(change(server(), ["wanted"], agreed(said))).toMatchObject({ status: 1, stdout: "" });
+    });
   });
 
   it("has nothing to go back to at first, or for a project without one", () => {

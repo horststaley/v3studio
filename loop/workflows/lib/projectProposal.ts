@@ -52,6 +52,7 @@ export const draftPrompt = (facts: Facts, files: ReadonlyArray<QuotedFile>) => {
   const uses = (key: "workspace" | "sites", name: string) =>
     (server?.projects ?? []).filter((one) => one[key] === name).map(({ repo }) => repo);
   const adds = server?.packages !== undefined;
+  const ownImage = listsOf(facts).images !== undefined;
   const used = (repos: ReadonlyArray<string>) =>
     repos.length === 0 ? "no project uses it yet" : `used by ${repos.join(", ")}`;
   return [
@@ -63,7 +64,10 @@ export const draftPrompt = (facts: Facts, files: ReadonlyArray<QuotedFile>) => {
       .map(({ name }) => `- ${name}: ${used(uses("workspace", name))}`)
       .join("\n")}\nJudge by the name and by what the projects that use it are. ${
       adds
-        ? 'Ubuntu packages can be added to it for this project alone, so pick the one that comes closest. Only when the project can\'t be built or tested on Ubuntu at all, answer null and name in `missing` what it needs, in a few words such as "macOS".'
+        ? 'Ubuntu packages can be added to it for this project alone, so pick the one that comes closest. Only when the project can\'t be built or tested on Ubuntu at all, answer null and name in `missing` what it needs, in a few words such as "macOS".' +
+          (ownImage
+            ? " The repository has an image file, which can add to the workspace what Ubuntu has no package of. So a tool or version that Ubuntu lacks is no reason to answer null."
+            : "")
         : 'When none has what this project needs to build and test, answer null and name in `missing` what is missing, in a few words such as "GTK 4".'
     } Otherwise \`missing\` is null.`,
     adds

@@ -52,7 +52,8 @@ describe("snapshot deadline diagnostics", () => {
           if (method === "Page.captureScreenshot") return { data: "" };
           if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
           if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
-          if (method === "Runtime.evaluate") return { result: { value: [] } };
+          if (method === "Runtime.evaluate")
+            return { result: { value: { values: [], parts: [] } } };
           throw new Error(`Unexpected command: ${method}`);
         },
       } as unknown as CDPSession;
@@ -63,6 +64,7 @@ describe("snapshot deadline diagnostics", () => {
         consoleEntries: [],
         networkEntries: [],
         actionTimeline: [],
+        storedLogins: () => [],
       }).catch((error: unknown) => error);
       await vi.advanceTimersByTimeAsync(options.advanceMs);
       return await captured;
@@ -149,7 +151,7 @@ describe("server browser element refs", () => {
     await context.close();
   });
 
-  const takeSnapshot = () =>
+  const takeSnapshot = (typed: ReadonlyArray<string> = []) =>
     ServerBrowserPage.snapshot({
       page,
       cdp,
@@ -157,6 +159,7 @@ describe("server browser element refs", () => {
       consoleEntries: [],
       networkEntries: [],
       actionTimeline: [],
+      storedLogins: () => typed,
     });
   const locators = (tree: unknown) => {
     expect(typeof tree).toBe("string");
@@ -429,6 +432,95 @@ describe("server browser element refs", () => {
     expect(await page.locator("#pw").inputValue()).toBe("next");
   });
 
+  it.each([
+    ["spans", (sign: string) => `<span>${sign}</span>`, ""],
+    ["boxes", (sign: string) => `<div>${sign}</div>`, ""],
+    ["boxes with a dash", (sign: string) => `<div>${sign}</div>`, "<div>-</div>"],
+    ["labelled boxes", (sign: string) => `<div><small>Digit</small> <b>${sign}</b></div>`, "or"],
+    ["fields", (sign: string) => `<input size="1" value="${sign}">`, "<hr>"],
+    ["spans numbered inside", (sign: string, at: number) => `<span>${at + 1}:${sign}</span>`, ""],
+    [
+      "boxes said in words",
+      (sign: string, at: number) => `<p>Digit ${at + 1} is ${sign}</p>`,
+      "<hr>",
+    ],
+    ["one text with a gap", (sign: string) => sign, " "],
+    ["spans with a sign between", (sign: string) => `<span>${sign}</span><i>_</i>`, "·"],
+    [
+      "numbered boxes",
+      (sign: string, at: number) => `<div><small>${at + 1}</small><b>${sign}</b></div>`,
+      "/",
+    ],
+    [
+      "spans that ask for no dots",
+      (sign: string) => `<span style="-webkit-text-security: none !important">${sign}</span>`,
+      "",
+    ],
+  ])("covers a typed code that the page shows sign by sign, in %s", async (_, box, middle) => {
+    const shown = async (code: string) => {
+      const boxes = Array.from(code, box);
+      await page.setContent(
+        `<style>* { font-family: monospace }</style><p>Order 77</p><button>Send a new code</button>
+          <input style="opacity: 0" value="${code}"><section>${boxes.slice(0, 3).join("")}${middle}${boxes.slice(3).join("")}</section>`,
+      );
+      return takeSnapshot([code]);
+    };
+    const [one, other] = [await shown("424242"), await shown("918593")];
+    for (const { visibleText, accessibilityTree } of [one, other]) {
+      expect(visibleText).toContain("Order");
+      expect(visibleText.replace("Order 77", "")).not.toMatch(/[0-9]/);
+      expect(accessibilityTree).toContain('button "Send a new code"');
+      // Without its refs and boxes.
+      expect(String(accessibilityTree).replace(/\[[^\]]*\]|Order 77/g, "")).not.toMatch(/[0-9]/);
+    }
+    // The same picture whatever the code is.
+    expect(one.screenshot.data).toBe(other.screenshot.data);
+  });
+
+  it("takes one picture of a page that shows a typed code in fields, beside a clock", async () => {
+    await page.setContent(
+      `<input maxlength="1" value="0">`.repeat(6) +
+        `<input value="424-242"><p contenteditable>424 242</p>
+          <p>Send another in 0:<span id="left">29</span></p><p id="clock">0:29</p>`,
+    );
+    await page.evaluate(
+      `document.querySelectorAll("[maxlength]").forEach((box, at) => (box.value = "424242"[at]))`,
+    );
+    let pictures = 0;
+    const send = cdp.send.bind(cdp) as (method: string, params?: object) => Promise<unknown>;
+    using _sent = vi.spyOn(cdp, "send").mockImplementation((async (
+      method: string,
+      params?: object,
+    ) => {
+      if (method === "Page.captureScreenshot") {
+        pictures += 1;
+        await page.evaluate(`clock.textContent = "0:28"; left.textContent = "28"`);
+      }
+      return send(method, params);
+    }) as typeof cdp.send);
+    const { accessibilityTree } = await takeSnapshot(["424242"]);
+    expect(pictures).toBe(1);
+    expect(accessibilityTree).toContain("Send another in");
+  });
+
+  it("gives out no picture in which a typed login came up uncovered", async () => {
+    await page.setContent(`<p>Signing in</p>`);
+    let pictures = 0;
+    const send = cdp.send.bind(cdp) as (method: string, params?: object) => Promise<unknown>;
+    using _sent = vi.spyOn(cdp, "send").mockImplementation((async (
+      method: string,
+      params?: object,
+    ) => {
+      if (method === "Page.captureScreenshot" && ++pictures === 1)
+        await page.evaluate(`document.body.append("made-up-pass1")`);
+      return send(method, params);
+    }) as typeof cdp.send);
+    const { screenshot, visibleText } = await takeSnapshot(["made-up-pass1"]);
+    expect(pictures).toBe(2);
+    expect(visibleText).not.toContain("made-up");
+    expect(screenshot.data).toBe((await takeSnapshot(["made-up-pass1"])).screenshot.data);
+  });
+
   it("shows a data: link or blocked data: navigation by media type only", async () => {
     // Chromium keeps raw spaces and quotes in both, so a payload can't be cut at either.
     await page.setContent(`
@@ -597,6 +689,7 @@ describe("server browser snapshot screenshot", () => {
       consoleEntries: [],
       networkEntries: [],
       actionTimeline: [],
+      storedLogins: () => [],
     };
     const { screenshot, fullScreenshot } = await ServerBrowserPage.snapshot(input);
     // The server has no DOM types, so the decoder runs as page source.

@@ -1,0 +1,42 @@
+[
+  {
+    "name": "yes-login",
+    "press": ["control:Workflows", "Sign in to shop.example.com"],
+    "shows": "Site: shop.example.com"
+  },
+  {
+    "name": "yes-sign-on",
+    "press": ["control:Settings", "control:Sharing & access", "control:Sign with this phone"],
+    "shows": "This phone's code",
+    "on": ["duo-folded", "pro-upright"]
+  },
+  {
+    "name": "yes-login-choices",
+    "press": ["control:Workflows", "Sign in to shop.example.com"],
+    "shows": "control:Yes, for this thread",
+    "on": ["duo-folded", "pro-upright"]
+  },
+  {
+    "name": "yes-login-thread",
+    "press": ["control:Chats", "Sort the open orders"],
+    "shows": "Let an agent sign in",
+    "on": ["duo-folded", "duo-open-turned", "pro-upright"]
+  },
+  {
+    "name": "yes-key",
+    "press": ["control:Workflows", "A key for api.weather.example"],
+    "shows": "Site: api.weather.example"
+  },
+  {
+    "name": "yeses-hold",
+    "press": ["control:Settings", "control:Logins"],
+    "shows": "Your Yeses that still hold"
+  },
+  {
+    "name": "yeses-ended",
+    "press": ["control:Settings", "control:Logins", "control:End them all"],
+    "shows": "Garden shop",
+    "gone": "Your Yeses that still hold",
+    "on": ["duo-open", "pro-upright"]
+  }
+]

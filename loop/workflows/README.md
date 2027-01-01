@@ -28,6 +28,8 @@ head the warden gated.
   which builds those workspaces again when their standard one changed.
 - `lib/rootCommand.ts` holds `loop-root-command` (see "A command as root"). `rootCard.ts` has its card's one
   text and limits, and `rootProgram.ts` runs root's command.
+- `lib/loginUse.ts` holds `loop-login` (see "The use of a login"), and `loginCard.ts` its card's one text and
+  limits.
 
 ## A ticket's run
 
@@ -206,6 +208,10 @@ maintainer could get wrong:
   server's environment reaches the CLI's arguments, a step's result or a box.
 - Files and text shaped like a secret or a credential are refused by name before anything goes
   out, and the CLI's dry run must list exactly the files the run fetched at the reviewed head.
+- A listed file that is only of a kind Aristotle doesn't take, such as a Markdown file, is left out
+  and the rest goes. The card, the run's page and the prompt name it. Anything else wrong with one
+  file still refuses the whole list, and where the ticket asked for the proof, the merge question
+  says why.
 - The loop never stops, resumes or continues an Aristotle run on its own. Each run takes the
   owner's yes; going on past the wait leaves the run going.
 - For files whose folder names no Aristotle project (below), a later proof of the run continues the
@@ -490,8 +496,8 @@ object, and nothing else. Amounts are whole millionths of a US dollar.
 | `stop DIR`                      | `state`: `working` until all is unloaded; then `stopped`, with `charged_micro_usd`. Works in every state, and never charges                                                                                                                                                                                                                |
 
 Exit 0 means that the JSON counts. 3 is a refusal by a limit or a rule, and 1 a program that can't run; each
-gives its reason as `why`. Anything else is no answer, and it is asked again. It runs in `DIR` with only `PATH`, `LANG` and
-`HOME`, the server user's own.
+gives its reason as `why`. Anything else is no answer, and it is asked again. It runs in `DIR` with only `PATH`, `LANG`,
+`HOME`, the server user's own, and the variables in the project's `paid.environment`.
 
 What a maintainer could get wrong:
 
@@ -531,6 +537,10 @@ In the project's entry in `projects.json`, list `paid-experiment` in `experiment
       "passes": { "kind": "whole", "min": 1, "max": 4 },
       "answers": { "kind": "choice", "of": ["short", "long"] },
       "question": { "kind": "text", "most": 300 }
+    },
+    "environment": {
+      "EXAMPLE_PYTHON": "/home/OWNER/.venvs/example/bin/python",
+      "EXAMPLE_KEY_FILE": "/home/OWNER/.config/example/key"
     }
   }
 }
@@ -539,6 +549,18 @@ In the project's entry in `projects.json`, list `paid-experiment` in `experiment
 A `text` is one line of up to `most` characters, 1000 at the most, with nothing invisible in it and single
 spaces, so that the card shows it just as the program gets it. An option of a `choice` that isn't such a
 line is refused too.
+
+`environment` may be left out. It holds what the program needs to know of this server, as up to 20 variables
+that all four commands get. A name is capital letters, digits and `_`, doesn't start with a digit, and can't
+be one the loop sets (`PATH`, `LANG`, `HOME`) or one that changes how programs load (`LD_…`, `NODE_…`,
+`PYTHON…`, `BASH_ENV`, `ENV`, `IFS`, `GIT_…`). A value is one line of 1 to 1000 characters, with no control
+characters. A change counts from the program's next call, also in a run that is going; while `projects.json`
+can't be read or names no program for the project, nothing but `stop` is asked. `make` doesn't get the variables.
+
+**Never write a key here**, only the path of the file that holds it, owned by the server's user and with
+mode 600. The setup neither reads nor checks that file. The loop shows no value anywhere, but it does show
+the program's own words, such as a `why` on the run's page and its standard error in the server's log, so
+the program must write neither a key nor a value there.
 
 `checkout` is your clone of the project with that commit in it, and `data` a folder for the built checkouts
 and the runs' folders. No box may mount either. The program, the commit and this file are trusted.
@@ -908,6 +930,23 @@ v3studio workflow show RUN  # how it ended, and the last it printed
   the run names, for root alone.
 - An agent in a box can't start it: no role has a tool that starts a workflow by its name.
 
+## The use of a login
+
+`loop-login` asks you whether an agent may use one of your stored logins. V3 Studio starts it when an agent, in a
+thread or as a project's dispatcher, calls `t3_logins`. It needs the store of logins (`loop/vault/README.md`)
+and your phone added on the server.
+
+- The card shows the login's name and user name, the site, the MCP server a key is for, the thread,
+  the project, and the agent's reason, marked as its own words. It says what your Yes allows and what the agent can
+  do afterwards. Its last line has the login's number, the tab or header, and the thread's id, for the record.
+  A sign in a name that a card could show as something else is a `#` there.
+- You say Yes on your phone, which signs it: "Yes, once", or for a tab "Yes, for this thread". No works everywhere.
+- The card goes when the agent stops waiting, after 30 minutes at most, or when V3 Studio starts again.
+- On a Yes, V3 Studio asks the store for the values and types them into the page, or saves the key in the MCP
+  server's settings. The run waits up to 10 minutes to hear how that went, and its line says it.
+- The store reads the Yes itself, through the warden, from the question. Nothing this workflow, its input or the
+  agent says later changes what is given out.
+
 ## What the cards show
 
 An agent's words that your answer acts on (a plan, a proposed ticket, what to prove and why, a
@@ -1039,6 +1078,11 @@ its folder.
 - What its workspace lacks: rules read what the CI, the README and the build files install with apt, the
   model names what else the project needs, and code keeps what Ubuntu 24.04 has and the picked workspace
   doesn't (`v3studio-project packages`). What the CI gets from elsewhere is named as left out.
+- **The project's own image file** can take the place of those tools: if the newest commit of the base has
+  `loop/Containerfile`, it proposes that, and other files named like image files are there to pick. For a
+  project that is built from one already, it proposes the newer commit only if the file's text is another
+  there. Without such a file nothing is said of it. In a repository so large that GitHub doesn't list all
+  its files, some others may be missing from the list.
 - A repository without checks is proposed one named `Test`, builders that may change the checks, and a
   first ticket that adds it. The check is required from the start, so nothing merges before that ticket.
 - **Where its tickets live** is a pick from a list: V3 Studio's own list with each start of a number it has,
@@ -1050,10 +1094,13 @@ its folder.
 
 `loop-project-setup` checks every choice again and asks once, on a card that holds all of it. After the Yes:
 
-1. **Its workspace,** if you picked packages for it: root's `v3studio-project build` has it built and tried
-   (`loop/boxes/README.md`, "A project's own packages"). If only Ubuntu's archive doesn't answer, it waits
-   five minutes and builds again by itself, three times at most, on the same Yes. If it fails, nothing
-   changes, and the part says why, with the package if it was one.
+1. **Its workspace,** if you picked packages or an image file for it: root's `v3studio-project build` has
+   it built and tried (`loop/boxes/README.md`, "A project's own packages" and "A project's own image
+   file"). An image file is taken from the base's newest commit, also when the form offered an older one.
+   Only the one in use stays at its commit, while the base has that. Code reads the file's text there for
+   the card, which names the commit, and has the project's folder fetch it. If only Ubuntu's archive
+   doesn't answer, it waits five minutes and builds again by itself, three times at most, on the same Yes.
+   If it fails, nothing changes, and the part says why, with the package or the file's part if it was one.
 2. **The server's settings:** root's `v3studio-project add` reads the Yes itself, by the warden's rules, and
    adds the project's own entries. Until it has, nothing else changes. It waits for a moment in which no
    agent is at work, for a day or so if it has to.
@@ -1075,8 +1122,8 @@ its folder.
 Then it reads all of it back. It ends "Set up.", or says what is missing and what to do. Started again with
 the same choices, and a new Yes, it goes on from there: each part looks first and adds only what isn't
 there. It never changes what is set already, so a choice that differs is refused before the card. The one
-exception is the packages: another proposal and setup of the same project change them. Two setups of one project
-take turns on all that comes after GitHub access, so nothing is added twice.
+exception is the packages or the image file: another proposal and setup of the same project change them.
+Two setups of one project take turns on all that comes after GitHub access, so nothing is added twice.
 
 Two more runs belong to it. `loop-package-search` looks in Ubuntu's list for the page: each search is a run
 that ends as skipped, with its answer in the step `search`, so the server keeps the newest 500 and deletes
@@ -1097,7 +1144,11 @@ Known limits:
   project is bound to it already; connecting one is in the project's settings.
 - The page offers the choice once the warden is as new as V3 Studio, which an ordinary update of the server
   sees to. Until then, and for an app that doesn't know the choice, a project keeps the list it has.
-- Packages come from Ubuntu's `main` and `universe` alone.
+- Packages come from Ubuntu's `main` and `universe` alone. What else a project needs takes an image file.
+- A card shows an image file whole, so it holds plain English letters and signs, without backticks, `**` or
+  `__`, and 16000 characters at most. What needs those goes in a script beside it, which the card doesn't show.
+- The page offers an image file once the warden is as new as V3 Studio, and the owner has run
+  `sudo loop/update/setup.sh` again, which brings the server the command that builds one.
 - A GitHub repository with issue statuses of its own tells them only once it has an issue. Until then you
   are offered GitHub's usual ones. If the setup files a first ticket, its end says to pick others in the
   settings; without one, look at them there yourself once there is an issue.
@@ -1194,7 +1245,7 @@ The paid experiment's tests (`test/paid*.test.ts`) run a stand-in for a project'
 (`test/fake-paid.mjs`), which trains nothing and pays nothing, with the workflow's waits made short. They
 cover a whole run, its words, a price above the Yes, a refusal by each limit, a failure in each part, answers
 lost at every command, a server killed at every call, a cancel at each command, a program that can't run, falls
-silent or doesn't stop, a second run waiting its turn, the daily bill, and the program's build.
+silent or doesn't stop, a second run waiting its turn, the daily bill, the program's build, and its variables.
 
 The setup's tests (`test/project*.test.ts`) run stand-ins for `gh`, for `sudo` with root's command, for the
 Apps' side of GitHub and for the model (`test/fake-setup.mjs`), on a real empty clone. They cover a Node, a C and

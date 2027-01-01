@@ -22,7 +22,7 @@ const ASKED: Asked = Asked {
     workflow: WORKFLOW,
     question: QUESTION,
     kind: KIND,
-    yes: SET_UP,
+    yes: &[SET_UP],
 };
 
 /// V3 Studio's own list of tickets, and GitHub's issues, by their trackers' names.
@@ -34,6 +34,7 @@ const TITLE: usize = 200;
 const INSTRUCTIONS: usize = 6000;
 const TICKET: usize = 4000;
 const PACKAGES: usize = 100;
+const IMAGE: usize = 16_000;
 const CENT: u64 = 10_000;
 const DOLLAR: u64 = 1_000_000;
 
@@ -61,6 +62,13 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none"
     )]
     pub packages: Option<Vec<String>>,
+    /// The project's own image file, which that workspace is built from in place of packages.
+    #[serde(
+        default,
+        deserialize_with = "given",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub image: Option<Image>,
     pub sites: String,
     /// The list its tickets live on. An app from before the choice leaves it out.
     #[serde(
@@ -107,6 +115,15 @@ pub struct ModelOption {
 pub enum OptionValue {
     Switch(bool),
     Word(String),
+}
+
+/// An image file in the project's repository, and the text it has at that commit.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Image {
+    pub path: String,
+    pub commit: String,
+    pub text: String,
 }
 
 /// One list of tickets: a tracker, and the prefix, repository or team on it.
@@ -231,6 +248,17 @@ fn package(text: &str) -> bool {
             b.is_ascii_lowercase() || b.is_ascii_digit() || b"+.-".contains(&b)
         })
         && !text.starts_with(['+', '.', '-'])
+}
+
+impl Image {
+    fn shows(&self) -> bool {
+        line(&self.path, LINE)
+            && !self.path.starts_with('/')
+            && folder(&format!("/{}", self.path))
+            && self.commit.len() == 40
+            && all(&self.commit, |b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            && fenced(&self.text, IMAGE)
+    }
 }
 
 /// 1 to `most` of them, no two the same.
@@ -373,6 +401,12 @@ impl Settings {
                 }),
                 "packages",
             ),
+            (
+                self.image.as_ref().is_none_or(|image| {
+                    self.packages.as_ref().is_none_or(Vec::is_empty) && image.shows()
+                }),
+                "image",
+            ),
             (line(&self.sites, LINE), "sites"),
             (
                 some_unlike(&self.labels, 10) && self.labels.iter().all(|l| line(l, LINE)),
@@ -455,6 +489,10 @@ impl Settings {
             let names = if names.is_empty() { "none" } else { names };
             lines.push(format!("- Ubuntu packages added to it: {names}"));
         }
+        if let Some(Image { path, commit, .. }) = &self.image {
+            lines.push(format!("- Image file it is built from: {path}"));
+            lines.push(format!("- With the files of this commit: {commit}"));
+        }
         lines.push(format!("- Sites its agents may reach: {}", self.sites));
         if let Some(tickets) = &self.tickets {
             lines.push(format!("- Its tickets live in: {}", tickets.words()));
@@ -490,6 +528,10 @@ impl Settings {
         if names.is_some_and(|names| !names.is_empty()) {
             lines.extend(["", "The server builds that workspace for this project alone, with exactly these packages and what they need, from Ubuntu's own archive."].map(String::from));
         }
+        if let Some(image) = &self.image {
+            lines.extend(block("What that image file says:", &image.text));
+            lines.extend(["", "The server builds that workspace for this project alone, by running this file with the files of that commit. The build may use the internet. The file adds to the workspace: if it changes how a box starts, what V3 Studio tells its agents, or the settings of git and npm, it isn't used. When the workspace itself is a new one, the server builds this same file on it again. A later change to the file needs a new Yes."].map(String::from));
+        }
         if let Some(TicketList { tracker, scope }) = &self.tickets
             && tracker == OWN_LIST
         {
@@ -521,8 +563,8 @@ impl Settings {
     }
 }
 
-/// Whether the settings and each model, option, list of tickets and ticket in them is an object: serde would also take a
-/// list of its fields in their order.
+/// Whether the settings and each model, option, image, list of tickets and ticket in them is an object:
+/// serde would also take a list of its fields in their order.
 fn names_its_fields(settings: &Value) -> bool {
     fn each(list: &Value) -> impl Iterator<Item = &Value> {
         list.as_array().into_iter().flatten()
@@ -533,7 +575,7 @@ fn names_its_fields(settings: &Value) -> bool {
             .into_iter()
             .chain(each(&settings["reviewers"]))
             .all(|model| model.is_object() && each(&model["options"]).all(Value::is_object))
-        && ["tickets", "from"]
+        && ["image", "tickets", "from"]
             .into_iter()
             .all(|list| settings.get(list).is_none_or(Value::is_object))
         && (ticket.is_null() || ticket.is_object())
@@ -687,6 +729,31 @@ mod tests {
     }
 
     #[test]
+    fn every_image_file_has_a_card_of_its_own() {
+        let cards = cards();
+        let old = parse(&cards["settings"]).unwrap();
+        assert!(
+            serde_json::to_value(&old).unwrap().get("image").is_none(),
+            "an old card says nothing of it"
+        );
+        let long = "a".repeat(LINE);
+        let most = "a".repeat(IMAGE);
+        let mut bodies = BTreeSet::from([old.body()]);
+        for path in ["Containerfile", ".ci/a-b_c.1", &long] {
+            for commit in ["0".repeat(40), "f".repeat(40)] {
+                for text in ["FROM a", "FROM a\n", "\n\tFROM a", &most] {
+                    let image = json!({"path": path, "commit": commit, "text": text});
+                    let settings = parse(&changed(&cards, &json!({"image": image}))).unwrap();
+                    let written = serde_json::to_value(&settings).unwrap();
+                    assert_eq!(written["image"], image);
+                    assert_eq!(parse(&written).unwrap(), settings);
+                    assert!(bodies.insert(settings.body()), "{path} {commit} {text:.9}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn every_list_of_tickets_has_a_card_of_its_own() {
         let cards = cards();
         let list = |(tracker, scope): (&str, &str)| json!({"tracker": tracker, "scope": scope});
@@ -759,6 +826,12 @@ mod tests {
             json!({"packages": {}}),
             json!({"packages": ["g++", 1]}),
             json!({"packages": ["g++", null]}),
+            json!({"image": null}),
+            json!({"image": "loop/Containerfile"}),
+            json!({"image": ["loop/Containerfile", "0".repeat(40), "FROM a"]}),
+            json!({"image": {"path": "loop/Containerfile", "commit": "0".repeat(40)}}),
+            json!({"image": {"path": "loop/Containerfile", "commit": null, "text": "FROM a"}}),
+            json!({"image": {"path": "a", "commit": "0".repeat(40), "text": "FROM a", "args": "x"}}),
             json!({"buildersChangeChecks": "false"}),
             json!({"planner": {"instanceId": "a", "model": "b", "image": "c"}}),
             json!({"builder": {"instanceId": "a", "model": "b", "options": [{"id": "x", "value": 1}]}}),
@@ -788,7 +861,8 @@ mod tests {
         let named = parse(&changed(
             &cards,
             &json!({
-                "packages": ["g++"],
+                "packages": [],
+                "image": {"path": "a", "commit": "0".repeat(40), "text": "FROM a"},
                 "tickets": {"tracker": "v3studio", "scope": "GEN"},
                 "from": {"tracker": "linear", "scope": "A"},
             }),
@@ -809,6 +883,7 @@ mod tests {
             named.reviewers,
             named.workspace,
             named.packages,
+            named.image,
             named.sites,
             named.tickets,
             named.from,

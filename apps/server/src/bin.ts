@@ -55,6 +55,9 @@ if (
     runtimeMain: import.meta.main,
   })
 ) {
+  // Node opens its debugger on this signal when nothing listens for it, and every process of this
+  // user could then read this one's memory, a login being typed among it.
+  process.on("SIGUSR1", () => {});
   // Before anything starts a child process, which inherits them.
   applyCliTelemetryOptOuts(process.env);
   applyCliUpdateCheckOptOuts(process.env);
