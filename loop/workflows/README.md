@@ -264,7 +264,9 @@ maintainer could get wrong:
   Aristotle can't be read, the card stays. An answer that comes first counts, and the time the card
   was open doesn't count against the wait. The card says how far the proof was at the last look: how
   many properties were proved, refuted and still open, when that last changed, and that such numbers
-  can stand still for hours and then jump.
+  can stand still for hours and then jump. Its times have their day, as its text stays as it was asked,
+  and are in the project's "Time zone". Where that is the server's own, as when none is picked, or the
+  run began before runs kept it, they name it.
 - When the wait runs out just as a question was handled, the run looks once more before it asks the
   owner whether to wait on: once a wait, so a proof that keeps asking still reaches them. How many
   questions got no answer is said on the merge question and in the pull request's comment.

@@ -254,7 +254,8 @@ export const demo = workflow(
         purpose: "proof",
         ticket: "DEMO-32",
         waited: "6 hours",
-        far: "By 2026-03-02, 15:40 UTC: 7 proved, 1 refuted and 4 still open. The numbers last changed at 12:05 UTC.",
+        far: "On Mar 2 at 7:40 AM: 7 proved, 1 refuted and 4 still open. The numbers last changed on Mar 2 at 4:05 AM.",
+        url: "https://example.com/compost",
         timeout: "7 days",
       });
     } else if (kind === "advised") {

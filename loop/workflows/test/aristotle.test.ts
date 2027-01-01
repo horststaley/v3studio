@@ -74,6 +74,58 @@ describe("Aristotle's CLI, as the client reads it", () => {
     }),
   );
 
+  const HALF = { name: "q", outcome: "in_progress" };
+  const asks = (of: object) => ({ questions: [{ id: "q-1", content: "Why?", ...of }] });
+  const stopped = (of: object) => ({ endsAsking: 0, ...asks(of) });
+  it.live.each([
+    // What a watch finds of it, and so what there is to take a card back for.
+    ["works on", { hold: true }, "running", null],
+    ["asks as it works", { hold: true, ...asks({}) }, "asked", "asked"],
+    ["asks without saying that it waits", { hold: true, ...asks({ state: "" }) }, "asked", "asked"],
+    ["asks a question without an id", { hold: true, ...asks({ id: "" }) }, "asked", null],
+    ["stopped for an answer", stopped({}), "asked", "asked"],
+    ["stopped for an answer it takes no more", stopped({ state: "UNANSWERED" }), "asked", null],
+    ["stopped for a question without an id", stopped({ id: "" }), "asked", null],
+    ["ended with a property undecided", { endsAtLook: 1 }, "ended", "ended"],
+    ["ended, its properties unread", { endsAtLook: 1, unreadFor: 9 }, "running", null],
+    [
+      "paused",
+      { hold: true, pauses: [{ looks: 9, summary: "", properties: [HALF] }] },
+      "paused",
+      "paused",
+    ],
+  ] as const)("finds the news a watch would of a run that %s", ([, script, watched, news]) =>
+    Effect.gen(function* () {
+      const run = yield* started(
+        [{ result: { status: "COMPLETE", summary: "", properties: [HALF] }, ...script }],
+        { conversation: "new" },
+      );
+      const { config, project, task } = run;
+      const look = (handled: ReadonlyArray<string>) =>
+        aristotle.newsOf(config, project, task, undefined, handled);
+      expect(yield* look([])).toBe(news);
+      expect((yield* aristotle.watch(config, project, task, 1000)).state).toBe(watched);
+      expect(yield* look(["q-1"])).toBe(news === "asked" ? null : news);
+    }),
+  );
+
+  it.live(
+    "finds no news in the last run's end while a project that goes again still shows it",
+    () =>
+      Effect.gen(function* () {
+        const run = yield* continued(proved, { hold: true });
+        const { config, project, before } = run;
+        const look = aristotle.newsOf(config, project, project, before, []);
+        expect(yield* look).toBeNull();
+        // Ended, but not since `before`.
+        const over = { ...before, updated: "9999-01-01T00:00:00.000Z" };
+        const ended = yield* continued(proved, { ...proved, endsAtLook: 1 });
+        const at = (than: aristotle.Before) =>
+          aristotle.newsOf(ended.config, ended.project, ended.project, than, []);
+        expect([yield* at(over), yield* at(ended.before)]).toEqual([null, "ended"]);
+      }),
+  );
+
   it.live("tells a finished proof with a question open from one that waits for the answer", () =>
     Effect.gen(function* () {
       const kept = { name: "p", outcome: "proved" };

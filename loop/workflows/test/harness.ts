@@ -368,6 +368,8 @@ export interface FakeTask {
     readonly id: string;
     readonly content: string;
     readonly suggestions?: ReadonlyArray<string>;
+    /** What the CLI says of it while it has no answer, `PENDING` unless given. */
+    readonly state?: string;
   }>;
   /** After this many watches it goes on without the answers it still waits for. */
   readonly goesOnAfter?: number;

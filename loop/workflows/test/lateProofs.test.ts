@@ -224,6 +224,38 @@ describe("the card that asks whether to wait on for a proof", () => {
     expect(merge(ended).title).toContain("still running");
   });
 
+  it("goes away once, as the proof ends with a question it takes no answer to", async () => {
+    const ended = await runTicket(
+      scenario({ task: long({ questions: QUESTIONS, closed: true, endsAtLook: 4 }) }),
+    );
+    counted(ended);
+    expect(lateCards(ended)).toEqual(["The proof finished"]);
+  });
+
+  it("stays over a proof that stopped halfway with its questions closed", async () => {
+    const ended = await runTicket(
+      scenario({
+        // The watch finds no end in it either, so a card taken back would only come again.
+        task: long({
+          questions: QUESTIONS,
+          endsAsking: 0,
+          closes: true,
+          closed: true,
+          result: { status: "COMPLETE", summary: "", properties: HALF },
+        }),
+        aristotle: { conversation: "new" },
+        answer: async (name, world) => {
+          if (!LATE.test(name)) return undefined;
+          const seen = looksAt(world);
+          await once(() => looksAt(world) >= seen + 3);
+          return WITHOUT;
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(lateCards(ended)).toEqual([WITHOUT]);
+  });
+
   it("stays while Aristotle can't be read, however long and whatever the error", async () => {
     const ended = await runTicket(
       scenario({
@@ -278,11 +310,15 @@ describe("the card that asks whether to wait on for a proof", () => {
     const late = ended.world.answered.find(({ name }) => LATE.test(name))!.request as {
       readonly title: string;
       readonly data: { readonly body: string };
+      readonly links: ReadonlyArray<unknown>;
     };
+    expect(late.links).toEqual([
+      { label: "The run on Aristotle", url: "https://aristotle.test/p-1" },
+    ]);
     expect(late.title).toMatch(/^Aristotle hasn't finished \S+'s proof in 1 second\. Wait on\?$/);
     expect(late.data.body.split("\n\n")).toEqual([
       expect.stringMatching(
-        /^By \d{4}-\d\d-\d\d, \d\d:\d\d UTC: 1 proved, 0 refuted and 2 still open\. The numbers last changed at .*\d\d:\d\d UTC\.$/,
+        /^On [A-Z][a-z]{2} \d+ at \d+:\d\d [AP]M \S+: 1 proved, 0 refuted and 2 still open\. The numbers last changed on [A-Z][a-z]{2} \d+ at \d+:\d\d [AP]M \S+\.$/,
       ),
       "The numbers can stand still for hours and then jump.",
       "This card goes away once the proof finishes, pauses or asks something.",
@@ -348,13 +384,17 @@ describe("a restart while that card is open", () => {
       NodeFS.cpSync(NodePath.join(here, "lib"), NodePath.join(before, "lib"), { recursive: true });
       NodeFS.copyFileSync(NodePath.join(here, "ticket.ts"), NodePath.join(before, "ticket.ts"));
       for (const [file, now, then] of [
-        // It only asked, and its card said nothing.
+        // As before the looks: it only asked, and its card said nothing.
         [
           "proving.ts",
           "  const [on, end] = yield* Effect.all(\n    [\n      ask,",
           "  if (Date.now() > 0) return (yield* ask) ?? false;\n  const [on, end] = yield* Effect.all(\n    [\n      ask,",
         ],
-        ["cards.ts", 'asked.far ?? "How far it is couldn\'t be read.",', '"",'],
+        [
+          "cards.ts",
+          "        body: [\n          asked.far ??",
+          '        body: "", was: [\n          asked.far ??',
+        ],
       ] as const) {
         const path = NodePath.join(before, "lib", file);
         const source = NodeFS.readFileSync(path, "utf8");
@@ -369,6 +409,9 @@ describe("a restart while that card is open", () => {
       );
       counted(ended);
       expect(lateCards(ended)).toEqual(["The proof finished"]);
+      // It stayed up as it was asked.
+      const { request } = ended.steps.find(({ name }) => LATE.test(name))!;
+      expect(request).toMatchObject({ data: { body: "" } });
     } finally {
       NodeFS.rmSync(before, { recursive: true, force: true });
     }

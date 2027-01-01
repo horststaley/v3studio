@@ -513,12 +513,13 @@ if (command === "show") {
   // Once ended, only a conversation project that completed still gives its questions, and then
   // without its properties. Any other end reads as if nothing had been asked.
   const { conversation } = state.projects.find((each) => each.id === task.project);
+  const over = task.ended && task.again !== true;
   const asksOn =
     conversation && ["COMPLETE", "COMPLETE_WITH_ERRORS"].includes(task.script.result?.status);
   const ask = () => {
     print({
       project_id: task.project,
-      task: endsAsking
+      task: over
         ? taskJson(task, task.script.result.status)
         : waits(task)
           ? waitingJson(task)
@@ -527,14 +528,14 @@ if (command === "show") {
         question_id: question.id,
         content: question.content,
         suggestions: question.suggestions ?? [],
-        state: "PENDING",
+        state: over && task.script.closes === true ? "UNANSWERED" : (question.state ?? "PENDING"),
       })),
     });
     process.exit(10);
   };
   // It asks only as the first watch's time runs out.
   const late = task.script.asksLate === true && task.watches === 1;
-  if (open.length > 0 && (!endsAsking || asksOn) && !late) ask();
+  if (open.length > 0 && (!over || asksOn) && !late) ask();
   if (task.watches === task.script.signedOutAt) {
     // The login is gone.
     process.stderr.write("Not signed in\n");
@@ -620,7 +621,7 @@ if (command === "questions" && !args.includes("--answer")) {
               ? "IGNORED"
               : task.ended && (!project.conversation || task.script.closes === true)
                 ? "UNANSWERED"
-                : "PENDING",
+                : (question.state ?? "PENDING"),
       })),
     ),
   });

@@ -667,6 +667,7 @@ export const proofLate = (
     readonly waited: string;
     /** How far it is, where Aristotle gave its numbers. */
     readonly far: string | undefined;
+    readonly url: string | null;
     readonly timeout: Duration.Input;
   },
   label?: AskLabel,
@@ -706,6 +707,7 @@ export const proofLate = (
           `This card goes away once the ${NOUN[asked.purpose]} finishes, pauses or asks something.`,
         ].join("\n"),
       },
+      ...(asked.url === null ? {} : { links: [{ label: "The run on Aristotle", url: asked.url }] }),
       timeout: asked.timeout,
     }),
     waitsOn,

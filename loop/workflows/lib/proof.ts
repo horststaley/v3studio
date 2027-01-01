@@ -855,17 +855,35 @@ const lasting = (ms: number) => {
 };
 
 /**
+ * An ISO time with its day, as "on Jan 1 at 7:40 AM" in the project's `zone`. Without one it is the
+ * server's own, which is then named, as is UTC: the owner's clock may show another time.
+ */
+const dayTime = (iso: string, zone: string | undefined) => {
+  const say = (options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat("en-US", { timeZone: zone, ...options })
+      .format(Date.parse(iso))
+      .replaceAll("\u202f", " ");
+  const named = zone === undefined || /^(Etc\/)?UTC$/i.test(zone);
+  return `on ${say({ month: "short", day: "numeric" })} at ${say({
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+    ...(named ? { timeZoneName: "short" } : {}),
+  })}`;
+};
+
+/**
  * How far a run under way was when the loop last looked, as the card that asks whether to wait on
  * says it: undefined where Aristotle gave no numbers.
  */
-export const farNow = (progress: ProofProgress | undefined) => {
+export const farNow = (progress: ProofProgress | undefined, zone: string | undefined) => {
   if (progress === undefined) return undefined;
   const { proved, refuted, unresolved, open, earlier, changed, at } = progress;
-  // With its day: the card can stay open for days.
-  const when = clock(at, "");
+  // With its day: the card stays as it was asked, and can be read days later.
+  const when = `O${dayTime(at, zone).slice(1)}`;
   return proved + refuted + unresolved + open === 0
-    ? `By ${when}, Aristotle listed no property of this run yet.`
-    : `${farAs(`By ${when}`, proved, refuted, unresolved + open, earlier)}${changed === null ? "" : ` The numbers last changed at ${clock(changed, at)}.`}`;
+    ? `${when}, Aristotle listed no property of this run yet.`
+    : `${farAs(when, proved, refuted, unresolved + open, earlier)}${changed === null ? "" : ` The numbers last changed ${dayTime(changed, zone)}.`}`;
 };
 
 /** The wait's row while it runs: how far the proof was when the run last looked. */
