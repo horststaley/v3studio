@@ -855,13 +855,17 @@ const timed = Effect.fn("timed")(function* (
 /**
  * Looks at a paused proof until there is news of it, only reading. With `card`, the owner's open
  * question about it, that's also the question's end, and a proof that went on takes it back. Without
- * one, it's also credits where there were none, as the owner can then continue it, and a look that
- * Aristotle doesn't answer: the next watch tells an error that lasts, such as a login that is gone.
+ * one, it's also credits where there were none, as the owner can then continue it, and an error that
+ * lasts, such as a login that is gone, which the next watch tells.
  */
 const pauseOver = Effect.fn("pauseOver")(function* (
   ctx: Proving,
   sent: Sent,
-  paused: { readonly updated: string | null; readonly credits: typeof CreditsLeft.Type },
+  paused: {
+    readonly updated: string | null;
+    readonly why: aristotle.Pause;
+    readonly credits: typeof CreditsLeft.Type;
+  },
   card?: { readonly run: string; readonly name: string },
 ) {
   yield* onPage(sent.url);
@@ -886,9 +890,10 @@ const pauseOver = Effect.fn("pauseOver")(function* (
       if (took === "withdrawn") return "went on" as const;
     } else if (card === undefined && went === null) {
       return "unsaid" as const;
-    } else if (card === undefined && credits === "none") {
+    } else if (card === undefined && paused.why !== "budget" && credits !== "some") {
+      const none = credits === "none";
       credits = (yield* aristotle.creditsLeft(ctx.config)) ?? credits;
-      if (credits === "some") return "came" as const;
+      if (none && credits === "some") return "came" as const;
     }
   }
 });
@@ -1350,11 +1355,6 @@ const runs = Effect.fn("runs")(function* (
   // Whether this wait already ran past its time once for a look after a question.
   let looked = false;
   let asked = 0;
-  // The pause the owner said to wait through, until that's over: when the proof last changed, and
-  // the credits their card told of.
-  let waitsThrough:
-    | { readonly updated: string | null; readonly credits: typeof CreditsLeft.Type }
-    | undefined;
   const quietMs = Duration.toMillis(pause(QUIET));
   const quiet = (name: string) =>
     sleep(name, pause(QUIET), {
@@ -1408,12 +1408,8 @@ const runs = Effect.fn("runs")(function* (
     if (watched.state === "paused" && !stale) {
       // None of this counts as waiting for the proof: it does nothing until the owner continues it.
       const { updated, url } = watched.result;
-      const now = { updated, credits: watched.credits };
-      const over = (
-        stepName: string,
-        was: typeof now,
-        card?: { readonly run: string; readonly name: string },
-      ) =>
+      const was = { updated, why: watched.why, credits: watched.credits };
+      const over = (stepName: string, card?: { readonly run: string; readonly name: string }) =>
         step(
           stepName,
           {
@@ -1426,13 +1422,6 @@ const runs = Effect.fn("runs")(function* (
           },
           pauseOver(ctx, sent, was, card),
         );
-      if (waitsThrough !== undefined && !aristotle.newer(updated, waitsThrough.updated)) {
-        // Credits that came since the card are news too.
-        const none = waitsThrough.credits === "none";
-        const end = yield* over(name(`paused/${watch}/wait`), none ? waitsThrough : now);
-        if (end !== "unsaid") waitsThrough = undefined;
-        continue;
-      }
       const card = { run: ctx.runId, name: name(`paused/${watch}`) };
       const [said, end] = yield* Effect.all(
         [
@@ -1456,11 +1445,11 @@ const runs = Effect.fn("runs")(function* (
             },
             { title: "Asks you about the paused run", ...inProof },
           ),
-          over(`${card.name}/look`, now, card),
+          over(`${card.name}/look`, card),
         ],
         { concurrency: "unbounded" },
       );
-      if (said === "wait") waitsThrough = now;
+      if (said === "wait") yield* over(`${card.name}/wait`);
       if (said === "wait" || (said === undefined && end === "went on")) continue;
       if (watched.unread === true) return { kind: "left", sent, paused: true } satisfies Came;
     }
@@ -1623,9 +1612,14 @@ const runs = Effect.fn("runs")(function* (
                   }),
                 ),
         );
-        if (went === "ended" || went === "paused") {
+        if (went === "paused") {
           // Nobody answered it, so it's answered anew if the proof still asks once it goes on.
-          if (went === "paused") handled.delete(open.id);
+          handled.delete(open.id);
+          // The next watch tells the owner of the pause, also where the wait has just run out.
+          waited = Math.min(waited, Math.max(0, waitMs - quietMs));
+          break;
+        }
+        if (went === "ended") {
           // The next watch takes its result, also where the wait has just run out.
           waited = 0;
           break;

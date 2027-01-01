@@ -189,12 +189,13 @@ const end = (s, task) => {
 };
 
 /**
- * The pause `task` is in at this look at it, its next one from the first look on. After its `looks`
+ * The pause `task` is in at this look at it, after so many `watches`: its next one from the first
+ * look on, or the first after `pausesAfter` of them. After its `looks`
  * its owner continued it, and this look finds it at work.
  */
-const pausedNow = (s, task) => {
+const pausedNow = (s, task, watches) => {
   const pause = task.script.pauses?.[task.pausesOver ?? 0];
-  if (pause === undefined) return undefined;
+  if (pause === undefined || watches < (task.script.pausesAfter ?? 0)) return undefined;
   if (task.pausedLooks === undefined) {
     task.pausedLooks = 0;
     task.updated = now();
@@ -431,7 +432,7 @@ if (command === "show" && !args.includes("--non-interactive")) {
   if (state.looks === "limited") process.exit(6);
   const task = taskById(state, option("--task"));
   const project = state.projects.find((each) => each.id === task.project);
-  const pause = pausedNow(state, task);
+  const pause = pausedNow(state, task, task.watches);
   if (endedAsking(task)) end(state, task);
   write(state);
   const limit = Number(option("--limit") ?? 0);
@@ -479,7 +480,7 @@ if (command === "show") {
     const asked = { id: `new-${task.watches}`, content: `Question ${task.watches}?` };
     task.script.questions = [...(task.script.questions ?? []), asked];
   }
-  const pause = pausedNow(state, task);
+  const pause = pausedNow(state, task, task.watches - 1);
   if (pause !== undefined) {
     write(state);
     const project = state.projects.find((each) => each.id === task.project);

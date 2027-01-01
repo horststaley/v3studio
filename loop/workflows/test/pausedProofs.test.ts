@@ -79,7 +79,9 @@ const scenario = ({
                 context: [],
                 properties: ["ring_push never writes past the end of data."],
               }
-            : reviews(world, turn, "approve"),
+            : turn.step.startsWith("proof/1/answer/")
+              ? { decision: "answer", answer: "Refuse it.", why: "The ticket says so." }
+              : reviews(world, turn, "approve"),
     answer: (name, world, ticket) => {
       const own = answer?.(name, world, ticket);
       if (own !== undefined) return own;
@@ -311,6 +313,7 @@ describe("a proof Aristotle pauses", () => {
     ["without saying why", "", [1000, 0, 0, 50]],
     ["whose credits came right after the card", NO_CREDITS, [1000, 0, 50]],
     ["whose balance wasn't read right after it", NO_CREDITS, [1000, 0, "unread", 50]],
+    ["whose balance wasn't read for the card", NO_CREDITS, [1000, "unread", 0, 50]],
   ] as const)(
     "asks again about a pause %s, once there are credits to continue it with",
     async (_, summary, credits) => {
@@ -340,12 +343,15 @@ describe("a proof Aristotle pauses", () => {
   it("waits on through looks Aristotle doesn't answer, without asking again", async () => {
     const ended = await runTicket(
       scenario({
-        script: [pausing({ ...noCredits(8), exits: { 3: 3, 4: 3, 6: 6 } })],
+        script: [pausing({ ...noCredits(9), exits: { 2: 6, 3: 3, 4: 3, 5: 6, 6: 6, 8: 6 } })],
+        // None of them counts against it, or the run would ask whether to wait on.
+        prove: { wait: "2 seconds" },
         answer: (name) => (PAUSED.test(name) ? WAIT : undefined),
       }),
     );
     expect(ended.run.status).toBe("completed");
     expect(pauseCards(ended)).toHaveLength(1);
+    expect(ended.steps.filter((step) => step.name.includes("/late/"))).toEqual([]);
     expect(card(ended.world, `merge/${H1}`).title).toContain("Aristotle: 3 proved.");
     onlyLooked(ended.world);
   });
@@ -360,6 +366,38 @@ describe("a proof Aristotle pauses", () => {
     );
     expect(ended.run.status).toBe("paused");
     expect(ended.run.detail).toContain("Not signed in");
+  });
+
+  it("sends no answer to a run that paused, keeps the time it took, and answers anew later", async () => {
+    const ended = await runTicket(
+      scenario({
+        script: [
+          {
+            ...pausing(noCredits(4)),
+            questions: [{ id: "q-1", content: "Overwrite or refuse?" }],
+            asksLate: true,
+            pausesAfter: 1,
+            hold: true,
+          },
+        ],
+        prove: { wait: "6 seconds", watch: "2 seconds" },
+        answer: (name) =>
+          PAUSED.test(name) ? WAIT : name.includes("/late/") ? "Go on without it" : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(pauseCards(ended)).toHaveLength(1);
+    const results = (name: RegExp) =>
+      ended.steps.filter((step) => name.test(step.name)).map(({ result }) => result);
+    expect(results(/\/reply\/\d+$/)).toEqual(["paused", "answered"]);
+    expect(task(ended.world)!.answers).toEqual({ "q-1": "Refuse it." });
+    // All it worked before it asked whether to wait on, which the 2 seconds before the pause are in.
+    const worked = results(/\/watch\/\d+$/)
+      .map((result) => result as { state: string; waited: number })
+      .filter(({ state }) => state !== "paused")
+      .reduce((sum, { waited }) => sum + waited, 0);
+    expect(worked).toBeLessThan(7500);
+    expect(card(ended.world, `merge/${H1}`).title).toContain("still running");
   });
 
   it("doesn't count the pause against the wait for a proof", async () => {

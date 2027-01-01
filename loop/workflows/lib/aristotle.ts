@@ -909,21 +909,20 @@ const questionText = (question: unknown) => cut(scrub(text(field(question, "cont
  * The task as it stands, with its latest `events`, waiting for nothing; undefined when the CLI
  * doesn't give it.
  */
-const look = async (
+const shown = (
   config: AristotleConfig,
   project: string,
   task: string | null,
   signal: AbortSignal,
   events = 0,
 ) =>
-  json(
-    await exec(
-      config,
-      ["show", project, ...taskArgs(task), "--json", "--limit", String(events)],
-      LOOK_MS,
-      signal,
-    ),
+  exec(
+    config,
+    ["show", project, ...taskArgs(task), "--json", "--limit", String(events)],
+    LOOK_MS,
+    signal,
   );
+const look = async (...asked: Parameters<typeof shown>) => json(await shown(...asked));
 
 /**
  * Those of a conversation project's `listed` properties that its latest prompt stated or reopened:
@@ -1135,7 +1134,8 @@ export const watch = (
 
 /**
  * Whether a task Aristotle paused, last changed at `updated`, went on since, also where it has
- * paused again; null when Aristotle doesn't say. It only reads.
+ * paused again. An error that passes, such as a rate limit, reads as still paused; null is for a
+ * lasting one, such as a login or a project that is gone. It only reads.
  */
 export const wentOn = (
   config: AristotleConfig,
@@ -1144,10 +1144,12 @@ export const wentOn = (
   updated: string | null,
 ) =>
   attempt(async (signal) => {
-    const now = field(await look(config, project, task, signal), "task");
+    const exit = await shown(config, project, task, signal);
+    const now = field(json(exit), "task");
     const status = text(field(now, "status"));
     if (status === "PAUSED") return newer(text(field(now, "last_updated_at")) || null, updated);
-    return WORKING.has(status) || ENDED.has(status) ? true : null;
+    if (WORKING.has(status) || ENDED.has(status)) return true;
+    return exit.code !== 4 && LOOK_AGAIN.includes(exit.code) ? false : null;
   }).pipe(Effect.orElseSucceed(() => null));
 
 /**

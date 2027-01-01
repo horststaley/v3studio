@@ -337,8 +337,7 @@ export const CreditsLeft = Schema.NullOr(Schema.Literals(["some", "none"]));
 
 /**
  * What ended a look at a paused proof: it `went on`, credits `came` where there were none, the
- * owner's card about it was `answered` or ran out, or, without a card, Aristotle left its state
- * `unsaid`.
+ * owner's card about it was `answered` or ran out, or, without a card, its state stays `unsaid`.
  */
 export const PauseOver = Schema.Literals(["went on", "came", "answered", "unsaid"]);
 

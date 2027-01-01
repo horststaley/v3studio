@@ -415,6 +415,8 @@ export interface FakeTask {
     readonly exits?: Readonly<Record<number, number>>;
     readonly properties: ReadonlyArray<FakeProperty>;
   }>;
+  /** How many watches come before the first of them; none unless set. */
+  readonly pausesAfter?: number;
   /** The properties its project holds from each watch on, the first watch's first. */
   readonly progress?: ReadonlyArray<ReadonlyArray<FakeProperty>>;
   readonly result?: {
