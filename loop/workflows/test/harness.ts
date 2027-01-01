@@ -294,8 +294,26 @@ export interface Scenario {
     readonly conversation?: "new" | "move";
     /** An older server, which starts a continue's task without its folder (exit 3). */
     readonly oldServer?: boolean;
-    /** A lookup by name is rate limited (exit 6). */
+    /** A lookup by name is rate limited (exit 6), or refused by a proxy (exit 4). */
     readonly lookupLimited?: boolean;
+    readonly lookupBlocked?: boolean;
+    /** A project shows by its name only from this lookup on. */
+    readonly showsAtLookup?: number;
+    /** So many first submits never arrive, and their replies are lost (exit 7). */
+    readonly dropSubmits?: number;
+    /** A submit's project keeps the name Aristotle gave it, as when the CLI is cut off. */
+    readonly unnamed?: boolean;
+    /**
+     * So many first sends are refused for credits (exit 6), the organization's or the `member`'s
+     * budget; `again` once the CLI had sent the request a second time.
+     */
+    readonly outOfCredits?: {
+      readonly sends: number;
+      readonly scope?: "member";
+      readonly again?: boolean;
+    };
+    /** What `balance` says: none left, as a number or to an account that may not see it, or nothing. */
+    readonly credits?: "none" | "restricted" | "unread";
     /** The last proof's project is gone by the time of a continue (exit 4). */
     readonly goneProject?: boolean;
     /** No uploaded file reads back, as if none arrived. */
@@ -309,7 +327,7 @@ export interface Scenario {
     readonly dryRunRefused?: boolean;
     /** Every send is refused before anything runs, for this reason (exit 6). */
     readonly refusesSends?: string;
-    /** ...once this many went in. */
+    /** ...once this many went in, here and for `outOfCredits`. */
     readonly refusesAfter?: number;
     /** A conversation project's first watch after a continue still shows its last run. */
     readonly staleFirstWatch?: boolean;
@@ -402,6 +420,8 @@ export interface FakeTask {
     readonly status: string;
     readonly summary: string;
     readonly properties: ReadonlyArray<FakeProperty>;
+    /** Whose credits a `PAUSED` one ran out of. */
+    readonly scope?: "organization" | "member";
   };
 }
 
@@ -894,6 +914,8 @@ export interface Ended {
   readonly steps: ReadonlyArray<WorkflowStep>;
   /** What the run touched, and which steps did. */
   readonly references: ReadonlyArray<WorkflowRunReference>;
+  /** What each run kept of its proofs for the project's dispatcher. */
+  readonly proofs: ReadonlyArray<unknown>;
 }
 
 // The words settingsWords.test.ts keeps off the loop's settings page.
@@ -931,7 +953,7 @@ export const ENDED: ReadonlyArray<WorkflowRun["status"]> = [
   "paused",
 ];
 const QUESTION =
-  /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}|stuck\/\d+|unsettled\/\d+|unchanged\/\d+|refused\/\d+\/\d+|(proof\/\d+|spec)\/(ask(\/\d+)?|lost|late\/\d+|owner\/\d+|look(\/\d+)?(\/again\/\d+)?\/late))$/;
+  /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}|stuck\/\d+|unsettled\/\d+|unchanged\/\d+|refused\/\d+\/\d+|(proof\/\d+|spec)\/(ask(\/\d+)?|lost|absent(\/\d+)?|late\/\d+|owner\/\d+|look(\/\d+)?(\/again\/\d+)?\/late))$/;
 
 let lifetimes = 0;
 
@@ -1307,7 +1329,8 @@ export const runTicket = async (scenario: Scenario) => {
             };
             world.news = queue.map(({ event }) => event);
           }
-          return { run, steps: read.steps, references: read.references } as Ended;
+          const proofs = (yield* workflows.stored("loop/proofs/")).map(({ value }) => value);
+          return { run, steps: read.steps, references: read.references, proofs } as Ended;
         }
         const name = run.detail!;
         yield* tell(runId, name);

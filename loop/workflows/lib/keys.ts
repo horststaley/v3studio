@@ -59,6 +59,14 @@ export const proofStarts = (runId: string) => `loop/proof-starts/${runId}/`;
 export const proofLooks = (runId: string) => `loop/proof-looks/${runId}/`;
 
 /**
+ * What the runs of V3 Studio project `projectId` keep of their proofs, by run, for its dispatcher
+ * to read. Kept once a run ended, as the dispatcher asks about those too.
+ */
+export const proofRecords = (projectId: string) => `loop/proofs/${projectId}/`;
+export const proofRecordsOf = (projectId: string, runId: string) =>
+  `${proofRecords(projectId)}${runId}/`;
+
+/**
  * The pool the proofs in one Aristotle project take turns in, whatever ticket each is for. The apps
  * tell by its start what a run waits for (`PROOF_TURNS` in the contracts).
  */

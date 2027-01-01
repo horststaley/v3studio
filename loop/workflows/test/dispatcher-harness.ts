@@ -29,6 +29,7 @@ import { loadDefinitions } from "../../../apps/server/src/workflows/WorkflowRunt
 import { WorkflowProjects } from "../../../apps/server/src/workflows/WorkflowProjects.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import * as WorkflowSettings from "../../../apps/server/src/workflows/WorkflowSettings.ts";
+import type { AristotleConfig } from "../lib/aristotle.ts";
 import type { GitHubConfig } from "../lib/github.ts";
 import { issue as sample, MIGRATIONS, REPO } from "./harness.ts";
 
@@ -136,6 +137,8 @@ export const world = (
     readonly refused?: ReadonlySet<string>;
     /** The GitHub the project's repo, `REPO`, is on; none answers by default. */
     readonly github?: GitHubConfig;
+    /** Aristotle's CLI and login; none by default. */
+    readonly aristotle?: AristotleConfig;
     /** The warden's port; none answers by default. */
     readonly warden?: number;
     /** The workflow whose runs the watcher takes for the tickets'. */
@@ -171,6 +174,7 @@ export const world = (
       NodePath.join(folder, "projects.json"),
       JSON.stringify({
         warden: { port: options.warden ?? 1 },
+        aristotle: options.aristotle,
         github: options.github ?? {
           api: "http://127.0.0.1:1",
           app: { client_id: "Iv-test", private_key: "none.pem", installation: 1 },

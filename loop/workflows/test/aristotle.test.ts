@@ -4,17 +4,20 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 
 import "./globals.ts";
 import * as aristotle from "../lib/aristotle.ts";
 import { type FakeTask, installAristotle } from "./harness.ts";
 
+const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
+
 const proved: FakeTask = {
   result: { status: "COMPLETE", summary: "", properties: [{ name: "p", outcome: "proved" }] },
 };
 
-/** The fake with `script`, and one project it started from `src/a.c`, gone after the test. */
-const started = Effect.fn("started")(function* (
+/** The fake with `script`, gone after the test, and what came of sending it `src/a.c`. */
+const sending = Effect.fn("sending")(function* (
   script: ReadonlyArray<FakeTask>,
   options: Omit<Parameters<typeof installAristotle>[1], "script"> = {},
 ) {
@@ -31,8 +34,14 @@ const started = Effect.fn("started")(function* (
     prompt: "Prove it.",
     name: "loop test",
   });
+  return { config: fake.config, sent, upload, read: fake.read };
+});
+
+/** The same, where it started. */
+const started = Effect.fn("started")(function* (...args: Parameters<typeof sending>) {
+  const { sent, ...run } = yield* sending(...args);
   if (sent.state !== "started") return yield* Effect.die(`The fake didn't start: ${sent.state}`);
-  return { config: fake.config, project: sent.project, task: sent.task, upload, read: fake.read };
+  return { ...run, project: sent.project, task: sent.task };
 });
 
 /** Two proofs in one conversation project: the first at its end, and the second sent. */
@@ -368,6 +377,71 @@ describe("Aristotle's CLI, as the client reads it", () => {
     Effect.gen(function* () {
       const run = yield* started([proved], { lookupLimited: true });
       expect(yield* aristotle.findByName(run.config, "loop test")).toEqual({ state: "unknown" });
+    }),
+  );
+
+  it.live("reads a refusal for credits as one, however the account's CLI gives it", () =>
+    Effect.gen(function* () {
+      for (const conversation of [undefined, "new"] as const) {
+        for (const scope of [undefined, "member"] as const) {
+          const { sent, read } = yield* sending([], {
+            outOfCredits: { sends: 1, ...(scope === undefined ? {} : { scope }) },
+            ...(conversation === undefined ? {} : { conversation }),
+          });
+          expect(sent).toMatchObject({ state: "refused", short: scope ?? "organization" });
+          expect(read()!.projects).toEqual([]);
+        }
+      }
+    }),
+  );
+
+  it.live("can't tell from a refusal for credits that followed a try which may have gone in", () =>
+    Effect.gen(function* () {
+      const { sent } = yield* sending([], {
+        outOfCredits: { sends: 1, again: true },
+        conversation: "new",
+      });
+      expect(sent).toMatchObject({ state: "unknown", said: expect.stringContaining("credits") });
+    }),
+  );
+
+  it.live("tells a project Aristotle doesn't have from a look that got no answer", () =>
+    Effect.gen(function* () {
+      const since = yield* nowIso;
+      const find = (options: Parameters<typeof sending>[1], from: string | undefined = since) =>
+        Effect.gen(function* () {
+          const { config, sent } = yield* sending([proved], options);
+          expect(sent).toMatchObject({ state: "unknown" });
+          return yield* aristotle.findByName(config, "loop test", from);
+        });
+      const other = { id: "p-old", name: "An older one", files: {} };
+      const lost = { dropSubmits: 1, projects: [other] };
+      expect(yield* find(lost)).toEqual({ state: "absent" });
+      expect(yield* find({ ...lost, credits: "none" })).toEqual({
+        state: "absent",
+        short: "organization",
+      });
+      expect(yield* find({ ...lost, lookupLimited: true })).toEqual({ state: "unknown" });
+      // A proxy refuses with the exit a missing project has.
+      expect(yield* find({ ...lost, lookupBlocked: true })).toEqual({ state: "unknown" });
+      // Made, but cut off before it got its name.
+      expect(yield* find({ loseSubmit: true, unnamed: true })).toEqual({ state: "unknown" });
+      const { config } = yield* sending([], lost);
+      expect(yield* aristotle.findByName(config, "loop test")).toEqual({ state: "unknown" });
+    }),
+  );
+
+  it.live("says whether credits are left, and nothing where the CLI doesn't", () =>
+    Effect.gen(function* () {
+      for (const [credits, left] of [
+        [undefined, "yes"],
+        ["none", "no"],
+        ["restricted", "no"],
+        ["unread", "unknown"],
+      ] as const) {
+        const { config } = yield* sending([proved], credits === undefined ? {} : { credits });
+        expect(yield* aristotle.credits(config)).toBe(left);
+      }
     }),
   );
 

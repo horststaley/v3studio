@@ -277,6 +277,9 @@ export const SpecResults = Schema.Struct({
 });
 export type SpecResults = typeof SpecResults.Type;
 
+/** Whose credits ran out: the organization's, or its member's own monthly budget. */
+const Short = Schema.Literals(["organization", "member"]);
+
 /** A proof's start: its project and task, or why it didn't start, or that the CLI can't say. */
 export const ProofStarted = Schema.Union([
   Schema.Struct({
@@ -291,10 +294,22 @@ export const ProofStarted = Schema.Union([
       Schema.Struct({ kind: Schema.Literal("older"), why: Schema.String }),
     ]),
   }),
-  Schema.Struct({ state: Schema.Literal("unknown") }),
+  /** `said` is the first line of what the CLI said of a send that failed, in both of these. */
+  Schema.Struct({ state: Schema.Literal("unknown"), said: Schema.optional(Schema.String) }),
+  /** Aristotle answered, and has no such project, so it didn't start. */
+  Schema.Struct({
+    state: Schema.Literal("absent"),
+    said: Schema.optional(Schema.String),
+    short: Schema.optional(Short),
+  }),
   /** Nothing sent: the project the settings name changed since the run looked at it. */
   Schema.Struct({ state: Schema.Literal("changed") }),
-  Schema.Struct({ state: Schema.Literal("refused"), why: Schema.String }),
+  Schema.Struct({
+    state: Schema.Literal("refused"),
+    why: Schema.String,
+    /** Set when it was for want of credits; absent from a start before that was told apart. */
+    short: Schema.optional(Short),
+  }),
 ]);
 
 /**
@@ -373,6 +388,45 @@ export const ProofChecked = Schema.Union([
   Schema.Struct({ state: Schema.Literal("ok"), bytes: Schema.Number }),
   Schema.Struct({ state: Schema.Literal("refused"), problems: Schema.Array(Schema.String) }),
 ]);
+
+/**
+ * One proof as its run keeps it for the project's dispatcher: `sending` until it is known whether
+ * it started, then `never` or `started`, and at last `ended`. `other` ran without the head's files,
+ * and in what `lost` found, another ticket's can't be told apart.
+ */
+export const ProofRecord = Schema.Struct({
+  purpose: Schema.Literals(["proof", "spec"]),
+  ticket: Schema.String,
+  head: Schema.String,
+  files: Schema.Array(Schema.String),
+  state: Schema.Literals(["sending", "never", "started", "other", "lost", "ended"]),
+  /** Why it never started, or doesn't count; or what the CLI said of a send that failed. */
+  why: Schema.optional(Schema.String),
+  /** The step that sent it last, and when; absent from a proof sent before this was kept. */
+  sent: Schema.optional(Schema.Struct({ step: Schema.String, at: Schema.String })),
+  /** Where it is on Aristotle, and how the project it continues stood before it. */
+  on: Schema.optional(
+    Schema.Struct({
+      project: Schema.String,
+      task: Schema.NullOr(Schema.String),
+      url: Schema.NullOr(Schema.String),
+      before: Schema.optional(
+        Schema.Struct({
+          properties: Schema.Array(Schema.Struct({ id: Schema.String, mark: Schema.String })),
+          questions: Schema.NullOr(Schema.Array(Schema.String)),
+          updated: Schema.optional(Schema.NullOr(Schema.String)),
+        }),
+      ),
+    }),
+  ),
+  /** What it found; `uncounted` is why that isn't taken as of this head. */
+  result: Schema.optional(
+    Schema.Struct({ ...ProofResult.fields, uncounted: Schema.optional(Schema.String) }),
+  ),
+  /** When this last changed. */
+  at: Schema.String,
+});
+export type ProofRecord = typeof ProofRecord.Type;
 
 /** The threads a project's dispatcher runs made, and the one it last worked in. */
 export const DispatcherThreads = Schema.Struct({

@@ -85,6 +85,7 @@ const taskJson = (task, status) => ({
         ? task.script.result.summary
         : ""
       : (task.script.result?.summary ?? ""),
+  out_of_credits_scope: status === "PAUSED" ? (task.script.result.scope ?? null) : null,
 });
 /** The task's questions with no answer, less those it went on without. */
 const openOf = (task) =>
@@ -189,6 +190,20 @@ const end = (s, task) => {
 };
 
 const [command] = args;
+if (command === "balance") {
+  // `restricted`: an account that may not see the number still gets how its credits stand.
+  if (state.credits === "unread") {
+    process.stderr.write("ERROR - Credit balance unavailable: request failed\n");
+    process.exit(3);
+  }
+  const out = state.credits === "none" || state.credits === "restricted";
+  print({
+    status: state.credits === "restricted" ? "restricted" : "available",
+    balance: state.credits === "restricted" ? null : { credits: out ? 0 : 500 },
+    credit_status: state.credits === "restricted" ? "out_of_credits" : null,
+  });
+  process.exit(0);
+}
 if (command === "submit" && args.includes("--dry-run")) {
   if (state.dryRunRefused === true) {
     // Errors go to stderr; nothing goes to stdout.
@@ -207,6 +222,7 @@ if (command === "list") {
     state.projects.slice(from, from + size).map((project) => ({
       project_id: project.id,
       name: project.name,
+      created_at: project.created ?? "2026-01-01T00:00:00+00:00",
       last_updated: changedLast(project),
       read_only: project.readOnly === true,
       has_files: Object.keys(project.files).length > 0,
@@ -272,10 +288,43 @@ if (
   print({ outcome: "not_processed", error: state.refusesSends });
   process.exit(6);
 }
+const wanting = state.outOfCredits;
+if (
+  ["submit", "continue"].includes(command) &&
+  (wanting?.sends ?? 0) > 0 &&
+  ownTasks(state).length >= (state.refusesAfter ?? 0)
+) {
+  // Refused for credits. An account of conversation projects says so on stderr alone.
+  wanting.sends--;
+  write(state);
+  const why =
+    wanting.scope === "member"
+      ? "You reached your monthly credit budget. An organization admin can raise it, or you can try again once the month ends in UTC."
+      : "Your organization needs credits to start a run. An admin of Acme Orchard can buy credits at https://aristotle.test/settings/billing?organization=1.";
+  if (state.conversation === undefined) {
+    print({
+      outcome: "not_processed",
+      error: `${why} No run was started, so it is safe to submit it again.`,
+    });
+  } else {
+    if (wanting.again === true) process.stderr.write("Retrying in 1.2 s after a timeout\n");
+    process.stderr.write(`ERROR - ${why}\n`);
+  }
+  process.exit(6);
+}
+if (command === "submit" && (state.dropSubmits ?? 0) > 0) {
+  // It never arrived, which the CLI can't know.
+  state.dropSubmits--;
+  write(state);
+  print({ outcome: "unknown", error: "Aristotle closed the connection.\nIt may have started." });
+  process.exit(7);
+}
 if (command === "submit") {
   const project = {
     id: `p-${state.projects.length + 1}`,
-    name: option("--name"),
+    // A conversation project gets its name only after it is made, unless the CLI is cut off first.
+    name: state.unnamed === true ? "Ring buffer bounds" : option("--name"),
+    created: new Date().toISOString(),
     conversation: state.conversation === "new",
     files: filesOf(option("--project-dir")),
     tasks: [],
@@ -356,8 +405,17 @@ if (command === "tasks") {
 if (command === "show" && args[1] === "--json" && args[2] === "--") {
   // Rate limited, with nothing on stdout.
   if (state.lookupLimited === true) process.exit(6);
+  if (state.lookupBlocked === true) {
+    process.stderr.write("Error: request blocked by a proxy (403 Forbidden, via proxy.test)\n");
+    process.exit(4);
+  }
+  state.lookups = (state.lookups ?? 0) + 1;
+  write(state);
   const project = state.projects.find((each) => each.name === args[3]);
-  if (project === undefined) process.exit(4);
+  if (project === undefined || state.lookups < (state.showsAtLookup ?? 0)) {
+    process.stderr.write(`ERROR - No project is named '${args[3]}'.\n`);
+    process.exit(4);
+  }
   print({
     project_id: project.id,
     project: { project_id: project.id },

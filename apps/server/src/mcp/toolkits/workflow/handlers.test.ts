@@ -453,3 +453,69 @@ it.effect("a project's dispatcher reads, resumes and cancels its own project's r
     expect(done).toEqual(expected);
   }),
 );
+
+it.effect("gives a dispatcher its own project's proofs, by a run that names it", () =>
+  Effect.gen(function* () {
+    const OWN = "project:mcp-test";
+    const started: Array<unknown> = [];
+    const run = (runId: string, projectId: string): WorkflowRun => ({
+      ...makeRun(runId),
+      subject: { kind: "issue", key: runId, address: { projectId }, title: "", url: null },
+    });
+    const look: WorkflowRun = {
+      ...run("look", OWN),
+      subject: { kind: "thread", key: "t", address: { projectId: OWN }, title: "", url: null },
+      result: { text: "1 proof", credits: "no", proofs: [] },
+    };
+    const workflows = {
+      get: (runId: string) =>
+        Effect.succeed({
+          ...emptyRun,
+          run: [run("ticket", OWN), run("other", "project:another"), look].find(
+            (one) => one.runId === runId,
+          )!,
+        }),
+      start: (workflow: string, input: unknown, options?: { readonly subject?: unknown }) =>
+        Effect.sync(() => {
+          started.push([workflow, input, options?.subject]);
+          return { runId: "look", created: true };
+        }),
+      waitFor: () => Effect.succeed(look),
+    };
+    const dispatcher = handlersWith(workflows as Partial<Workflows.Workflows["Service"]>, {
+      client: undefined,
+      thread: {
+        threadId: ThreadId.make("thread-dispatcher"),
+        providerSessionId: "session-dispatcher",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        subagent: false,
+        workflowRole: "dispatcher",
+      },
+    });
+    const ask = (input: WorkflowCallInput) => call(input).pipe(Effect.provide(dispatcher));
+    const subject = expect.objectContaining({
+      address: { threadId: "thread-dispatcher", projectId: OWN },
+    });
+
+    expect(yield* ask({ action: "proofs" })).toEqual({ run: look });
+    expect(yield* ask({ action: "proofs", runId: "ticket" })).toEqual({ run: look });
+    const looks = [
+      ["loop-dispatcher-proofs", { projectId: OWN }, subject],
+      ["loop-dispatcher-proofs", { projectId: OWN, runId: "ticket" }, subject],
+    ];
+    expect(started).toEqual(looks);
+    // Another project's run, and a project named in the call, which no parameter takes.
+    expect(yield* ask({ action: "proofs", runId: "other" })).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining("not one of your project's"),
+    });
+    expect(started).toEqual(looks);
+    // Anyone else has the run itself.
+    expect(
+      yield* call({ action: "proofs" }).pipe(
+        Effect.provide(handlersWith(workflows as Partial<Workflows.Workflows["Service"]>)),
+      ),
+    ).toMatchObject({ code: "invalid_request" });
+    expect(started).toEqual(looks);
+  }),
+);

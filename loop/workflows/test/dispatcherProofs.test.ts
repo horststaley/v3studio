@@ -1,0 +1,310 @@
+// What a project's dispatcher reads of its proofs, from what its runs kept and the fake Aristotle:
+// no real run, key or credit.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import * as Effect from "effect/Effect";
+import { afterAll, describe, expect, it } from "vite-plus/test";
+
+import "./globals.ts";
+import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
+import * as aristotle from "../lib/aristotle.ts";
+import * as keys from "../lib/keys.ts";
+import type { ProofRecord } from "../lib/schemas.ts";
+import { world } from "./dispatcher-harness.ts";
+import { ARISTOTLE_KEY, type FakeTask, installAristotle } from "./harness.ts";
+
+const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-proofs-"));
+afterAll(() => NodeFS.rmSync(folder, { recursive: true, force: true }));
+let made = 0;
+
+const HEAD = "3f2a9c1".padEnd(40, "0");
+const record = (over: Partial<ProofRecord>): ProofRecord => ({
+  purpose: "proof",
+  ticket: "GEN-1901",
+  head: HEAD,
+  files: ["src/ring.c"],
+  state: "started",
+  at: "2026-12-20T10:00:00.000Z",
+  ...over,
+});
+
+const RESULT = {
+  status: "COMPLETE",
+  summary: "Assumes head starts below 8.",
+  properties: [
+    { name: "push_in_bounds", outcome: "proved", states: "push never writes past data." },
+    {
+      name: "pop_in_bounds",
+      outcome: "refuted",
+      states: "pop never reads past data.",
+      evidence_message: "tail = 8 reads data[8]",
+    },
+  ],
+};
+
+type Options = Omit<Parameters<typeof installAristotle>[1], "script">;
+
+/**
+ * What looks at the project's proofs give, one for each of `asked`. Each task of `script` is sent
+ * to the fake first, watched `watched` times, and `kept` makes the runs' records of where they are.
+ */
+const look = async (
+  kept: (
+    on: ReadonlyArray<NonNullable<ProofRecord["on"]>>,
+    /** Each one's properties as they read after its watch. */
+    marks: ReadonlyArray<ReadonlyArray<{ readonly id: string; readonly mark: string }>>,
+  ) => Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, ProofRecord>>>>>>,
+  asked: ReadonlyArray<{ readonly projectId?: string; readonly runId?: string }>,
+  script: ReadonlyArray<FakeTask> = [],
+  /** With `continues`, every task after the first goes into the first one's project. */
+  { continues = false, ...options }: Options & { readonly continues?: boolean } = {},
+) => {
+  const own = NodePath.join(folder, `${++made}`);
+  const upload = NodePath.join(own, "upload");
+  NodeFS.mkdirSync(NodePath.join(upload, "src"), { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(upload, "src", "ring.c"), "int a;\n");
+  const fake = installAristotle(own, { script, ...options });
+  const w = world({ runs: 2, wakes: 6 }, { aristotle: fake.config });
+  const read = await w.run(
+    Effect.gen(function* () {
+      const on: Array<NonNullable<ProofRecord["on"]>> = [];
+      const marks: Array<ReadonlyArray<{ readonly id: string; readonly mark: string }>> = [];
+      for (const [at] of script.entries()) {
+        const what = { folder: upload, prompt: "Prove it.", count: 1, name: `loop run-${at}` };
+        const sent =
+          continues && at > 0
+            ? yield* aristotle.continueProject(fake.config, on[0]!.project, what)
+            : yield* aristotle.submit(fake.config, what);
+        if (sent.state !== "started") return yield* Effect.die("The fake didn't start");
+        yield* aristotle.watch(fake.config, sent.project, sent.task, 300);
+        on.push({ project: sent.project, task: sent.task, url: sent.url });
+        marks.push((yield* aristotle.propertiesOf(fake.config, sent.project)) ?? []);
+      }
+      const before = fake.read()!.calls.length;
+      yield* w.migrate;
+      const runs = yield* w.serve(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          for (const [project, byRun] of Object.entries(kept(on, marks))) {
+            for (const [runId, records] of Object.entries(byRun)) {
+              yield* workflows.storeSet(keys.proofRecordsOf(project, runId), records as never);
+            }
+          }
+          yield* w.watch;
+          yield* w.restsAt("events/2");
+          return yield* Effect.forEach(asked, (payload, at) =>
+            Effect.gen(function* () {
+              const { runId } = yield* workflows.start(
+                "loop-dispatcher-proofs",
+                { projectId: "project-1", ...payload },
+                { idempotencyKey: `look/${at}/` },
+              );
+              yield* workflows
+                .waitFor(runId, (run) => run.endedAt !== null || run.status === "paused")
+                .pipe(Effect.timeout("30 seconds"));
+              return (yield* workflows.get(runId)).run;
+            }),
+          );
+        }),
+      );
+      return { runs, calls: fake.read()!.calls.slice(before) };
+    }),
+  );
+  // It starts, continues, answers and cancels nothing, and keeps the key to itself.
+  for (const call of read.calls) {
+    expect(["show", "properties", "questions", "balance"]).toContain(call[0]);
+    expect(call).not.toContain("--answer");
+  }
+  expect(JSON.stringify(read.runs)).not.toContain(ARISTOTLE_KEY);
+  return read.runs;
+};
+
+const given = (run: { readonly result: unknown } | undefined) =>
+  run!.result as {
+    readonly text: string;
+    readonly credits: string;
+    readonly proofs: ReadonlyArray<Record<string, unknown>>;
+  };
+
+describe("a dispatcher's look at its project's proofs", () => {
+  it("says how each stands now, by its record and by Aristotle, the last changed first", async () => {
+    const [run] = await look(
+      ([going, out, budget, done]) => ({
+        "project-1": {
+          "run-1": {
+            spec: record({ purpose: "spec", on: going! }),
+            "proof/1": record({ on: out!, at: "2026-12-20T09:00:00.000Z" }),
+            "proof/2": record({ on: budget!, at: "2026-12-20T08:00:00.000Z" }),
+            "proof/3": record({ on: done!, at: "2026-12-20T07:00:00.000Z" }),
+          },
+          "run-2": {
+            "proof/1": record({
+              state: "never",
+              why: "Aristotle had no credits left",
+              at: "2026-12-20T06:00:00.000Z",
+            }),
+            "proof/2": record({
+              state: "sending",
+              sent: { step: "proof/2/start", at: "2026-12-20T05:00:00.000Z" },
+              at: "2026-12-20T05:00:00.000Z",
+            }),
+          },
+        },
+      }),
+      [{}],
+      [
+        { hold: true, result: RESULT },
+        { result: { ...RESULT, status: "PAUSED", scope: "organization" } },
+        { result: { ...RESULT, status: "PAUSED", scope: "member" } },
+        { result: RESULT },
+      ],
+      { credits: "none" },
+    );
+    expect(run!.status).toBe("completed");
+    const { text, credits, proofs } = given(run);
+    expect(text).toBe("6 proofs. On Aristotle, no credits are left.");
+    expect(credits).toBe("no");
+    expect(proofs.map(({ runId, of, state, why }) => [runId, of, state, why])).toEqual([
+      ["run-1", "base branch", "going", undefined],
+      ["run-1", "pull request", "paused", "Aristotle ran out of credits"],
+      [
+        "run-1",
+        "pull request",
+        "paused",
+        "the loop's Aristotle login used up its monthly credit budget",
+      ],
+      ["run-1", "pull request", "ended", undefined],
+      ["run-2", "pull request", "never started", "Aristotle had no credits left"],
+      [
+        "run-2",
+        "pull request",
+        "not known",
+        "it was sent, but Aristotle hasn't shown whether it started",
+      ],
+    ]);
+    expect(proofs[3]).toMatchObject({ ended: "COMPLETE", found: "1 refuted, 1 proved" });
+    // In brief: the properties are for a look at one run.
+    expect(proofs[3]).not.toHaveProperty("properties");
+  });
+
+  it("gives one run's proofs whole, and another project's to nobody", async () => {
+    const mine = { on: undefined as ProofRecord["on"] };
+    const [own, other, elsewhere] = await look(
+      ([asks, done]) => {
+        mine.on = done!;
+        return {
+          "project-1": { "run-1": { "proof/1": record({ on: done! }) } },
+          "project-2": { "run-9": { "proof/1": record({ on: asks! }) } },
+        };
+      },
+      [{ runId: "run-1" }, { runId: "run-9" }, { projectId: "project-2" }],
+      [{ questions: [{ id: "q-1", content: "May head start at 8?" }] }, { result: RESULT }],
+    );
+    expect(given(own)).toEqual({
+      text: "1 proof. On Aristotle, credits are left.",
+      credits: "yes",
+      proofs: [
+        {
+          runId: "run-1",
+          ticket: "GEN-1901",
+          of: "pull request",
+          head: HEAD,
+          files: ["src/ring.c"],
+          state: "ended",
+          ended: "COMPLETE",
+          page: mine.on!.url,
+          found: "1 refuted, 1 proved",
+          summary: RESULT.summary,
+          properties: [
+            { name: "push_in_bounds", result: "proved", states: "push never writes past data." },
+            {
+              name: "pop_in_bounds",
+              result: "refuted",
+              states: "pop never reads past data.",
+              why: "tail = 8 reads data[8]",
+            },
+          ],
+          questions: [],
+        },
+      ],
+    });
+    expect(given(other)).toMatchObject({ proofs: [], text: expect.stringMatching(/^No proof/) });
+    // No dispatcher is on for that project, whoever starts the look.
+    expect(elsewhere).toMatchObject({ status: "stopped", result: null });
+  });
+
+  it("leaves an earlier proof's properties out, and goes by what the run took as its result", async () => {
+    const counted = {
+      status: "COMPLETE",
+      updated: null,
+      summary: "",
+      url: null,
+      uncounted: "it holds another version of src/ring.h",
+    };
+    const [run] = await look(
+      ([first, second], [before, marks]) => ({
+        "project-1": {
+          "run-1": {
+            "proof/1": record({
+              on: { ...second!, before: { properties: before!, questions: [] } },
+            }),
+            "proof/2": record({
+              state: "ended",
+              on: first!,
+              // The second reads otherwise on Aristotle by now, so its words may be another's.
+              result: {
+                ...counted,
+                properties: [
+                  { ...marks![0]!, name: "push_in_bounds", outcome: "proved", why: "" },
+                  { id: marks![1]!.id, mark: "old", name: "pop", outcome: "proved", why: "" },
+                ],
+              },
+              at: "2026-12-20T09:00:00.000Z",
+            }),
+          },
+        },
+      }),
+      [{ runId: "run-1" }],
+      [
+        { result: { ...RESULT, properties: RESULT.properties.slice(0, 1) } },
+        { result: { ...RESULT, properties: RESULT.properties.slice(1) } },
+      ],
+      { continues: true },
+    );
+    expect(given(run).proofs).toMatchObject([
+      { state: "ended", found: "1 refuted", properties: [{ name: "pop_in_bounds" }] },
+      {
+        state: "ended",
+        why: "it doesn't count for this version: it holds another version of src/ring.h",
+        found: "2 proved",
+      },
+    ]);
+    expect(given(run).proofs[1]!["properties"]).toEqual([
+      { name: "push_in_bounds", result: "proved", states: "push never writes past data." },
+      { name: "pop", result: "proved" },
+    ]);
+  });
+
+  it("gives the open questions, and says so when Aristotle doesn't answer", async () => {
+    const script: ReadonlyArray<FakeTask> = [
+      { questions: [{ id: "q-1", content: "May head start at 8?" }] },
+    ];
+    const kept = ([asks]: ReadonlyArray<NonNullable<ProofRecord["on"]>>) => ({
+      "project-1": { "run-1": { "proof/1": record({ on: asks! }) } },
+    });
+    const [open] = await look(kept, [{ runId: "run-1" }], script);
+    expect(given(open).proofs).toMatchObject([
+      { state: "going", questions: ["May head start at 8?"] },
+    ]);
+    const [unread] = await look(kept, [{ runId: "run-1" }], script, {
+      looks: "limited",
+      credits: "unread",
+    });
+    expect(given(unread)).toMatchObject({
+      credits: "unknown",
+      proofs: [{ state: "not known", why: "Aristotle didn't say how it stands just now" }],
+    });
+  });
+});

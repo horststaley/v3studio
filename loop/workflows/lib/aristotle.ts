@@ -52,7 +52,7 @@ export interface Before {
   /** The ids of the questions it had open; null when Aristotle didn't list them. */
   readonly questions: ReadonlyArray<string> | null;
   /** When its task last changed, where this proof has the same one: until then it shows the last run. */
-  readonly updated?: string | null;
+  readonly updated?: string | null | undefined;
 }
 
 /** How a run ended: its status, its summary (with its assumptions), its page and properties. */
@@ -85,8 +85,15 @@ export type Started =
       /** The project's page on Aristotle; null when the CLI doesn't give it. */
       readonly url: string | null;
     }
-  | { readonly state: "unknown" }
-  | { readonly state: "refused"; readonly why: string };
+  /** `said` is what the CLI said of the send. */
+  | { readonly state: "unknown"; readonly said?: string }
+  /** Aristotle answered, and has no such project. `short` when the account is out of credits now. */
+  | { readonly state: "absent"; readonly said?: string; readonly short?: Short }
+  /** `short` when it was for want of credits. */
+  | { readonly state: "refused"; readonly why: string; readonly short?: Short };
+
+/** Whose credits ran out: the organization's, or the login's own monthly budget within it. */
+export type Short = "organization" | "member";
 
 export type Watched =
   | { readonly state: "asked"; readonly questions: ReadonlyArray<Question> }
@@ -137,6 +144,14 @@ interface Exit {
 const PROXY = /request (blocked by a proxy|refused) \(/;
 /** Exits after which a read is worth trying again: an error, a proxy, a rate limit, a signal. */
 const LOOK_AGAIN: ReadonlyArray<number | null> = [3, 4, 6, 130, null];
+
+// What the CLI says after any refusal for want of credits: an organization's, then a member's.
+const NO_CREDITS = /\bcan buy credits (?:at|for)\b/;
+const NO_BUDGET = /\bYou reached your monthly credit budget\b/;
+/** That Aristotle answered, and has no project by the name or id looked for. */
+const NO_PROJECT = /^(?:ERROR - )?No project (?:is named|has the id prefix or name) '/m;
+/** The CLI's warning as it sends a request again, whose first try may have gone in. */
+const SENT_AGAIN = /^Retrying in /m;
 
 const cut = (text: string, max: number) =>
   text.length <= max ? text : `${startOf(text, max - 1)}…`;
@@ -217,6 +232,19 @@ const said = (exit: Exit) => {
   const lines = exit.stderr.trim().split("\n");
   return cut(scrub(lines.findLast((line) => line.startsWith("Error:")) ?? lines.at(-1) ?? ""), 300);
 };
+
+/** The first line the CLI gave as an error, or wrote at all, as a send that failed keeps it. */
+const firstSaid = (exit: Exit, reply: Record<string, unknown> | undefined) => {
+  const lines = exit.stderr.split("\n").filter((line) => line.trim() !== "");
+  const line =
+    text(field(reply, "error")).trim().split("\n")[0] ||
+    (lines.find((each) => /^(?:Error:|ERROR - )/.test(each)) ?? lines[0] ?? "");
+  return cut(scrub(line.replace(/^ERROR - /, "")), 300);
+};
+
+/** Whose credits `words` of the CLI say ran out, if they do. */
+const shortIn = (words: string): Short | undefined =>
+  NO_BUDGET.test(words) ? "member" : NO_CREDITS.test(words) ? "organization" : undefined;
 
 const failure = (what: string, exit: Exit) => {
   const last = said(exit);
@@ -429,26 +457,83 @@ const startedOf = (exit: Exit, what: string): Started => {
 };
 
 /** A reply that didn't start a task: `refused` when it surely went nowhere, else `unknown`. */
-const notStarted = (exit: Exit, reply: Record<string, unknown> | undefined, what: string) => {
+const notStarted = (
+  exit: Exit,
+  reply: Record<string, unknown> | undefined,
+  what: string,
+): Started => {
+  const error = text(field(reply, "error"));
   if (text(field(reply, "outcome")) === "not_processed") {
+    const short = shortIn(error);
     return {
       state: "refused",
-      why: cut(scrub(text(field(reply, "error"))), 300) || what,
-    } satisfies Started;
+      why: cut(scrub(error), 300) || what,
+      ...(short === undefined ? {} : { short }),
+    };
   }
+  // A refusal for credits starts nothing, but exits as a rate limit does (6), and on an account of
+  // conversation projects says so on stderr alone. After a try sent again, the first may have gone in.
+  const short = exit.code === 6 && !SENT_AGAIN.test(exit.stderr) ? shortIn(exit.stderr) : undefined;
   // A usage error (2), a project the key can't see or an action Aristotle refused (4), or a
   // credential problem (5) sends nothing. Exit 7, or any answer that doesn't say, may have.
-  if (exit.code === 2 || exit.code === 4 || exit.code === 5) {
-    return { state: "refused", why: failure(what, exit).message } satisfies Started;
+  if (short !== undefined || exit.code === 2 || exit.code === 4 || exit.code === 5) {
+    return {
+      state: "refused",
+      why: failure(what, exit).message,
+      ...(short === undefined ? {} : { short }),
+    };
   }
-  return { state: "unknown" } satisfies Started;
+  const words = firstSaid(exit, reply);
+  return { state: "unknown", ...(words === "" ? {} : { said: words }) };
 };
 
-/** The project named `name`, and its latest task, if Aristotle has one by that name. */
-export const findByName = (config: AristotleConfig, name: string) =>
+/** How far this machine's clock and Aristotle's may be apart. */
+const CLOCKS_MS = 5 * 60_000;
+
+/**
+ * Whether Aristotle made a project since `since` that no run of the loop named: an account of
+ * conversation projects names one only after it made it, so a send cut off between may have left
+ * one under another name. True too when the CLI doesn't list them.
+ */
+const unnamedSince = async (config: AristotleConfig, since: string, signal: AbortSignal) => {
+  const from = Date.parse(since) - CLOCKS_MS;
+  let page: string | null = null;
+  for (let read = 0; read < LIST_PAGES; read++) {
+    const listed = await listPage(config, page, signal);
+    if (listed === null) return true;
+    for (const each of listed.projects) {
+      const made = Date.parse(text(field(each, "created_at")));
+      // Newest first, so none after it is newer.
+      if (made < from) return false;
+      if (field(each, "read_only") === true) continue;
+      if (!text(field(each, "name")).startsWith(LOOP_NAMED)) return true;
+    }
+    page = listed.next;
+    if (page === null) return false;
+  }
+  return true;
+};
+
+/** What the name of every project the loop makes starts with. */
+export const LOOP_NAMED = "loop ";
+
+/**
+ * The project named `name`, and its latest task, if Aristotle has one by that name. `absent` only
+ * when Aristotle says it has none, nor one without the loop's name made since the send at `since`;
+ * `unknown` when it couldn't be asked, or when the send was isn't known.
+ */
+export const findByName = (config: AristotleConfig, name: string, since?: string) =>
   attempt(async (signal): Promise<Started> => {
     const exit = await exec(config, ["show", "--json", "--", name], CALL_MS, signal);
-    // Not found yet (4), or a server error, a rate limit or a cut-off wait: look again later.
+    if (exit.code === 4 && NO_PROJECT.test(exit.stderr)) {
+      if (since === undefined || (await unnamedSince(config, since, signal))) {
+        return { state: "unknown" };
+      }
+      return (await creditsLeft(config, signal)) === "no"
+        ? { state: "absent", short: "organization" }
+        : { state: "absent" };
+    }
+    // A server error, a rate limit, a proxy's refusal or a cut-off wait: look again later.
     if (LOOK_AGAIN.includes(exit.code)) return { state: "unknown" };
     const reply = json(exit);
     const project = reply === undefined ? "" : projectOf(reply);
@@ -462,6 +547,26 @@ export const findByName = (config: AristotleConfig, name: string) =>
       url: pageOf(reply),
     };
   });
+
+/** Whether the login's organization has credits left; `unknown` when the CLI doesn't say. */
+export type CreditsLeft = "yes" | "no" | "unknown";
+
+const creditsLeft = async (config: AristotleConfig, signal: AbortSignal): Promise<CreditsLeft> => {
+  const reply = json(await exec(config, ["balance", "--json"], LOOK_MS, signal));
+  const left = field(field(reply, "balance"), "credits");
+  // An account that can't see its balance still gets how its credits stand; one that isn't billed
+  // has them `disabled`.
+  const stands = text(field(reply, "credit_status"));
+  if (stands === "out_of_credits") return "no";
+  if (["available", "low", "disabled"].includes(stands)) return "yes";
+  return typeof left !== "number" ? "unknown" : left > 0 ? "yes" : "no";
+};
+
+/** `creditsLeft`, which says `unknown` also when the CLI didn't run. */
+export const credits = (config: AristotleConfig) =>
+  attempt((signal) => creditsLeft(config, signal)).pipe(
+    Effect.orElseSucceed((): CreditsLeft => "unknown"),
+  );
 
 /**
  * The ids of the tasks `aristotle tasks` lists for `project`, which lists a prompt once Aristotle
@@ -628,9 +733,36 @@ export interface Listed {
 const LIST_PAGES = 20;
 
 /**
+ * One page of the login's projects as the CLI lists them, newest first, and the next page's key;
+ * null when it doesn't. Depending on its version, it prints the list alone, with that key on
+ * stderr, or an object with both.
+ */
+const listPage = async (config: AristotleConfig, page: string | null, signal: AbortSignal) => {
+  const exit = await exec(
+    config,
+    ["list", "--json", "--limit", "100", ...(page === null ? [] : ["--pagination-key", page])],
+    LOOK_MS,
+    signal,
+  );
+  let reply: unknown;
+  try {
+    reply = JSON.parse(exit.stdout);
+  } catch {
+    return null;
+  }
+  const listed = Array.isArray(reply) ? reply : field(reply, "projects");
+  if (exit.code !== 0 || !Array.isArray(listed)) return null;
+  return {
+    projects: listed as ReadonlyArray<unknown>,
+    next:
+      text(field(reply, "pagination_key")) ||
+      (/^pagination key[^:\n]*:\s*(\S+)\s*$/im.exec(exit.stderr)?.[1] ?? null),
+  };
+};
+
+/**
  * The login's own projects, newest first; null when the CLI doesn't list them. One that is only
- * readable takes no proof. Depending on its version, the CLI prints the list alone, with the next
- * page's key on stderr, or an object with both.
+ * readable takes no proof.
  */
 export const listProjects = (config: AristotleConfig) =>
   attempt(
@@ -640,27 +772,9 @@ export const listProjects = (config: AristotleConfig) =>
       const projects: Array<Listed> = [];
       let page: string | null = null;
       for (let read = 0; read < LIST_PAGES; read++) {
-        const exit: Exit = await exec(
-          config,
-          [
-            "list",
-            "--json",
-            "--limit",
-            "100",
-            ...(page === null ? [] : ["--pagination-key", page]),
-          ],
-          LOOK_MS,
-          signal,
-        );
-        let reply: unknown;
-        try {
-          reply = JSON.parse(exit.stdout);
-        } catch {
-          return null;
-        }
-        const listed = Array.isArray(reply) ? reply : field(reply, "projects");
-        if (exit.code !== 0 || !Array.isArray(listed)) return null;
-        for (const each of listed) {
+        const listed = await listPage(config, page, signal);
+        if (listed === null) return null;
+        for (const each of listed.projects) {
           const id = text(field(each, "project_id"));
           if (id === "" || field(each, "read_only") === true) continue;
           projects.push({
@@ -675,9 +789,7 @@ export const listProjects = (config: AristotleConfig) =>
             updated: text(field(each, "last_updated")) || null,
           });
         }
-        page =
-          text(field(reply, "pagination_key")) ||
-          (/^pagination key[^:\n]*:\s*(\S+)\s*$/im.exec(exit.stderr)?.[1] ?? null);
+        page = listed.next;
         if (page === null) return { projects, cut: false };
       }
       return { projects, cut: true };
@@ -862,6 +974,62 @@ export const inFull = (config: AristotleConfig, project: string, task: string | 
       };
     },
   );
+
+/** How a proof stands now, whoever set it going or paused it since its run looked last. */
+export interface Live {
+  readonly stands: "going" | "paused" | "ended" | "unknown";
+  /** Why it is paused, if it is and Aristotle says. */
+  readonly paused: Short | "check-in" | null;
+  /** As it is now: its own properties, past `before`, and in `left` its open questions. */
+  readonly result: Result;
+}
+
+/** Why a paused task is paused: the CLI gives whose credits ran out, and the rest in words. */
+const pausedFor = (task: unknown): Live["paused"] => {
+  const summary = text(field(task, "output_summary"));
+  const scope = field(task, "out_of_credits_scope");
+  if (scope === "member" || /\bmonthly credit budget\b/.test(summary)) return "member";
+  if (scope === "organization" || /\bran out of credits\b/.test(summary)) return "organization";
+  return /\bpaused at a credit check-in\b/.test(summary) ? "check-in" : null;
+};
+
+/** The task as it stands, only reading; null when the CLI doesn't give it. */
+export const liveNow = (
+  config: AristotleConfig,
+  project: string,
+  task: string | null,
+  before?: Before,
+) =>
+  attempt(async (signal): Promise<Live | null> => {
+    const reply = await look(config, project, task, signal, before === undefined ? 0 : EVENTS);
+    if (reply === undefined) return null;
+    const listed = field(reply, "properties");
+    const open = (await openQuestions(config, project, task, signal))?.filter(
+      ({ id }) => before?.questions?.includes(id) !== true,
+    );
+    const stands = standOf(reply, before, open?.length !== 0);
+    const paused = text(field(field(reply, "task"), "status")) === "PAUSED";
+    const all = Array.isArray(listed) ? listed : [];
+    return {
+      stands: stands === "working" ? "going" : stands === "ended" && paused ? "paused" : stands,
+      paused: paused ? pausedFor(field(reply, "task")) : null,
+      result: resultOf(
+        reply,
+        before === undefined ? all : changedSince(before, all, field(reply, "events")),
+        (open ?? []).map(({ content }) => content),
+      ),
+    };
+  }).pipe(Effect.orElseSucceed(() => null));
+
+/** What each of the project's properties states now, with its mark; null when it isn't listed. */
+export const statedNow = (config: AristotleConfig, project: string) =>
+  attempt(
+    async (signal) =>
+      (await declarationsOf(config, project, LOOK_MS, signal))?.map((each) => ({
+        ...marked(each),
+        states: cut(scrub(text(field(each, "description"))), 1000),
+      })) ?? null,
+  ).pipe(Effect.orElseSucceed(() => null));
 
 /** Whether `updated` is surely later than `than`: a missing time never shows it moved. */
 export const newer = (updated: string | null, than: string | null) =>

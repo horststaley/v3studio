@@ -1502,6 +1502,161 @@ describe("proving a PR with Aristotle", () => {
     ).toHaveLength(1);
   });
 
+  describe("a proof that never started", () => {
+    const start = (
+      aristotle: Omit<NonNullable<Scenario["aristotle"]>, "script">,
+      answers: Readonly<Record<string, string>>,
+    ) => {
+      let gates = 0;
+      return runTicket(
+        proving({
+          aristotle: { script: [proved()], ...aristotle },
+          prove: { watch: "1 second" },
+          answer: (name) =>
+            name === "proof/1/ask" ? "Prove it" : name === `merge/${H1}` ? "Merge" : answers[name],
+          warden: {
+            gate: () =>
+              ++gates === 1
+                ? { allow: false, reasons: ["the owner answered no merge question for this head"] }
+                : { allow: true, reasons: ["the owner answered merge"] },
+          },
+        }),
+      );
+    };
+    const merge = (ended: Awaited<ReturnType<typeof start>>) =>
+      asked(ended.world, `merge/${H1}`).title;
+    const result = (ended: Awaited<ReturnType<typeof start>>, name: string) =>
+      ended.steps.find((step) => step.name === name);
+
+    it.each([["new"], [undefined]] as const)(
+      "says that credits ran out, and goes on without it (account: %s)",
+      async (conversation) => {
+        const ended = await start(
+          {
+            outOfCredits: { sends: 1 },
+            ...(conversation === undefined ? {} : { conversation }),
+          },
+          { "proof/1/absent": "Go on without it" },
+        );
+        expect(ended.run.status).toBe("completed");
+        // Refused outright, so nothing is looked for.
+        expect(commands(ended.world)).toEqual(["submit"]);
+        const card = asked(ended.world, "proof/1/absent");
+        expect(card.title).toBe(
+          "GEN-89's proof didn't start: Aristotle had no credits left. Try again?",
+        );
+        expect(merge(ended)).toContain("No proof: Aristotle had no credits left.");
+        // The account's name is in the step for the owner alone.
+        expect(JSON.stringify(result(ended, "proof/1/start")?.result)).toContain("Acme Orchard");
+        expect(JSON.stringify([card, merge(ended), prComments(ended.world)])).not.toContain("Acme");
+      },
+    );
+
+    it("is sent once more when the owner says so, without asking to prove it again", async () => {
+      const ended = await start(
+        { outOfCredits: { sends: 2, scope: "member" }, conversation: "new" },
+        { "proof/1/absent": "Try again", "proof/1/absent/2": "Try again" },
+      );
+      expect(ended.run.status).toBe("completed");
+      expect(asked(ended.world, "proof/1/absent/2").title).toContain("monthly credit budget");
+      expect(steps(ended).filter((name) => name.startsWith("proof/1/ask"))).toEqual([
+        "proof/1/ask",
+      ]);
+      expect(ended.world.aristotle()!.projects.map(({ name }) => name)).toEqual([
+        expect.stringMatching(/ proof\/1\/start\/3$/),
+      ]);
+      expect(merge(ended)).toContain("1 proved");
+      expect(ended.proofs).toEqual([
+        {
+          "proof/1": expect.objectContaining({
+            state: "ended",
+            ticket: "GEN-89",
+            head: H1,
+            on: expect.objectContaining({ project: "p-1" }),
+            result: expect.objectContaining({
+              properties: [expect.objectContaining({ outcome: "proved" })],
+            }),
+          }),
+        },
+      ]);
+      expect(JSON.stringify(ended.proofs)).not.toContain("credit budget");
+    });
+
+    it("is said of one Aristotle has no project of, with what the send said", async () => {
+      const ended = await start(
+        { dropSubmits: 1, credits: "none" },
+        { "proof/1/absent": "Go on without it" },
+      );
+      expect(ended.run.status).toBe("completed");
+      expect(steps(ended)).not.toContain("proof/1/lost");
+      // Every look is made first, as a project can take minutes to show.
+      expect(result(ended, "proof/1/start/look/3")?.result).toMatchObject({ state: "absent" });
+      // Its first line alone.
+      expect(result(ended, "proof/1/start")?.result).toMatchObject({
+        said: "Aristotle closed the connection.",
+      });
+      expect(merge(ended)).toContain("No proof: Aristotle had no credits left.");
+      expect(ended.proofs).toEqual([
+        {
+          "proof/1": expect.objectContaining({
+            state: "never",
+            why: "Aristotle had no credits left",
+          }),
+        },
+      ]);
+    });
+
+    it("isn't said of one Aristotle can't be asked about", async () => {
+      const unasked = await start(
+        { dropSubmits: 1, lookupBlocked: true },
+        { "proof/1/lost": "Go on without it" },
+      );
+      expect(steps(unasked)).not.toContain("proof/1/absent");
+      expect(asked(unasked.world, "proof/1/lost").title).toContain("may have started");
+      expect(unasked.proofs).toEqual([
+        {
+          "proof/1": expect.objectContaining({
+            state: "sending",
+            why: "the send failed with: Aristotle closed the connection.",
+          }),
+        },
+      ]);
+    });
+
+    it("isn't said where a second send is refused after a first that may have started", async () => {
+      // The first was made, but cut off before it got the name it is looked for by.
+      const ended = await start(
+        { loseSubmit: true, unnamed: true, outOfCredits: { sends: 1 }, refusesAfter: 1 },
+        { "proof/1/lost": "Send again" },
+      );
+      expect(ended.run.status).toBe("completed");
+      expect(steps(ended)).not.toContain("proof/1/absent");
+      expect(merge(ended)).toContain(
+        "No proof: Aristotle had no credits left, and the first send may have reached Aristotle.",
+      );
+      expect(ended.proofs).toEqual([
+        {
+          "proof/1": expect.objectContaining({
+            state: "sending",
+            why: "Aristotle had no credits left, but an earlier send may have reached it",
+          }),
+        },
+      ]);
+    });
+
+    it("is never sent twice where it shows up late, even after the owner tries again", async () => {
+      // The send's own look and the three after it find nothing.
+      const late = await start(
+        { loseSubmit: true, showsAtLookup: 5 },
+        { "proof/1/absent": "Try again" },
+      );
+      expect(late.run.status).toBe("completed");
+      expect(asked(late.world, "proof/1/absent").data.body).toContain("the reply was lost");
+      expect(commands(late.world).filter((command) => command === "submit")).toHaveLength(1);
+      expect(merge(late)).toContain("1 proved");
+    });
+  });
+
   it("says a new project whose files don't read back holds no proof, without calling them older", async () => {
     let gates = 0;
     const ended = await runTicket(

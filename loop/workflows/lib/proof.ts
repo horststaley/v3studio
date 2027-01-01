@@ -1,6 +1,6 @@
 // What may go to Aristotle and how a proof reads: the files a proof can take, the text that is
 // never sent, the prompt, the PR's comment and the lines the run shows. Pure, for the proof steps.
-import type { Property, Result, Standing, Stands } from "./aristotle.ts";
+import type { Property, Result, Short, Standing, Stands } from "./aristotle.ts";
 import { quoted, spelled } from "./briefs.ts";
 import type { ProofMissing, ProofProgress, ProofReady, ProofReply } from "./schemas.ts";
 import { count, REFUTED_LISTED } from "./words.ts";
@@ -319,6 +319,9 @@ export interface View extends Result {
   /** How much code its project holds that the head doesn't have. */
   readonly absent?: number;
 }
+
+/** What a proof's record keeps of its result: its own properties, and why they don't count if so. */
+export const found = ({ earlier: _, absent: __, ...result }: View) => result;
 
 /**
  * Splits a continued project's result by its properties as they stood before the send: one that
@@ -664,6 +667,12 @@ export const proveTask = (offered: Offered, purpose: Purpose = "proof") => {
   return { text, points: [...inFull(properties, POINTS - about.length), ...about] };
 };
 
+/** That credits ran out, as a clause: whose, and nothing of what Aristotle called them. */
+export const shortOf = (short: Short) =>
+  short === "member"
+    ? "the loop's Aristotle login used up its monthly credit budget"
+    : "Aristotle had no credits left";
+
 /** Whether and how a proof started. A `refused` one surely sent nothing. */
 export const startedOutcome =
   (files: ReadonlyArray<string>, purpose: Purpose = "proof") =>
@@ -674,8 +683,13 @@ export const startedOutcome =
           readonly files: { readonly kind: string; readonly why?: string };
         }
       | { readonly state: "changed" }
-      | { readonly state: "refused"; readonly why: string }
-      | { readonly state: "unknown" },
+      | { readonly state: "refused"; readonly why: string; readonly short?: Short | undefined }
+      | {
+          readonly state: "absent";
+          readonly said?: string | undefined;
+          readonly short?: Short | undefined;
+        }
+      | { readonly state: "unknown"; readonly said?: string | undefined },
   ) =>
     started.state === "changed"
       ? "Nothing sent: the Aristotle project changed since it was looked at, so it's looked at again"
@@ -688,12 +702,21 @@ export const startedOutcome =
           : `Aristotle started the ${NOUN[purpose]} of ${filesLine(files)}`
         : started.state === "refused"
           ? {
-              text: "Aristotle didn't start it",
+              text: `Aristotle didn't start it${started.short === undefined ? "" : `: ${shortOf(started.short)}`}`,
               points: [started.why, "Nothing was sent this time, so it used no credits."],
             }
           : {
-              text: "Aristotle doesn't show whether it started",
-              points: ["If it did start, it may have used credits."],
+              ...(started.state === "absent"
+                ? {
+                    text: `Aristotle has no such project, so it didn't start${started.short === undefined ? "" : `: ${shortOf(started.short)}`}`,
+                  }
+                : { text: "Aristotle doesn't show whether it started" }),
+              points: [
+                ...(started.said === undefined ? [] : [`The send failed with: ${started.said}`]),
+                started.state === "absent"
+                  ? "Nothing ran, so it used no credits."
+                  : "If it did start, it may have used credits.",
+              ],
             };
 
 /**

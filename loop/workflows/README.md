@@ -225,6 +225,13 @@ maintainer could get wrong:
   for it (by the project's name, or a task `aristotle tasks` didn't list before) and asks the
   owner when it can't tell. A conversation project keeps one task id, so its result counts only
   once `last_updated_at` moves past the last proof's.
+- "It never started" is said only of a send refused for credits, or of a new project that Aristotle,
+  asked after every look, says it doesn't have. The owner is then asked "Try again" or "Go on without
+  it", and a try looks once more before it sends. Exit 4 alone isn't that answer, as a proxy's refusal
+  has it too, nor is exit 6 alone a refusal for credits, as a rate limit has it: `lib/aristotle.ts` goes
+  by the CLI's words. An account of conversation projects names a project only after it makes it, so a
+  new one there without the loop's name also leaves it open. Whatever can't be told keeps the question
+  whether to send again, as does a prompt sent into an existing project.
 - An answer to a question sets a finished proof of a conversation project going again, for more
   credits, on a copy of the code that reaches no pull request. So a finished proof counts as
   finished whatever it left unanswered, and each answer goes only after a look, in the same step,
@@ -549,7 +556,15 @@ but its thread lasts between wakes. A file an earlier version kept in the store,
 `dispatcher/<project id>/notes`, comes with every brief, so when a run starts its thread or goes on
 in it, to move there unless the file is there already.
 
-In `t3_workflow` it lists, reads, resumes and cancels its own project's runs, and lists their open
+Its `proofs` in `t3_workflow` reads how the project's proofs on Aristotle stand: going, paused and why,
+ended or never started, each property with its words, result and reason, the open questions, and whether
+credits are left. Each ticket's run keeps where its proofs went (`lib/proofRecords.ts`), under its V3 Studio
+project, and keeps that once it ended. The server starts a `loop-dispatcher-proofs` run for the calling
+thread's project, which reads those records and asks Aristotle with the loop's login, on the server. So
+the key reaches no box, the dispatcher names no project, and nothing there is started, answered or
+stopped. A proof that ended before runs kept this isn't listed.
+
+In `t3_workflow` it also lists, reads, resumes and cancels its own project's runs, and lists their open
 questions: the runs about the project's tickets, and those it started for itself, such as a card, a
 start or a wake-up. A read gives every step's output, but for the words typed in an answer that came
 from no signed-in app, or in withdrawing a question, and the step's own lines on them: of such an
@@ -1157,7 +1172,7 @@ The proof tests run a fake of Aristotle's CLI that behaves as its reference desc
 real one, so none is billed. `test/namedProofs.test.ts` has the named projects and the runs a ticket asks
 for: a second ticket that goes on in the project, a file that differs there sent again or named,
 two tickets taking turns, a restart that sends nothing twice, a check before the build, and a pull request
-with only documents.
+with only documents. `test/dispatcherProofs.test.ts` has what a dispatcher reads of them.
 
 The experiment's tests run stand-ins for Archimedes' trainer, controller and evaluator
 (`test/fake-archimedes.mjs`), written for these tests: they speak the same command lines and files,
