@@ -366,16 +366,40 @@ describe("a proof Aristotle pauses", () => {
     onlyLooked(ended.world);
   });
 
-  it("says so when the login is gone while it waits, instead of waiting for good", async () => {
+  it.each([
+    ["it waits", WAIT],
+    // Its time would run out, and then the run would go on with half a proof.
+    ["the card is open", null],
+  ])("says so when the login is gone while %s, instead of waiting on", async (_, choice) => {
     const exits = Object.fromEntries(Array.from({ length: 50 }, (_, at) => [at + 4, 5]));
     const ended = await runTicket(
       scenario({
         script: [pausing({ ...noCredits(FOR_GOOD), exits })],
-        answer: (name) => (PAUSED.test(name) ? WAIT : undefined),
+        answer: (name) => (PAUSED.test(name) ? choice : undefined),
       }),
     );
     expect(ended.run.status).toBe("paused");
     expect(ended.run.detail).toContain("Not signed in");
+    expect(pauseCards(ended)).toHaveLength(1);
+  });
+
+  it("keeps the card through a single look that fails", async () => {
+    let looks = 0;
+    const ended = await runTicket(
+      scenario({
+        script: [pausing({ ...noCredits(FOR_GOOD), exits: { 3: 5, 5: 5 } })],
+        answer: (name, world) => {
+          if (!PAUSED.test(name)) return undefined;
+          looks = task(world)?.pausedLooks ?? 0;
+          return looks >= 6 ? WITHOUT : null;
+        },
+        // A card left open is put again after a restart.
+        restart: { when: (_, world) => (task(world)?.pausedLooks ?? 0) >= 7 },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(looks).toBeGreaterThanOrEqual(6);
+    expect(pauseCards(ended)).toHaveLength(1);
   });
 
   it("sends no answer to a run that paused, keeps the time it took, and answers anew later", async () => {

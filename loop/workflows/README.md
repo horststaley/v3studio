@@ -220,16 +220,18 @@ maintainer could get wrong:
 - The loop never stops, resumes or continues an Aristotle run on its own. Each run takes the
   owner's yes; going on past the wait leaves the run going. Where `aristotle balance --json` says there
   are no credits left, the card that asks for that yes says so. It says nothing when the balance can't be read.
-- Aristotle pauses a run when credits run out or at a credit check-in, and only its owner can continue
-  it, on Aristotle's page. So a pause is no end: the run asks the owner, with why and how far it got
-  (`proof/<round>/paused/<n>`, or `spec/paused/<n>`). The `…/look` step beside that card takes it
-  back once the run works again. After "Go on waiting" the `…/wait` step only looks, for as long as it
-  takes, also through errors that pass. One that lasts goes to the next watch, which pauses the ticket's
-  run if the login is gone. The card comes back only for a new pause, told by `last_updated_at`, or once the
-  balance shows credits that the card before didn't know of. After "Go on without the rest", or no answer in the question's time,
-  what it has counts as its result, and the merge question says it stopped before its end. Where its properties
-  can't be read after a few looks, the card and the merge question say so instead. None of
-  the pause counts against "Wait for a proof", and the run keeps its turn in a shared project.
+- Aristotle pauses a run when credits run out or at a credit check-in, and only its owner can
+  continue it, on Aristotle's page. So a pause is no end: the run asks the owner, with why and how
+  far it got (`proof/<round>/paused/<n>`, or `spec/paused/<n>`). The `…/look` step beside that card
+  takes it back once the run works again, or once a few looks in a row fail for good. After "Go on
+  waiting" the `…/wait` step only looks, for as long as it takes, also through errors that pass. One
+  that lasts goes to the next watch, which pauses the ticket's run if the login is gone. The card
+  comes back only for a new pause, told by `last_updated_at`, or once the balance shows credits that
+  the card before didn't know of. After "Go on without the rest", or no answer in the question's
+  time, what it has counts as its result, and the merge question says it stopped before its end.
+  Where its properties can't be read after a few looks, the card and the merge question say so
+  instead. None of the pause counts against "Wait for a proof", and the run keeps its turn in a
+  shared project.
 - For files whose folder names no Aristotle project (below), a later proof of the run continues the
   last one's project, as the owner chose, only when that proof
   ended with its files confirmed and this one sends every path again: Aristotle never deletes a

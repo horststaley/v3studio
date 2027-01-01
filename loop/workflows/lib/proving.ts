@@ -91,8 +91,11 @@ const RESEND = "20 seconds";
  * how soon it first looks at that proof.
  */
 const CARD_LOOK = 5000;
-/** Why the run takes that card back, in the run's history. */
-const WENT_ON = "Aristotle went on with the run";
+/** Why the run takes that card back, in the run's history, by what the looks beside it found. */
+const TAKEN_BACK = {
+  "went on": "Aristotle went on with the run",
+  unsaid: "Aristotle's CLI doesn't say how the run is any more",
+} as const;
 /** Why a later proof starts a new project where the last one was left paused. */
 const PAUSED_THERE = "the last run there is paused";
 /** How many times a proof asks to send to a project that changed between the look and the send. */
@@ -865,10 +868,10 @@ const timed = Effect.fn("timed")(function* (
 });
 
 /**
- * Looks at a paused proof until there is news of it, only reading. With `card`, the owner's open
- * question about it, that's also the question's end, and a proof that went on takes it back. Without
- * one, it's also credits that the card didn't tell of, as the owner can then continue it, and an error
- * that lasts, such as a login that is gone, which the next watch tells.
+ * Looks at a paused proof until there is news of it, only reading: that it went on, or an error that
+ * lasts, such as a login that is gone, which the next watch tells. With `card`, the owner's open
+ * question about it, either takes that back, and its end is news too. Without one, so are credits that
+ * the card didn't tell of, as the owner can then continue it.
  */
 const pauseOver = Effect.fn("pauseOver")(function* (
   ctx: Proving,
@@ -884,25 +887,31 @@ const pauseOver = Effect.fn("pauseOver")(function* (
   const every = Duration.toMillis(span(ctx.watch));
   const pause = Math.max(1000, Math.min(CARD_LOOK, every));
   const broke = paused.why !== "budget" && paused.credits !== "some";
+  let failed = 0;
   // The first look comes soon, as a restart starts this over: it must not put the look off.
   for (let since = every; ; since += pause) {
     yield* Effect.sleep(pause);
     const end = card === undefined ? undefined : yield* T3.questionEnd(card);
     // Taken back by this step, before a restart.
-    if (end?.state === "withdrawn" && end.reason === WENT_ON) return "went on" as const;
+    if (end?.state === "withdrawn") {
+      if (end.reason === TAKEN_BACK["went on"]) return "went on" as const;
+      if (end.reason === TAKEN_BACK.unsaid) return "unsaid" as const;
+    }
     if (end !== undefined && end.state !== "open" && end.state !== "none") {
       return "answered" as const;
     }
     if (since < every || end?.state === "none") continue;
     since = 0;
     const went = yield* aristotle.wentOn(ctx.config, sent.project, sent.task, paused.updated);
-    if (went === true) {
-      if (card === undefined) return "went on" as const;
-      const took = yield* T3.withdraw({ ...card, reason: WENT_ON });
+    failed = went === null ? failed + 1 : 0;
+    // One bad reply takes no card from the owner, only to ask again.
+    const gone = failed >= (card === undefined ? 1 : LOOKS);
+    const news = went === true ? "went on" : gone ? "unsaid" : undefined;
+    if (news !== undefined) {
+      if (card === undefined) return news;
+      const took = yield* T3.withdraw({ ...card, reason: TAKEN_BACK[news] });
       // Else it was answered just now, which the next look at it finds.
-      if (took === "withdrawn") return "went on" as const;
-    } else if (card === undefined && went === null) {
-      return "unsaid" as const;
+      if (took === "withdrawn") return news;
     } else if (card === undefined && broke) {
       if ((yield* aristotle.creditsLeft(ctx.config)) === "some") return "came" as const;
     }
@@ -1464,7 +1473,7 @@ const runs = Effect.fn("runs")(function* (
         { concurrency: "unbounded" },
       );
       if (said === "wait") yield* over(`${card.name}/wait`);
-      if (said === "wait" || (said === undefined && end === "went on")) continue;
+      if (said === "wait" || (said === undefined && end !== "answered")) continue;
       if (watched.unread === true) return { kind: "left", sent, paused: true } satisfies Came;
     }
     if (stopped !== undefined && !stale) {

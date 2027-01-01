@@ -352,7 +352,7 @@ export const CreditsLeft = Schema.NullOr(Schema.Literals(["some", "none"]));
 
 /**
  * What ended a look at a paused proof: it `went on`, credits `came` that its card didn't tell of, the
- * owner's card about it was `answered` or ran out, or, without a card, its state stays `unsaid`.
+ * owner's card about it was `answered` or ran out, or its state stays `unsaid`, as with the login gone.
  */
 export const PauseOver = Schema.Literals(["went on", "came", "answered", "unsaid"]);
 
