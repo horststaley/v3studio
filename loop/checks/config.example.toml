@@ -15,7 +15,12 @@ minutes = 140
 wait_hours = 4
 finished = "status.txt"
 # The graphics card's own id, and what else the machine does, second by second.
-private = ["logs/*-boot.log", "logs/flights-machine.csv", "logs/flights-machine.err"]
+private = [
+  "logs/*-boot.log",
+  "logs/*-after.log",
+  "logs/flights-machine.csv",
+  "logs/flights-machine.err",
+]
 lock = "~/.local/share/corncob-simulators/lock"
 
 [check.later]

@@ -404,6 +404,25 @@ class LoopChecksTests(unittest.TestCase):
         self.assertEqual(self.posted()[-1], (A, "success", "Passed in 1 min"))
         self.assertIn("too large: 2", self.files()["result.txt"])
 
+    def test_others_can_read_a_checks_files_but_not_the_services(self):
+        self.addCleanup(os.umask, os.umask(0o077))
+        service = self.service()
+        service.step()
+        self.assertTrue(service.run.wait(20))
+        folder = service.run.folder
+        # A run's folder stays only when its files can't be sent.
+        with patch.object(service, "forget_closed", side_effect=OSError("down")):
+            service.step()
+
+        def mode(path):
+            return path.stat().st_mode & 0o777
+
+        self.assertEqual(mode(folder / "out/status.txt"), 0o644)
+        state = self.state / "loop-checks"
+        for own in state / "asked.json", folder / "log.txt", folder / "public/log.txt", folder / "public/files/status.txt":
+            with self.subTest(own.name):
+                self.assertEqual(mode(own), 0o600)
+
     def test_says_so_when_the_files_cannot_be_sent(self):
         service = self.service()
         service.step()

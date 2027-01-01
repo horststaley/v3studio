@@ -139,7 +139,8 @@ systemctl --user enable --now loop-checks
 journalctl --user -u loop-checks -f
 ```
 
-A check's command gets the service's environment. When a tool needs a variable of its own, or a folder first in `PATH`, set
+A check's command gets the umask 022, whatever the service's own is, so that a container can read the files it makes as
+another user. It gets the service's environment. When a tool needs a variable of its own, or a folder first in `PATH`, set
 it with `systemctl --user edit loop-checks`, which keeps it apart from the unit here:
 
 ```ini
