@@ -417,6 +417,42 @@ describe("a message in a dispatcher's chat", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("needs no provider that is on: it waits, or hears that the dispatcher is off", () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      yield* createThread(dispatcher, "dispatcher");
+      yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
+        providerInstances: {
+          [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: false },
+        },
+      });
+      const send = (fields: { readonly fromSignedInApp?: true } = {}) =>
+        threads.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("send:m1"),
+          threadId: dispatcher,
+          messageId: MessageId.make("m1"),
+          text: "The export is broken",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+          ...fields,
+        });
+      expect((yield* Effect.flip(send()))._tag).toBe("OrchestratorDispatcherOffError");
+      yield* turnOn;
+      // The owner's own message starts a turn, which needs one.
+      expect((yield* Effect.flip(send({ fromSignedInApp: true })))._tag).toBe(
+        "ThreadManagementProviderInstanceDisabledError",
+      );
+      yield* send();
+      expect(yield* chat()).toMatchObject({
+        runs: [],
+        waiting: [{ text: "The export is broken" }],
+      });
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("is refused if it asks for what only a turn gives, or is there already", () =>
     Effect.gen(function* () {
       yield* turnOn;

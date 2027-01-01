@@ -1016,12 +1016,15 @@ const make = Effect.gen(function* () {
             );
       case "message.dispatch":
         return orchestrator.getThreadRecords(command.threadId, []).pipe(
-          Effect.flatMap((projection) =>
-            assertProviderInstanceEnabled({
-              projectId: projection.thread.projectId,
-              commandId: command.commandId,
-              instanceId: (command.modelSelection ?? projection.thread.modelSelection).instanceId,
-            }),
+          Effect.flatMap(({ thread }) =>
+            // It starts no turn, so it needs no provider until the wake that tells it.
+            waitsForWake(thread, command)
+              ? Effect.void
+              : assertProviderInstanceEnabled({
+                  projectId: thread.projectId,
+                  commandId: command.commandId,
+                  instanceId: (command.modelSelection ?? thread.modelSelection).instanceId,
+                }),
           ),
         );
       case "delegated_task.request":

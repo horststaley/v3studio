@@ -755,8 +755,8 @@ export const dispatcherWorkflow = (
             dropped = true;
             break;
           }
-          // Each step that continues the thread names the role: without one it gets every tool.
           yield* sending(`wake/${n}/${k}/sends`, n, true);
+          // Each step that continues the thread names the role: without one it gets every tool.
           const tried = yield* agent.try(`wake/${n}/${k}`, {
             role,
             thread: { threadId },
