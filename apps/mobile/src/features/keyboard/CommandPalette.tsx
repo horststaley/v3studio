@@ -551,7 +551,7 @@ export function CommandPalette(props: {
       if (
         canMoveThreads &&
         activeThread != null &&
-        threadCanStartHandoff(activeThread.handoff) &&
+        threadCanStartHandoff(activeThread) &&
         threadRuntimeCanArchive(activeThread.runtime)
       ) {
         actions.push({

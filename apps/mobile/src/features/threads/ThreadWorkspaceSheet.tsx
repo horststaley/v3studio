@@ -49,7 +49,7 @@ export function MissingWorkspaceCard({
     permitted &&
     thread.archivedAt === null &&
     thread.lineage.relationshipToParent !== "subagent" &&
-    threadCanStartHandoff(thread.handoff);
+    threadCanStartHandoff(thread);
   const open = (mode: WorkspaceTarget["mode"]) =>
     navigation.navigate("ThreadWorkspace", {
       environmentId: thread.environmentId,

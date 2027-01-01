@@ -1345,6 +1345,12 @@ const make = Effect.gen(function* () {
           message: "Unarchive the thread to move it.",
         });
       }
+      if (thread.workflowRun?.role === "studio") {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: "The Studio chat is about this server's settings, so it stays here.",
+        });
+      }
       // Moving on over a broader link would shed the limit this thread arrived with.
       if (thread.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin)) {
         return yield* new ThreadHandoffError({

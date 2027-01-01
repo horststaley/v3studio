@@ -233,6 +233,11 @@ it("leads from an answer to the page of a setting", async () => {
     expect(app.router.state.location.pathname).toBe("/usage");
     expect(app.router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID });
   });
+  const everyServer = page.getByRole("button", { name: "All environments" });
+  await expect.element(everyServer).not.toBeInTheDocument();
+  // The sidebar's way in names no server.
+  await app.router.navigate({ to: "/usage" });
+  await expect.element(everyServer).toBeVisible();
   await app.router.navigate({
     to: "/$environmentId/$threadId",
     params: { environmentId: ENVIRONMENT_ID, threadId: chat.id },

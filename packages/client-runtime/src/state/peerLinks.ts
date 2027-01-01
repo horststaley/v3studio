@@ -295,9 +295,15 @@ export function subscribeMovedThreadDrafts(input: {
   );
 }
 
-/** A thread can start a move unless one is waiting, under way or done. */
-export const threadCanStartHandoff = (handoff: ThreadHandoff | null | undefined): boolean =>
-  handoff == null || handoff.state === "failed";
+/**
+ * A thread can start a move unless one is waiting, under way or done. The Studio chat is of its own
+ * server's settings, so it never moves.
+ */
+export const threadCanStartHandoff = ({
+  handoff,
+  workflowRun,
+}: Pick<EnvironmentThreadShell, "handoff" | "workflowRun">): boolean =>
+  workflowRun?.role !== "studio" && (handoff == null || handoff.state === "failed");
 
 export const threadCanChangeProject = (
   thread: Pick<EnvironmentThreadShell, "lineage" | "handoff" | "workflowRun">,
@@ -305,7 +311,7 @@ export const threadCanChangeProject = (
   thread.lineage.sideChat !== true &&
   !isStandingRole(thread.workflowRun?.role) &&
   thread.lineage.relationshipToParent !== "subagent" &&
-  threadCanStartHandoff(thread.handoff);
+  threadCanStartHandoff(thread);
 
 /** Whether the host's thread shells say when a move is blocked, so `threadCanMoveNow` can be trusted. */
 export const hostReportsMoveBlockers = (
@@ -316,12 +322,12 @@ export const hostReportsMoveBlockers = (
 export const threadCanMoveNow = (
   thread: Pick<
     EnvironmentThreadShell,
-    "handoff" | "runtime" | "source" | "archivedAt" | "pendingBackgroundTasks"
+    "handoff" | "workflowRun" | "runtime" | "source" | "archivedAt" | "pendingBackgroundTasks"
   >,
 ): boolean =>
   thread.archivedAt === null &&
   (thread.source.linkOrigin === undefined || !linkOriginIsFenced(thread.source.linkOrigin)) &&
-  threadCanStartHandoff(thread.handoff) &&
+  threadCanStartHandoff(thread) &&
   !threadRuntimeIsActive(thread.runtime) &&
   thread.source.handoffBlocked !== true &&
   !thread.pendingBackgroundTasks.some((task) => task.kind === "subagent");

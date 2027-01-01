@@ -1421,7 +1421,7 @@ export default function ChatView(props: ChatViewProps) {
             canOperateThread &&
             activeThreadShell?.archivedAt === null &&
             activeThreadShell.lineage.relationshipToParent !== "subagent" &&
-            threadCanStartHandoff(activeThreadShell.handoff),
+            threadCanStartHandoff(activeThreadShell),
         }
       : null;
   const activeProjectSettings = resolveProjectSettings(
