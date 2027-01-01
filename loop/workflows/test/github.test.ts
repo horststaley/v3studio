@@ -211,6 +211,18 @@ describe("land", () => {
         why: "forbid quiet",
         gate: true,
       });
+      const unlisted = Effect.succeed({
+        allow: false,
+        seq: 5,
+        reasons: ["another device"],
+        unlisted: true as const,
+      });
+      expect(yield* landed(github, noHolds, unlisted)).toEqual({
+        outcome: "refused",
+        why: "another device",
+        gate: true,
+        unlisted: true,
+      });
       expect(github.state.merges).toEqual([]);
     }),
   );
