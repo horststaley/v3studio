@@ -440,6 +440,11 @@ describe("Aristotle's CLI, as the client reads it", () => {
       expect(yield* find({ ...lost, lookupBlocked: true })).toEqual({ state: "unknown" });
       // Made, but cut off before it got its name.
       expect(yield* find({ loseSubmit: true, unnamed: true })).toEqual({ state: "unknown" });
+      // Made, and archived since, which the lookup by name leaves out.
+      for (const unnamed of [false, true]) {
+        const archived = { loseSubmit: true, archivesNew: true, unnamed };
+        expect(yield* find(archived)).toEqual({ state: "unknown" });
+      }
       const { config } = yield* sending([], lost);
       expect(yield* aristotle.findByName(config, "loop test")).toEqual({ state: "unknown" });
     }),

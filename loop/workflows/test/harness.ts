@@ -299,12 +299,14 @@ export interface Scenario {
     readonly lookupBlocked?: boolean;
     /** ...only once this many were answered. */
     readonly blockedAfterLookups?: number;
-    /** A project shows by its name only from this lookup on. */
+    /** A project shows, by its name and in the list, only from this lookup on. */
     readonly showsAtLookup?: number;
     /** So many first submits never arrive, and their replies are lost (exit 7). */
     readonly dropSubmits?: number;
     /** A submit's project keeps the name Aristotle gave it, as when the CLI is cut off. */
     readonly unnamed?: boolean;
+    /** A submit's project is archived right after it is made. */
+    readonly archivesNew?: boolean;
     /**
      * So many first sends are refused for credits (exit 6), the organization's or the `member`'s
      * budget; `again` what the CLI had repeated a request after.

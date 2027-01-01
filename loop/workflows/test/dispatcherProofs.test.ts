@@ -346,6 +346,47 @@ describe("a dispatcher's look at its project's proofs", () => {
     ]);
   });
 
+  it("gives no properties of a project another proof went into since, whosever it is", async () => {
+    const sent = { step: "proof/1/start", at: "2026-12-20T11:00:00.000Z" };
+    for (const other of [
+      (on: ProofRecord["on"]) => record({ on: on!, sent }),
+      // Nothing shows yet whether it started there.
+      (on: ProofRecord["on"]) => record({ state: "sending", sent: { ...sent, into: on!.project } }),
+    ]) {
+      const [run] = await look(
+        ([first, second]) => ({
+          "project-1": { "run-1": { "proof/1": record({ on: first! }) } },
+          "project-2": { "run-9": { "proof/1": other(second) } },
+        }),
+        [{ runId: "run-1" }],
+        [{ result: RESULT }, { result: RESULT }],
+        { continues: true },
+      );
+      // How its own task stands is still its own.
+      expect(given(run).proofs).toMatchObject([
+        {
+          state: "ended",
+          why: "a later proof went into its Aristotle project since, so its own properties can't be told",
+        },
+      ]);
+      expect(given(run).proofs[0]).not.toHaveProperty("properties");
+      expect(given(run).proofs[0]).not.toHaveProperty("found");
+    }
+  });
+
+  it("gives the latest ten in brief, and all of one run's", async () => {
+    const many = Object.fromEntries(
+      Array.from({ length: 12 }, (_, round) => [`proof/${round + 1}`, record({ state: "never" })]),
+    );
+    const [brief, whole] = await look(
+      () => ({ "project-1": { "run-1": many } }),
+      [{}, { runId: "run-1" }],
+    );
+    expect(given(brief).proofs).toHaveLength(10);
+    expect(given(brief).text).toContain("10 proofs, the latest of 12.");
+    expect(given(whole).proofs).toHaveLength(12);
+  });
+
   it("doesn't say that nothing is asked or found when that can't be told", async () => {
     const script: ReadonlyArray<FakeTask> = [
       { questions: [{ id: "q-1", content: "May head start at 8?" }] },

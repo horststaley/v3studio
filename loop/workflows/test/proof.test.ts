@@ -1645,7 +1645,7 @@ describe("proving a PR with Aristotle", () => {
         {
           "proof/1": expect.objectContaining({
             state: "sending",
-            why: "the send failed with: Aristotle closed the connection.",
+            why: "the send failed, and its step has what the command line said",
           }),
         },
       ]);
@@ -1663,6 +1663,26 @@ describe("proving a PR with Aristotle", () => {
         { "proof/1": expect.objectContaining({ state: "sending", sent: expect.anything() }) },
       ]);
       expect(JSON.stringify(ended.proofs)).not.toContain('"why"');
+    });
+
+    it("keeps the account's name to the step where it can't tell", async () => {
+      const ended = await start(
+        {
+          outOfCredits: { sends: 1, again: "ReadTimeout on POST /projects" },
+          conversation: "new",
+          lookupBlocked: true,
+        },
+        { "proof/1/lost": "Go on without it" },
+      );
+      expect(JSON.stringify(result(ended, "proof/1/start")?.result)).toContain("Acme Orchard");
+      expect(ended.proofs).toEqual([
+        {
+          "proof/1": expect.objectContaining({
+            state: "sending",
+            why: "the send failed, as Aristotle had no credits left",
+          }),
+        },
+      ]);
     });
 
     it("isn't said where a second send is refused after a first that may have started", async () => {

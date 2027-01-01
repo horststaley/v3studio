@@ -490,7 +490,8 @@ const noteStart = (
           )
         : note(ctx, job, offer, {
             state: "sending",
-            why: `the send failed with: ${proof.nameless(started.said)}`,
+            // The CLI's own words can name an account: the step alone has them.
+            why: failedSend(started.said),
           });
     case "changed":
       return Effect.void;
@@ -498,6 +499,14 @@ const noteStart = (
 };
 
 const NOT_STARTED = "Aristotle didn't start it";
+
+/** Why a send that may have gone in failed, as far as it can be said without the CLI's words. */
+const failedSend = (said: string) => {
+  const short = aristotle.shortIn(said);
+  return short === undefined
+    ? "the send failed, and its step has what the command line said"
+    : `the send failed, as ${proof.shortOf(short)}`;
+};
 
 /** What a look found, going by what the CLI `said` of the send for whose credits ran out. */
 const withSaid = (found: aristotle.Started, said: string | undefined): aristotle.Started => {
@@ -847,7 +856,14 @@ const send = Effect.fn("send")(function* (
       // Before the send, so one cut off right after it has marked them too.
       const unmark = yield* markSent(ctx, plan);
       // First, for when it went: a try after this one looks for what was made since.
-      yield* note(ctx, job, offer, { state: "sending", sent: { step: name, at: yield* nowIso } });
+      yield* note(ctx, job, offer, {
+        state: "sending",
+        sent: {
+          step: name,
+          at: yield* nowIso,
+          ...(plan.kind === "fresh" ? {} : { into: plan.earlier.project }),
+        },
+      });
       yield* noted.update((names) => [...Option.getOrElse(names, () => []), name]);
       const sent =
         plan.kind === "fresh"

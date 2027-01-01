@@ -1,10 +1,9 @@
-// What a project's dispatcher reads of its proofs on Aristotle. Its box has no login there, so the
-// server's `t3_workflow` starts one of these runs for its thread: it goes by what the project's
-// runs kept of their proofs, asks Aristotle with the loop's own login how they stand, and only
-// reads. No other project's proof is reachable: the key it reads under has the project's id.
+// What a project's dispatcher reads of its proofs on Aristotle, as its box has no login there: what
+// the project's runs kept of them, and how they stand now, by the loop's own login. It only reads. Of
+// another project's proofs it uses only when they went into which Aristotle project, and says nothing.
 import * as aristotle from "./aristotle.ts";
 import * as proof from "./proof.ts";
-import { allRecords } from "./proofRecords.ts";
+import { allRecords, allSends, sentAt } from "./proofRecords.ts";
 import { loadMachine } from "./projects.ts";
 import type { ProofRecord } from "./schemas.ts";
 
@@ -15,7 +14,7 @@ type InRun =
     ? R
     : never;
 
-/** How many of the proofs that changed last one look gives, and how many it asks of at once. */
+/** How many of the proofs that changed last a look in brief gives, and how many it asks of at once. */
 const SHOWN = 10;
 const AT_ONCE = 4;
 
@@ -69,19 +68,9 @@ const UNSAID = "Aristotle didn't say how it stands just now";
 const UNREAD = "Aristotle didn't give its properties just now";
 const UNLISTED = "Aristotle didn't say just now whether it has open questions";
 const OVERTAKEN = "a later proof went into its Aristotle project since";
+const MIXED = `${OVERTAKEN}, so its own properties can't be told`;
 
 type Kept = ProofRecord & { readonly runId: string };
-const sentAt = (record: ProofRecord) => record.sent?.at ?? record.at;
-/** Whether a later proof has the task of this one, as in a conversation project: it shows that one. */
-const overtaken = ({ on, ...record }: Kept, all: ReadonlyArray<Kept>) =>
-  on !== undefined &&
-  on.task !== null &&
-  all.some(
-    (other) =>
-      other.on?.project === on.project &&
-      other.on.task === on.task &&
-      sentAt(other) > sentAt(record),
-  );
 
 /** How a proof stands, by its record and, where that leaves it open, by Aristotle now. */
 const standing = (
@@ -135,9 +124,13 @@ const shown = Effect.fn("shown")(function* (
   config: aristotle.AristotleConfig | undefined,
   record: Kept,
   whole: boolean,
-  later: boolean,
+  sends: ReadonlyArray<{ readonly into: string; readonly at: string }>,
 ) {
   const { on } = record;
+  const followed = sends.some(({ into, at }) => into === on?.project && at > sentAt(record));
+  // A conversation project has one task for every proof, which then shows the later one. Elsewhere
+  // this one's task still says how it stands, but the properties are the project's.
+  const later = followed && (on?.task === null || on?.task === on?.project);
   // What a run took as its result stands, but for one that may have gone on since: one that only
   // paused, or a conversation project's that left a question, which an answer sets going again.
   const open =
@@ -151,14 +144,17 @@ const shown = Effect.fn("shown")(function* (
       ? null
       : yield* aristotle.liveNow(config, on.project, on.task, on.before);
   const stands = standing(record, live, later);
+  const seen = live === null || live.stands === "unknown" ? null : live;
+  const unread = seen !== null && (followed || seen.unread);
   const why = [
     stands.why,
-    live?.unread === true ? UNREAD : undefined,
-    live?.unlisted === true ? UNLISTED : undefined,
+    unread ? (followed ? MIXED : UNREAD) : undefined,
+    seen?.unlisted === true ? UNLISTED : undefined,
   ]
     .filter((each) => each !== undefined)
     .join("; ");
-  const result = live !== null && live.stands !== "unknown" ? live.result : record.result;
+  const result =
+    seen === null ? record.result : unread ? { ...seen.result, properties: [] } : seen.result;
   const stated =
     config === undefined || on === undefined || result === undefined || !whole
       ? null
@@ -190,7 +186,7 @@ const shown = Effect.fn("shown")(function* (
       ? {}
       : {
           ...(result.summary === "" ? {} : { summary: result.summary }),
-          ...(live?.unread === true
+          ...(unread
             ? {}
             : {
                 properties: result.properties.map((property) => {
@@ -204,7 +200,7 @@ const shown = Effect.fn("shown")(function* (
                 }),
               }),
           // A run's own result has none both when it asked nothing and when that can't be told.
-          ...(result.left === undefined && (live === null || live.unlisted)
+          ...(result.left === undefined && (seen === null || seen.unlisted)
             ? {}
             : { questions: result.left ?? [] }),
         }),
@@ -251,13 +247,13 @@ export const dispatcherProofs = (
         },
         Effect.gen(function* () {
           const config = loadMachine()?.aristotle;
-          const all = yield* allRecords(who.project);
-          const records = all.filter(
+          const sends = yield* allSends;
+          const records = (yield* allRecords(who.project)).filter(
             ({ runId }) => asked.runId === undefined || runId === asked.runId,
           );
           const proofs = yield* Effect.forEach(
-            records.slice(0, SHOWN),
-            (record) => shown(config, record, asked.runId !== undefined, overtaken(record, all)),
+            asked.runId === undefined ? records.slice(0, SHOWN) : records,
+            (record) => shown(config, record, asked.runId !== undefined, sends),
             { concurrency: AT_ONCE },
           );
           const credits = config === undefined ? "unknown" : yield* aristotle.credits(config);

@@ -400,10 +400,19 @@ export const ProofRecord = Schema.Struct({
   head: Schema.String,
   files: Schema.Array(Schema.String),
   state: Schema.Literals(["sending", "never", "started", "other", "lost", "ended"]),
-  /** Why it never started, or doesn't count; or what the CLI said of a send that failed. */
+  /** Why it never started, or doesn't count; or that its send failed. None of the CLI's words. */
   why: Schema.optional(Schema.String),
-  /** The step that sent it last, and when; absent from a proof sent before this was kept. */
-  sent: Schema.optional(Schema.Struct({ step: Schema.String, at: Schema.String })),
+  /**
+   * The step that sent it last, when, and the Aristotle project it continues; absent from a proof
+   * sent before this was kept.
+   */
+  sent: Schema.optional(
+    Schema.Struct({
+      step: Schema.String,
+      at: Schema.String,
+      into: Schema.optional(Schema.String),
+    }),
+  ),
   /** Where it is on Aristotle, and how the project it continues stood before it. */
   on: Schema.optional(
     Schema.Struct({

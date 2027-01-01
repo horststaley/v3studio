@@ -218,8 +218,12 @@ if (command === "list") {
   // Newest first, a page at a time, the next page's key on stderr.
   const from = Number(option("--pagination-key") ?? 0);
   const size = state.pageSize ?? Number(option("--limit"));
+  const shows = (state.lookups ?? 0) >= (state.showsAtLookup ?? 0);
+  const listed = state.projects.filter(
+    (project) => shows && (project.archived === true) === args.includes("--archived"),
+  );
   print(
-    state.projects.slice(from, from + size).map((project) => ({
+    listed.slice(from, from + size).map((project) => ({
       project_id: project.id,
       name: project.name,
       created_at: project.created ?? "2026-01-01T00:00:00+00:00",
@@ -228,7 +232,7 @@ if (command === "list") {
       has_files: Object.keys(project.files).length > 0,
     })),
   );
-  if (from + size < state.projects.length) {
+  if (from + size < listed.length) {
     process.stderr.write(`Pagination key for next page: ${from + size}\n`);
   }
   process.exit(0);
@@ -327,6 +331,7 @@ if (command === "submit") {
     // A conversation project gets its name only after it is made, unless the CLI is cut off first.
     name: state.unnamed === true ? "Ring buffer bounds" : option("--name"),
     created: new Date().toISOString(),
+    ...(state.archivesNew === true ? { archived: true } : {}),
     conversation: state.conversation === "new",
     files: filesOf(option("--project-dir")),
     tasks: [],
@@ -413,7 +418,7 @@ if (command === "show" && args[1] === "--json" && args[2] === "--") {
   }
   state.lookups = (state.lookups ?? 0) + 1;
   write(state);
-  const project = state.projects.find((each) => each.name === args[3]);
+  const project = state.projects.find((each) => each.name === args[3] && each.archived !== true);
   if (project === undefined || state.lookups < (state.showsAtLookup ?? 0)) {
     process.stderr.write(`ERROR - No project is named '${args[3]}'.\n`);
     process.exit(4);

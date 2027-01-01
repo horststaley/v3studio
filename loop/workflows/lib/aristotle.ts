@@ -493,27 +493,37 @@ const notStarted = (
 const CLOCKS_MS = 5 * 60_000;
 
 /**
- * Whether Aristotle made a project since `since` that no run of the loop named: an account of
- * conversation projects names one only after it made it, so a send cut off between may have left
- * one under another name. True too when the CLI doesn't list them.
+ * Whether a send at `since` may have made a project the lookup of `name` doesn't show: one that was
+ * archived since, or one without the loop's name, as an account of conversation projects names a
+ * project only after it made it, which a send cut off between never does. True too when the CLI
+ * doesn't list them.
  */
-const unnamedSince = async (config: AristotleConfig, since: string, signal: AbortSignal) => {
+const mayBeMade = async (
+  config: AristotleConfig,
+  name: string,
+  since: string,
+  signal: AbortSignal,
+) => {
   const from = Date.parse(since) - CLOCKS_MS;
-  let page: string | null = null;
-  for (let read = 0; read < LIST_PAGES; read++) {
-    const listed = await listPage(config, page, signal);
-    if (listed === null) return true;
-    for (const each of listed.projects) {
-      const made = Date.parse(text(field(each, "created_at")));
-      // Newest first, so none after it is newer.
-      if (made < from) return false;
-      if (field(each, "read_only") === true) continue;
-      if (!text(field(each, "name")).startsWith(LOOP_NAMED)) return true;
+  const among = async (archived: boolean) => {
+    let page: string | null = null;
+    for (let read = 0; read < LIST_PAGES; read++) {
+      const listed = await listPage(config, page, signal, archived);
+      if (listed === null) return true;
+      for (const each of listed.projects) {
+        const made = Date.parse(text(field(each, "created_at")));
+        // Newest first, so none after it is newer.
+        if (made < from) return false;
+        if (field(each, "read_only") === true) continue;
+        const called = text(field(each, "name"));
+        if (called === name || !called.startsWith(LOOP_NAMED)) return true;
+      }
+      page = listed.next;
+      if (page === null) return false;
     }
-    page = listed.next;
-    if (page === null) return false;
-  }
-  return true;
+    return true;
+  };
+  return (await among(false)) || (await among(true));
 };
 
 /** What the name of every project the loop makes starts with. */
@@ -521,14 +531,14 @@ export const LOOP_NAMED = "loop ";
 
 /**
  * The project named `name`, and its latest task, if Aristotle has one by that name. `absent` only
- * when Aristotle says it has none, nor one without the loop's name made since the send at `since`;
+ * when Aristotle says it has none, nor one the send at `since` may have made all the same;
  * `unknown` when it couldn't be asked, or when the time of the send isn't known.
  */
 export const findByName = (config: AristotleConfig, name: string, since?: string) =>
   attempt(async (signal): Promise<Started> => {
     const exit = await exec(config, ["show", "--json", "--", name], CALL_MS, signal);
     if (exit.code === 4 && NO_PROJECT.test(exit.stderr)) {
-      if (since === undefined || (await unnamedSince(config, since, signal))) {
+      if (since === undefined || (await mayBeMade(config, name, since, signal))) {
         return { state: "unknown" };
       }
       return (await creditsLeft(config, signal)) === "no"
@@ -739,10 +749,22 @@ const LIST_PAGES = 20;
  * null when it doesn't. Depending on its version, it prints the list alone, with that key on
  * stderr, or an object with both.
  */
-const listPage = async (config: AristotleConfig, page: string | null, signal: AbortSignal) => {
+const listPage = async (
+  config: AristotleConfig,
+  page: string | null,
+  signal: AbortSignal,
+  archived = false,
+) => {
   const exit = await exec(
     config,
-    ["list", "--json", "--limit", "100", ...(page === null ? [] : ["--pagination-key", page])],
+    [
+      "list",
+      "--json",
+      "--limit",
+      "100",
+      ...(archived ? ["--archived"] : []),
+      ...(page === null ? [] : ["--pagination-key", page]),
+    ],
     LOOK_MS,
     signal,
   );

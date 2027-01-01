@@ -24,3 +24,19 @@ export const allRecords = (projectId: string) =>
       )
       .toSorted((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)),
   );
+
+/** When a proof was sent; for one sent before runs kept that, when its record changed last. */
+export const sentAt = (record: ProofRecord) => record.sent?.at ?? record.at;
+
+/**
+ * When proofs went into which Aristotle project, of every V3 Studio project: several can share one,
+ * which then shows what the later proof made of it. Nothing else of another project's is read out.
+ */
+export const allSends = Effect.map(store.entries(keys.PROOF_RECORDS, Records), (entries) =>
+  entries.flatMap(({ value }) =>
+    Object.values(value).flatMap((record) => {
+      const into = record.on?.project ?? record.sent?.into;
+      return into === undefined || record.state === "never" ? [] : [{ into, at: sentAt(record) }];
+    }),
+  ),
+);
