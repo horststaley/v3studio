@@ -11,6 +11,7 @@ import {
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import {
   SIGN_IN_CHANGING_ERROR_CODE,
+  SIGN_IN_CHANGING_ERROR_MESSAGE,
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
   findProviderHandoffAtRewindBoundary,
@@ -129,6 +130,7 @@ import {
   stoppedRunIdsOnProviderThread,
   pendingStoppedDelegatedTasks,
   pendingStoppedPullRequestWatches,
+  neverStarted,
   previousTurnInterruptedOnFailure,
   SERVER_FAILURE_INTERRUPT_NOTE,
   restartCancelledBackgroundWorkNote,
@@ -441,8 +443,6 @@ const START_GAVE_UP_MESSAGE =
 
 const SIGN_IN_POLL = Duration.seconds(2);
 const SIGN_IN_WAIT = Duration.minutes(15);
-const SIGN_IN_GAVE_UP_MESSAGE =
-  "This provider's sign-in was still changing after 15 minutes. Finish or cancel it, then try again.";
 
 const startFailureMessage = (error: Error): string => {
   const nestedCause = "cause" in error ? error.cause : undefined;
@@ -808,7 +808,7 @@ export const layer: Layer.Layer<
                     status,
                     ...started,
                     completedAt: now,
-                    ...(status === "failed" && input.startedAt === undefined
+                    ...(status === "failed" && input.startedAt === undefined && neverStarted(run)
                       ? { promptNeverSent: true as const }
                       : {}),
                   },
@@ -4188,7 +4188,7 @@ export const layer: Layer.Layer<
         attemptId: run.activeAttemptId,
         rootNodeId: run.rootNodeId,
         code: SIGN_IN_CHANGING_ERROR_CODE,
-        message: SIGN_IN_GAVE_UP_MESSAGE,
+        message: SIGN_IN_CHANGING_ERROR_MESSAGE,
       });
       return false;
     });

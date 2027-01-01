@@ -12,6 +12,7 @@ import {
   isWindowsDrivePath,
   normalizeProjectPathForComparison,
 } from "@t3tools/shared/path";
+import { SIGN_IN_CHANGING_ERROR_MESSAGE } from "@t3tools/contracts/orchestrationV2";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -387,6 +388,7 @@ export const make = Effect.gen(function* () {
           ending: status === "failed" ? "failed" : "stopped",
           detail: error ? `${status}: ${error}` : status,
           reply: "",
+          ...(error?.includes(SIGN_IN_CHANGING_ERROR_MESSAGE) ? { signInChanging: true } : {}),
         };
       }
       // The wait answered for a turn that has not ended. Asking again at once would spin.

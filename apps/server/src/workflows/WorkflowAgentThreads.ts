@@ -412,7 +412,9 @@ const make = Effect.gen(function* () {
         if (run.status !== "completed") {
           // Interrupted or cancelled is someone stopping it; the rest is the turn dying.
           const ending = run.status === "failed" ? ("failed" as const) : ("stopped" as const);
-          const unread = run.promptNeverSent === true ? { neverStarted: true } : {};
+          // The wait follows a continuation of the step's turn, whose own message says nothing of it.
+          const unread =
+            run.promptNeverSent === true && run.id === turn.turnId ? { neverStarted: true } : {};
           const records = yield* threads
             .getThreadRecords(threadId, ["turnItems"], {
               turnItemRunId: run.id,

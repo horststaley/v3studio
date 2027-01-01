@@ -9,7 +9,10 @@ import {
   ProviderSessionId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import { SIGN_IN_CHANGING_ERROR_CODE } from "@t3tools/contracts/orchestrationV2";
+import {
+  SIGN_IN_CHANGING_ERROR_CODE,
+  SIGN_IN_CHANGING_ERROR_MESSAGE,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Clock from "effect/Clock";
@@ -275,7 +278,10 @@ describe("Spec: Provider turn startup", () => {
   );
 
   describe("while the provider's sign-in changes", () => {
-    const signIn = (minutes: number, options: Pick<StoryOptions, "wrapProjectionStore"> = {}) =>
+    const signIn = (
+      minutes: number,
+      { from = 0, ...options }: Pick<StoryOptions, "wrapProjectionStore"> & { from?: number } = {},
+    ) =>
       Story.make({
         name: "sign-in-changing",
         ...options,
@@ -285,7 +291,9 @@ describe("Spec: Provider turn startup", () => {
               auth: {
                 isChangingCredentials: Effect.map(
                   Clock.currentTimeMillis,
-                  (now) => now < Duration.toMillis(Duration.minutes(minutes)),
+                  (now) =>
+                    now >= Duration.toMillis(Duration.minutes(from)) &&
+                    now < Duration.toMillis(Duration.minutes(minutes)),
                 ),
               },
             } as never),
@@ -338,10 +346,7 @@ describe("Spec: Provider turn startup", () => {
           assert.isNull(runs[0]?.startedAt);
           const error = turnItems.findLast((item) => item.type === "error");
           assert.equal(error?.failure.code, SIGN_IN_CHANGING_ERROR_CODE);
-          assert.equal(
-            error?.failure.message,
-            "This provider's sign-in was still changing after 15 minutes. Finish or cancel it, then try again.",
-          );
+          assert.equal(error?.failure.message, SIGN_IN_CHANGING_ERROR_MESSAGE);
         }),
 
         // The owner writes first: the wake they see unread is not told here, as it is sent again.
@@ -400,6 +405,39 @@ describe("Spec: Provider turn startup", () => {
         Story.advance("5 minutes"),
         Story.when(Thread.send(thread, "Did you see that?")),
         Story.turnStarts(thread, /Ship the parser first[\s\S]*Did you see that\?$/),
+      );
+    });
+
+    it.effect("keeps the owner's message behind a wake that waits, and starts both", () => {
+      const thread = Thread.ref("owner-writes-meanwhile");
+      return signIn(5)(
+        Story.when(stepThread(thread, "dispatcher")),
+        Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/1"))),
+        Story.advance("1 minute"),
+        Story.when(Thread.send(thread, "How is it going?")),
+        Story.runs(thread, ["starting", "queued"]),
+        Story.advance("4 minutes"),
+        Story.turnStarts(thread, "2 runs ended"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(thread, "How is it going?"),
+      );
+    });
+
+    it.effect("doesn't call a wake unsent whose turn the owner restarted into the wait", () => {
+      const thread = Thread.ref("restarted-into-wait");
+      return signIn(30, { from: 1 })(
+        Story.when(stepThread(thread, "dispatcher")),
+        Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/1"))),
+        Story.turnStarts(thread, "2 runs ended"),
+        Story.advance("1 minute"),
+        Story.when(Thread.restart(thread, "Look at the parser first")),
+        Story.turnInterrupts(thread),
+        Story.advance("15 minutes"),
+        Story.runs(thread, ["failed"]),
+        Story.projection(thread, ({ runs }) => {
+          assert.isNotNull(runs[0]?.startedAt);
+          assert.isUndefined(runs[0]?.promptNeverSent);
+        }),
       );
     });
 
