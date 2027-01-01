@@ -1063,7 +1063,9 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
     setField: Effect.fn("WorkflowSettings.setField")(function* () {
       return yield* new WorkflowSettingsError({ message: Workflows.OFF, problems: [] });
     }),
-    problemWith: () => Effect.succeed(Workflows.OFF),
+    problemWith: Effect.fn("WorkflowSettings.problemWith")(function* () {
+      return yield* Effect.succeed(Workflows.OFF);
+    }),
     folderChoices: Effect.fn("WorkflowSettings.folderChoices")(function* () {
       return yield* Effect.succeed({ choices: [], problem: Workflows.OFF });
     }),

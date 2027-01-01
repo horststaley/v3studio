@@ -36,6 +36,10 @@ const moved = (values: Values, changes: ReadonlyArray<Changed>) =>
     .filter(({ field, before }) => !same(values[field], before))
     .map(({ field }) => LOOP.fields[field].title);
 
+/** What the chat is told of a card. */
+const ended = (project: string, text: string) =>
+  `The card about the workflow settings of ${JSON.stringify(project)} has ended. ${text}. Tell the owner in one short sentence, and do nothing else.`;
+
 const entryOf = (settings: ReturnType<Loop["now"]>, project: string) =>
   Object.hasOwn(settings.entries, project) ? settings.entries[project] : undefined;
 
@@ -132,7 +136,7 @@ export const studioWorkflows = (loop: Loop) => {
         data: { body: changeBody(changes) },
         timeout: span(WAITS),
       });
-      const done = yield* Effect.gen(function* () {
+      const settled = Effect.gen(function* () {
         if (Option.isNone(answer)) {
           return yield* unanswered(run, CHANGE, {
             ranOut: `Nothing was changed: the owner didn't answer within ${WAITS}`,
@@ -197,6 +201,7 @@ export const studioWorkflows = (loop: Loop) => {
               : `Nothing was changed: ${refused}`,
         };
       });
+      const done = yield* settled;
       yield* T3.title(`Settings of ${named(project)}: ${done.text}`);
 
       const thread = yield* step(
@@ -209,7 +214,7 @@ export const studioWorkflows = (loop: Loop) => {
         const told = yield* agent.try(`tell/${k}`, {
           role: "studio",
           thread: { threadId: thread },
-          brief: `The card about the workflow settings of ${JSON.stringify(project)} has ended. ${done.text}. Tell the owner in one short sentence, and do nothing else.`,
+          brief: ended(project, done.text),
           headline: done.text,
           label: { title: "Telling the Studio chat", ...kept },
         });

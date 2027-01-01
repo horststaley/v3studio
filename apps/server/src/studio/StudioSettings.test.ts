@@ -129,9 +129,12 @@ const layer = StudioSettings.layer.pipe(
   ),
   Layer.provide(
     Layer.mergeAll(
-      Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([provider]) }),
-      Layer.mock(ServerEnvironment.ServerEnvironment)({
+      Layer.succeed(ProviderRegistry.ProviderRegistry, {
+        getProviders: Effect.succeed([provider]),
+      } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
+      Layer.succeed(ServerEnvironment.ServerEnvironment, {
         getEnvironmentId: Effect.succeed(EnvironmentId.make("env-1")),
+        getDescriptor: Effect.die("unused"),
       }),
     ),
   ),
@@ -177,26 +180,27 @@ describe("the list", () => {
 });
 
 describe("the app's settings", () => {
-  for (const [key, value, later, words] of AT_ONCE) {
-    it.effect(`changes ${key} at once, and sets it back`, () =>
-      Effect.gen(function* () {
-        const studio = yield* StudioSettings.StudioSettings;
-        const before = (yield* settingsNow)[key];
-        const change = (yield* studio.change({ setting: key, value }))!;
-        assert.deepEqual((yield* settingsNow)[key] as Schema.Json, value);
-        assert.equal(change.after, words);
-        assert.notEqual(change.before, change.after);
-        assert.isNull(change.undone);
-        // Set to what it is, it makes no second row.
-        assert.isNull(yield* studio.change({ setting: key, value }));
+  it.effect.each(AT_ONCE)("changes %s at once, and sets it back", ([key, value, , words]) =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const before = (yield* settingsNow)[key];
+      const change = (yield* studio.change({ setting: key, value }))!;
+      assert.deepEqual((yield* settingsNow)[key] as Schema.Json, value);
+      assert.equal(change.after, words);
+      assert.notEqual(change.before, change.after);
+      assert.isNull(change.undone);
+      // Set to what it is, it makes no second row.
+      assert.isNull(yield* studio.change({ setting: key, value }));
 
-        const undone = yield* studio.undo({ id: change.id }, phone);
-        assert.deepEqual((yield* settingsNow)[key], before);
-        assert.equal(undone.undone?.by, "Phone");
-      }).pipe(Effect.provide(layer)),
-    );
+      const undone = yield* studio.undo({ id: change.id }, phone);
+      assert.deepEqual((yield* settingsNow)[key], before);
+      assert.equal(undone.undone?.by, "Phone");
+    }).pipe(Effect.provide(layer)),
+  );
 
-    it.effect(`leaves ${key} alone when it was changed again before the Undo`, () =>
+  it.effect.each(AT_ONCE)(
+    "leaves %s alone when it was changed again before the Undo",
+    ([key, value, later]) =>
       Effect.gen(function* () {
         const studio = yield* StudioSettings.StudioSettings;
         const change = (yield* studio.change({ setting: key, value }))!;
@@ -205,8 +209,7 @@ describe("the app's settings", () => {
         assert.include(error.message, "changed again since, so nothing was undone");
         assert.deepEqual((yield* settingsNow)[key] as Schema.Json, later);
       }).pipe(Effect.provide(layer)),
-    );
-  }
+  );
 
   it.effect("refuses every other one, and says where it is", () =>
     Effect.gen(function* () {

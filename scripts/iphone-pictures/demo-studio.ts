@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as NodeSqlite from "node:sqlite";
 
 import { ScenarioError } from "../scenarios/shell.ts";
@@ -8,6 +9,7 @@ import { clock, type MinutesAgo } from "./demo-dispatcher.ts";
 export const STUDIO_CHAT = "studio-chat";
 const CHANGE = "studio-change-tags";
 const TITLE = "Hide threads with certain tags";
+const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 /** The Studio chat, which the server reads on its next start, as it does the demo threads. */
 export const addStudio = (db: NodeSqlite.DatabaseSync, project: string, minutesAgo: MinutesAgo) => {
@@ -73,7 +75,7 @@ export const giveStudio = (dbPath: string) =>
                ) WHERE thread_id = ?`,
             )
             .run(
-              JSON.stringify({
+              json({
                 environmentId: "demo",
                 runId: "demo-studio",
                 workflow: "loop-studio",
@@ -86,7 +88,7 @@ export const giveStudio = (dbPath: string) =>
           db.prepare(
             `INSERT OR REPLACE INTO workflow_store (key, value_json, updated_at)
              VALUES ('engine/studio/thread', ?, ?)`,
-          ).run(JSON.stringify(STUDIO_CHAT), at);
+          ).run(json(STUDIO_CHAT), at);
           db.prepare(
             `INSERT INTO studio_changes (
                id, target_json, title, page, before_json, after_json, before_text, after_text,
@@ -130,16 +132,7 @@ export const giveStudio = (dbPath: string) =>
             `INSERT INTO orchestration_v2_projection_turn_items (
                turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json
              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          ).run(
-            call.id,
-            STUDIO_CHAT,
-            run,
-            ordinal,
-            call.type,
-            call.status,
-            at,
-            JSON.stringify(call),
-          );
+          ).run(call.id, STUDIO_CHAT, run, ordinal, call.type, call.status, at, json(call));
           db.exec("COMMIT");
         } finally {
           db.close();

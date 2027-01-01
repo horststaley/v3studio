@@ -5280,7 +5280,6 @@
   "6bf2a0fd092728b2": "Strukturierte Barrierefreiheitselemente wurden einbezogen, haben aber keine lesbaren Namen oder Werte.",
   "2b3277dfb1df94a4": "Die App oder das Aufnahme-Backend hat keine verifizierten Barrierefreiheitsdaten geliefert.",
   "65a344d6c81c29b7": ["Änderung von ", ["setting"], " rückgängig machen"],
-  "c9868ba82d27c518": "Das konnte gerade nicht rückgängig gemacht werden.",
   "9511e5fedef1e7a9": "Vorher:",
   "79d6f5d4f970163d": "Nachher:",
   "9a27c0a71988f292": ["Rückgängig gemacht von ", { "i": 1, "v": "v" }],

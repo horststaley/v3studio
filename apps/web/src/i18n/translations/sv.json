@@ -4868,7 +4868,6 @@
   "6bf2a0fd092728b2": "Strukturerade tillgänglighetselement inkluderades, men de har inga läsbara namn eller värden.",
   "2b3277dfb1df94a4": "Appen eller inspelningsbackenden tillhandahöll ingen verifierad tillgänglighetsdata.",
   "65a344d6c81c29b7": ["Ångra ändringen av ", ["setting"]],
-  "c9868ba82d27c518": "Det gick inte att ångra just nu.",
   "9511e5fedef1e7a9": "Före:",
   "79d6f5d4f970163d": "Efter:",
   "9a27c0a71988f292": ["Ångrat från ", { "i": 1, "v": "v" }],

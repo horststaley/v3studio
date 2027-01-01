@@ -1,11 +1,15 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
-import { STUDIO_WORKFLOW, StudioError, type StudioChange } from "@t3tools/contracts/studio";
+import {
+  STUDIO_WORKFLOW,
+  StudioError,
+  type StudioChange,
+  type StudioChanges,
+} from "@t3tools/contracts/studio";
 import type { WorkflowRunsSnapshot } from "@t3tools/contracts/workflow";
 import { settingsPageHref } from "@t3tools/shared/settingsPageLinks";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -19,13 +23,14 @@ import {
   CLAUDE_PROVIDER,
   ENVIRONMENT_ID,
   installFakeEnvironment,
+  liveAnswer,
   threadWithHistory,
   type FakeDriver,
   type FakeThread,
 } from "../../../test/fakeEnvironment";
 import { openApp } from "../../../test/openApp";
 
-// The socket is the only fake layer.
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- The whole app runs; the socket is its only fake layer, and the app takes it from nowhere else.
 vi.mock(
   "../../../../../packages/client-runtime/src/connection/driver.ts",
   async (importOriginal) => {
@@ -123,16 +128,13 @@ const card: WorkflowRunsSnapshot = {
   ],
 };
 
-// The app keeps these subscriptions from one test to the next, so each test says what they hold.
-const workflows = Effect.runSync(SubscriptionRef.make<WorkflowRunsSnapshot>(card));
-const changes = Effect.runSync(
-  SubscriptionRef.make<{ readonly changes: ReadonlyArray<StudioChange> }>({ changes: [] }),
-);
+const workflows = liveAnswer<WorkflowRunsSnapshot>(card);
+const changes = liveAnswer<StudioChanges>({ changes: [] });
 
 /** A server with the chat in it, and what its rows and cards say. */
 function server(snapshot: WorkflowRunsSnapshot) {
-  Effect.runSync(SubscriptionRef.set(workflows, snapshot));
-  Effect.runSync(SubscriptionRef.set(changes, { changes: [change] }));
+  workflows.set(snapshot);
+  changes.set({ changes: [change] });
   const opened = vi.fn(() => Effect.succeed({ threadId: chat.id }));
   const undo = vi.fn(
     (_input: { readonly id: string }): Effect.Effect<void, StudioError> => Effect.void,
@@ -142,8 +144,8 @@ function server(snapshot: WorkflowRunsSnapshot) {
       providers: [CLAUDE_PROVIDER],
       settings: { workflowsEnabled: true },
     }),
-    answerRpc(WS_METHODS.workflowsSubscribe, () => SubscriptionRef.changes(workflows)),
-    answerRpc(WS_METHODS.studioChanges, () => SubscriptionRef.changes(changes)),
+    answerRpc(WS_METHODS.workflowsSubscribe, workflows.answer),
+    answerRpc(WS_METHODS.studioChanges, changes.answer),
     answerRpc(WS_METHODS.studioOpen, opened),
     answerRpc(WS_METHODS.studioUndo, undo as never),
   ];
@@ -151,12 +153,7 @@ function server(snapshot: WorkflowRunsSnapshot) {
     opened,
     undo,
     /** As when this device or another one undid it: the server tells every device. */
-    undone: (by: string) =>
-      Effect.runSync(
-        SubscriptionRef.set(changes, {
-          changes: [{ ...change, undone: { at, by } }],
-        }),
-      ),
+    undone: (by: string) => changes.set({ changes: [{ ...change, undone: { at, by } }] }),
     [Symbol.dispose]: () => held.forEach((one) => one[Symbol.dispose]()),
   };
 }

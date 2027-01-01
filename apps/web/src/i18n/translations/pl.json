@@ -5654,7 +5654,6 @@
   "6bf2a0fd092728b2": "Uwzględniono ustrukturyzowane elementy dostępności, ale nie mają one czytelnych nazw ani wartości.",
   "2b3277dfb1df94a4": "Aplikacja lub backend przechwytywania nie udostępnił zweryfikowanych danych dostępności.",
   "65a344d6c81c29b7": ["Cofnij zmianę ustawienia ", ["setting"]],
-  "c9868ba82d27c518": "Nie udało się teraz tego cofnąć.",
   "9511e5fedef1e7a9": "Przed:",
   "79d6f5d4f970163d": "Po:",
   "9a27c0a71988f292": ["Cofnięto z urządzenia ", { "i": 1, "v": "v" }],

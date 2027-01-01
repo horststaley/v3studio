@@ -53,16 +53,16 @@ const handlersWith = (
           Workflows.Workflows,
           Workflows.Workflows.of({ ...Workflows.disabled, ...workflows }),
         ),
-        Layer.mock(StudioSettings.StudioSettings)({
+        Layer.succeed(StudioSettings.StudioSettings, {
           app: Effect.succeed({ pages: [] }),
           models: Effect.succeed([]),
           changes: Stream.empty,
-          change: ({ setting, value }) =>
+          change: ({ setting, value }: { setting: string; value: unknown }) =>
             setting !== "dispatcher_digest"
               ? Effect.fail(new StudioError({ message: `${setting} can't be changed here.` }))
               : Effect.succeed(value === true ? null : CHANGE),
           asked: () => Effect.succeed([ROUNDS]),
-        }),
+        } as unknown as StudioSettings.StudioSettings["Service"]),
       ),
     ),
   );

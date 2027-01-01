@@ -1,4 +1,5 @@
 import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { assert, it } from "@effect/vitest";
@@ -82,28 +83,27 @@ const world = (
               ),
           }),
         ),
-        Layer.mock(ThreadManagement.ThreadManagementService)({
-          getThreadShell: (id) =>
+        Layer.succeed(ThreadManagement.ThreadManagementService, {
+          getThreadShell: (id: ThreadId) =>
             Effect.sync(() => {
               const shell = shells.get(id);
               return shell === undefined
                 ? null
                 : ({ id, ...shell, workflowRun: { role: shell.role ?? "studio" } } as never);
             }),
-          dispatch: (command) =>
+          dispatch: (command: OrchestrationV2Command) =>
             Effect.sync(() => {
               assert.equal(command.type, "thread.unarchive");
               if ("threadId" in command) shells.get(command.threadId)!.archivedAt = null;
               return {} as never;
             }),
-        }),
-        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-          namedProjectsRoot: "/projects",
+        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+        Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
           ensureScratchProject: Effect.succeed({ projectId: ProjectId.make("scratch") }),
-        }),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({
+        } as unknown as ManagedProjectFolders.ManagedProjectFolders["Service"]),
+        Layer.succeed(ProviderRegistry.ProviderRegistry, {
           getProviders: Effect.succeed(options.providers ?? [provider("claudeAgent")]),
-        }),
+        } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
         ServerSettings.layerTest(options.settings ?? {}),
       ),
     ),

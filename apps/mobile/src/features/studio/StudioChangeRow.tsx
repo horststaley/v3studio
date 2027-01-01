@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  atomCommandFailureMessage,
   isAtomCommandInterrupted,
-  squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { StudioChange } from "@t3tools/contracts/studio";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 
@@ -16,7 +16,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 /** One setting the Studio chat changed: what it was, what it is, and the way back. */
-export function StudioChangeRow(props: {
+function StudioChangeRow(props: {
   readonly change: StudioChange;
   readonly canUndo: boolean;
   /** Undoes it; resolves to why it wasn't undone, or to null. */
@@ -93,6 +93,7 @@ export function ThreadStudioChange(props: {
     label: "studio change undo",
     reportFailure: false,
   });
+  const messages = useMessages();
   const change = data?.changes.find(({ id }) => id === changeId);
   if (change === undefined) {
     // Not read yet, or so old that the server lists it no more.
@@ -109,8 +110,7 @@ export function ThreadStudioChange(props: {
       onUndo={async () => {
         const result = await undo({ environmentId, input: { id: change.id } });
         if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
-        const failure = squashAtomCommandFailure(result);
-        return failure instanceof Error ? failure.message : gt`It couldn't be undone just now.`;
+        return atomCommandFailureMessage(result, messages);
       }}
     />
   );

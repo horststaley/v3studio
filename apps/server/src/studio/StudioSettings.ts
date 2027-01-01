@@ -1,10 +1,7 @@
 // What the Studio chat does with settings: reads them, changes the few the server's list lets it
 // change at once, and keeps each change with both values, so that the owner can undo it from any
 // device. `settingsList.ts` is the list, and every action here goes by it.
-import {
-  type ModelSelection,
-  ModelSelection as ModelSelectionSchema,
-} from "@t3tools/contracts/modelSelection";
+import { ModelSelection as ModelSelectionSchema } from "@t3tools/contracts/modelSelection";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { isProviderAvailable } from "@t3tools/contracts/server";
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
@@ -389,65 +386,68 @@ const make = Effect.gen(function* () {
         : value || "None"
       : fieldWords(known, field, value);
 
-  const undo = Effect.fn("StudioSettings.undo")(function* (
-    { id }: StudioUndoInput,
-    by: WorkflowSettings.SavedBy,
-  ) {
-    if (by.sessionId === undefined) {
-      return yield* fail("Only an app the owner signed in to can undo a change.");
-    }
-    const [row] = yield* sql`SELECT ${columns} FROM studio_changes WHERE id = ${id}`.pipe(
-      Effect.flatMap(decodeRows),
-      Effect.mapError(() => fail("The change couldn't be read just now.")),
-    );
-    if (row === undefined) return yield* fail("This change is no longer kept.");
-    if (row.undoneAt !== null) return toChange(row);
-    const again = fail(
-      `${row.title} was changed again since, so nothing was undone. It stays as it is now.`,
-    );
-    const { target } = row;
-    if (target.kind === "project") {
-      const known = yield* providers;
-      const { changed: wrote } = yield* workflowSettings
-        .setField(
-          {
-            name: LOOP_SETTINGS,
-            entry: target.entry,
-            field: target.field,
-            value: row.before ?? undefined,
-            was: { value: row.after ?? undefined },
-          },
-          { label: by.label, sessionId: by.sessionId },
-          nameIn(known),
-        )
-        .pipe(Effect.mapError((error) => fail(error.message)));
-      if (!wrote) return yield* again;
-    } else {
-      // A setting taken off the list since is the owner's to change on its page.
-      if (appSetting(target.key)?.way !== "now") {
-        return yield* fail(`${row.title} can only be changed on its page now.`);
+  const undo = Effect.fn("StudioSettings.undo")(
+    function* ({ id }: StudioUndoInput, by: WorkflowSettings.SavedBy) {
+      if (by.sessionId === undefined) {
+        return yield* fail("Only an app the owner signed in to can undo a change.");
       }
-      let wrote = false;
-      const at = DateTime.formatIso(yield* DateTime.now);
-      yield* writeApp(
-        {
-          [target.key]: row.before,
-          ...(target.key === "defaultSidebarRowLayout" ? { defaultSidebarRowLayoutSetAt: at } : {}),
-        },
-        (current) => {
-          wrote = same(current[target.key as keyof ServerSettings], row.after);
-          return wrote;
-        },
+      const [row] = yield* sql`SELECT ${columns} FROM studio_changes WHERE id = ${id}`.pipe(
+        Effect.flatMap(decodeRows),
+        Effect.mapError(() => fail("The change couldn't be read just now.")),
       );
-      if (!wrote) return yield* again;
-    }
-    const at = DateTime.formatIso(yield* DateTime.now);
-    yield* sql`
+      if (row === undefined) return yield* fail("This change is no longer kept.");
+      if (row.undoneAt !== null) return toChange(row);
+      const again = fail(
+        `${row.title} was changed again since, so nothing was undone. It stays as it is now.`,
+      );
+      const { target } = row;
+      if (target.kind === "project") {
+        const known = yield* providers;
+        const { changed: wrote } = yield* workflowSettings
+          .setField(
+            {
+              name: LOOP_SETTINGS,
+              entry: target.entry,
+              field: target.field,
+              value: row.before ?? undefined,
+              was: { value: row.after ?? undefined },
+            },
+            { label: by.label, sessionId: by.sessionId },
+            nameIn(known),
+          )
+          .pipe(Effect.mapError((error) => fail(error.message)));
+        if (!wrote) return yield* again;
+      } else {
+        // A setting taken off the list since is the owner's to change on its page.
+        if (appSetting(target.key)?.way !== "now") {
+          return yield* fail(`${row.title} can only be changed on its page now.`);
+        }
+        let wrote = false;
+        const at = DateTime.formatIso(yield* DateTime.now);
+        yield* writeApp(
+          {
+            [target.key]: row.before,
+            ...(target.key === "defaultSidebarRowLayout"
+              ? { defaultSidebarRowLayoutSetAt: at }
+              : {}),
+          },
+          (current) => {
+            wrote = same(current[target.key as keyof ServerSettings], row.after);
+            return wrote;
+          },
+        );
+        if (!wrote) return yield* again;
+      }
+      const at = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`
       UPDATE studio_changes SET undone_at = ${at}, undone_by = ${by.label} WHERE id = ${id}
     `.pipe(Effect.orDie);
-    yield* PubSub.publish(changed, undefined);
-    return toChange({ ...row, undoneAt: at, undoneBy: by.label });
-  });
+      yield* PubSub.publish(changed, undefined);
+      return toChange({ ...row, undoneAt: at, undoneBy: by.label });
+    },
+    Effect.uninterruptible,
+    inTurn,
+  );
 
   return StudioSettings.of({
     app: Effect.gen(function* () {
@@ -664,7 +664,7 @@ const make = Effect.gen(function* () {
       );
       return problem === undefined ? asked : yield* fail(problem);
     }),
-    undo: (input, by) => undo(input, by).pipe(Effect.uninterruptible, inTurn),
+    undo,
     changes: Stream.unwrap(
       Effect.gen(function* () {
         // Subscribe before reading so a change between the two is not lost.

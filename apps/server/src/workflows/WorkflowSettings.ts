@@ -778,7 +778,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
         const after = entryOf(at.declared.handle.now(), change.entry)?.values[change.field];
         return { changed: true, before, after };
       }, inTurn),
-      problemWith: (name, entry, fields, nameOf) =>
+      problemWith: Effect.fn("WorkflowSettings.problemWith")((name, entry, fields, nameOf) =>
         Effect.sync(() => {
           const one = declared.get(name)?.declared;
           const now = one?.handle.now();
@@ -797,6 +797,7 @@ export const makeRegistry = Effect.fn("WorkflowSettings.makeRegistry")(function*
           const found = problems(one, values, waitingIn(one, values), { nameOf, from });
           return found.length === 0 ? undefined : found.map(({ message }) => message).join("; ");
         }),
+      ),
       undo: Effect.fn("WorkflowSettings.undo")(function* (input, by, nameOf) {
         const at = declared.get(input.name);
         if (at === undefined) {

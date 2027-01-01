@@ -49,6 +49,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import type * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -728,5 +729,17 @@ export function answerRpc(method: string, handler: RpcHandler): Disposable {
       if (previous) handlers[method] = previous;
       else delete handlers[method];
     },
+  };
+}
+
+/**
+ * Answers a subscription with `first` and then with each value given to `set`. The app keeps some
+ * subscriptions from one test to the next, so make one for the whole file.
+ */
+export function liveAnswer<A>(first: A) {
+  const held = Effect.runSync(SubscriptionRef.make(first));
+  return {
+    answer: () => SubscriptionRef.changes(held),
+    set: (value: A) => Effect.runSync(SubscriptionRef.set(held, value)),
   };
 }

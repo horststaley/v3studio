@@ -13,7 +13,7 @@ const list = (parts: ReadonlyArray<string>) => (parts.length === 0 ? "None" : pa
 const text = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
 
 /** A model and its options as the app names them: "Opus 5.6, high". */
-export const modelWords = (providers: Providers, value: unknown): string => {
+const modelWords = (providers: Providers, value: unknown): string => {
   if (!Predicate.hasProperty(value, "model")) return "None";
   const { instanceId, model, options } = value as ModelSelection;
   const found = providers

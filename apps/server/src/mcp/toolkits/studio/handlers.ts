@@ -13,7 +13,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { StudioToolkit } from "./tools.ts";
 
 /** The loop's workflow that asks the owner for a project's changes. */
-export const STUDIO_CHANGE = "loop-studio-change";
+const STUDIO_CHANGE = "loop-studio-change";
 /** How long a card is waited for to reach the owner. */
 const ASK_WAITS = "1 minute";
 /** How many of this chat's cards may wait for the owner at once. */
