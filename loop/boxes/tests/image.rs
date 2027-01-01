@@ -425,6 +425,7 @@ fn builds_each_role_s_image_with_its_pins_and_walls() {
     let _watch = watch(IMAGE_TEST_LIMIT, None);
     let Some(podman) = podman() else { return };
     let pins = pins();
+    let mut tags = Vec::new();
     for role in ["builder", "reviewer"] {
         let tag = format!("localhost/loop-box-test:{role}-{}", std::process::id());
         let built = run_within(
@@ -549,18 +550,36 @@ fn builds_each_role_s_image_with_its_pins_and_walls() {
         a_box_commits_in_its_own_checkout(&podman, &tag, role);
         if role == "builder" {
             the_browser_image_pictures_a_local_page_in_a_box(&podman, &tag);
-            the_dispatcher_image_keeps_what_it_installs(&podman, &tag);
+            tags.push(the_dispatcher_image_keeps_what_it_installs(&podman, &tag));
         }
         if role == "reviewer" {
             a_fireworks_reviewer_reviews_through_its_route(&podman, &tag);
         }
+        tags.push(tag);
+    }
+    a_project_s_own_image_file_is_built_on_each(&podman, &tags);
+    run_within(
+        Command::new(&podman).args(["rmi", "--force"]).args(&tags),
+        b"",
+        RUN_LIMIT,
+    );
+}
 
-        run_within(
-            Command::new(&podman).args(["rmi", "--force", &tag]),
+/// `packages.sh file` on each role's image, by its digest as a workspace names it.
+fn a_project_s_own_image_file_is_built_on_each(podman: &Path, tags: &[String]) {
+    let mut script = Command::new("tests/image-file.sh");
+    script.current_dir(env!("CARGO_MANIFEST_DIR"));
+    for tag in tags {
+        let out = run_within(
+            Command::new(podman).args(["image", "inspect", "--format={{.Digest}}", tag]),
             b"",
             RUN_LIMIT,
         );
+        let digest = String::from_utf8(out.stdout).unwrap();
+        script.arg(format!("localhost/loop-box-test@{}", digest.trim()));
     }
+    let out = run_within(&mut script, b"", BUILD_LIMIT);
+    assert!(out.status.success(), "{}", text(&out));
 }
 
 /// The launcher's own options with the role's image: the relay makes the box's checkout from
@@ -699,7 +718,7 @@ fn a_box_commits_in_its_own_checkout(podman: &Path, tag: &str, role: &str) {
 /// The dispatcher image, built on the project's builder image: the dispatcher's own rules in the
 /// builder's place, and ordinary tools. With the launcher's own options and a lasting home, what
 /// one box installs with npm, pip and venv runs in the next, and Claude Code goes on in its session.
-fn the_dispatcher_image_keeps_what_it_installs(podman: &Path, builder: &str) {
+fn the_dispatcher_image_keeps_what_it_installs(podman: &Path, builder: &str) -> String {
     let tag = format!("localhost/loop-box-test:dispatcher-{}", std::process::id());
     let built = run_within(
         Command::new(podman)
@@ -881,11 +900,7 @@ PY
         "{asked:#?}"
     );
     std::fs::remove_dir_all(&root).unwrap();
-    run_within(
-        Command::new(podman).args(["rmi", "--force", &tag]),
-        b"",
-        RUN_LIMIT,
-    );
+    tag
 }
 
 /// The browser image, built on the role's image: its pinned Chrome and Playwright, root's and

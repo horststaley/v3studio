@@ -1771,7 +1771,65 @@ describe("proving a PR with Aristotle", () => {
     expect(JSON.stringify(ended.steps)).not.toContain("a".repeat(36));
   });
 
-  it("refuses a file of a kind it doesn't send, or named like a credential", async () => {
+  it("leaves a document out of the builder's offer, and the card, the page and the prompt name it", async () => {
+    const ended = await runTicket(
+      proving({
+        agent: (turn) =>
+          turn.step === "proof/1/offer"
+            ? {
+                ...OFFER,
+                files: ["src/ring.c", "docs/spec.md"],
+                context: ["src/ring.h", "notes.md"],
+              }
+            : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(commands(ended.world)).toEqual(["submit", "show"]);
+    const check = ended.steps.find((step) => step.name === "proof/1/check")!;
+    expect(check.bookkeeping).not.toBe(true);
+    expect(check.outcome).toBe(
+      "Left out docs/spec.md and notes.md, which aren't code Aristotle takes",
+    );
+    const card = asked(ended.world, "proof/1/ask");
+    expect(card.title).toContain("prove src/ring.c for");
+    expect(card.data.body).toContain(
+      "Left out, as Aristotle takes only code and build files: `docs/spec.md`, `notes.md`.",
+    );
+    const [task] = ended.world.aristotle()!.projects[0]!.tasks;
+    expect(task!.prompt).toContain("Prove these properties of src/ring.c, as they are");
+    expect(task!.prompt).toContain(
+      "not sent, as they aren't code you take: docs/spec.md, notes.md.",
+    );
+    expect(Object.keys(ended.world.aristotle()!.projects[0]!.files).toSorted()).toEqual([
+      "src/ring.c",
+      "src/ring.h",
+    ]);
+  });
+
+  it("refuses an offer whose only changed file is a document, as none of the rest is changed", async () => {
+    const ended = await runTicket(
+      proving({
+        github: (state) => {
+          state.changed = ["src/other.c", "docs/spec.md"];
+          state.files.set("src/ring.c", RING);
+          state.files.set("src/ring.h", HEADER);
+        },
+        agent: (turn) =>
+          turn.step === "proof/1/offer"
+            ? { ...OFFER, files: ["src/ring.c", "docs/spec.md"] }
+            : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(commands(ended.world)).toEqual([]);
+    expect(ended.steps.find((step) => step.name === "proof/1/check")!.points).toEqual([
+      "none of the files to prove is one this pull request changes",
+      "Left out: docs/spec.md, which isn't code Aristotle takes",
+    ]);
+  });
+
+  it("refuses a whole offer with a file named like a credential, whatever else is left out", async () => {
     const ended = await runTicket(
       proving({
         agent: (turn) =>
@@ -1785,7 +1843,7 @@ describe("proving a PR with Aristotle", () => {
     expect(ended.steps.find((step) => step.name === "proof/1/check")!.points).toEqual([
       "deploy/.env: named like a file that holds a credential",
       "keys/server.pem: named like a file that holds a credential",
-      "notes.md: not C, C++, Rust or Verilog, nor a build file they need",
+      "Left out: notes.md, which isn't code Aristotle takes",
     ]);
   });
 });

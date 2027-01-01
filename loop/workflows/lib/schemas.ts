@@ -224,6 +224,14 @@ export const ProofBefore = Schema.NullOr(
   }),
 );
 
+/** Why none can go: each problem, and for a run the ticket asks for, all of them in plain words. */
+const ProofRefused = Schema.Struct({
+  state: Schema.Literal("refused"),
+  problems: Schema.Array(Schema.String),
+  /** Absent for a builder's offer, and from a check before it was kept. */
+  why: Schema.optional(Schema.String),
+});
+
 /**
  * An Aristotle project the settings name, as it stood when the run looked: `ready` for a proof, or
  * why none can go there now.
@@ -256,7 +264,7 @@ export const ProofReady = Schema.Union([
     url: Schema.NullOr(Schema.String),
   }),
   Schema.Struct({ state: Schema.Literals(["unread", "gone"]), why: Schema.String }),
-  Schema.Struct({ state: Schema.Literal("refused"), problems: Schema.Array(Schema.String) }),
+  ProofRefused,
 ]);
 export type ProofReady = typeof ProofReady.Type;
 
@@ -391,10 +399,12 @@ export const ProofWatched = Schema.Union([
   }),
 ]);
 
+/** The files named that stay out, as Aristotle doesn't take their kind; absent when none does. */
+const left = Schema.optional(Schema.Array(Schema.String));
 /** What the run checked before asking to prove: the files it may send, or why none can go. */
 export const ProofChecked = Schema.Union([
-  Schema.Struct({ state: Schema.Literal("ok"), bytes: Schema.Number }),
-  Schema.Struct({ state: Schema.Literal("refused"), problems: Schema.Array(Schema.String) }),
+  Schema.Struct({ state: Schema.Literal("ok"), bytes: Schema.Number, left }),
+  Schema.Struct({ ...ProofRefused.fields, left }),
 ]);
 
 /** The threads a project's dispatcher runs made, and the one it last worked in. */

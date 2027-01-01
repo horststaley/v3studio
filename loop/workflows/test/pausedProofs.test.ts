@@ -49,6 +49,7 @@ const scenario = ({
   aristotle,
   prove,
   asks,
+  files = ["src/ring.c"],
   ...rest
 }: Omit<Partial<Scenario>, "aristotle"> & {
   readonly script: ReadonlyArray<FakeTask>;
@@ -56,6 +57,8 @@ const scenario = ({
   readonly prove?: Record<string, string>;
   /** The ticket asks for a check before the build, in place of the builder's offer or beside it. */
   readonly asks?: boolean | "too";
+  /** What the ticket and the builder name to prove. */
+  readonly files?: ReadonlyArray<string>;
 }): Scenario => {
   let gates = 0;
   return {
@@ -65,7 +68,7 @@ const scenario = ({
             ...dispatches(),
             ...(asks === true || asks === "too"
               ? {
-                  spec: { files: ["src/ring.c"], context: [], properties: ["It stays in bounds."] },
+                  spec: { files, context: [], properties: ["It stays in bounds."] },
                 }
               : {}),
           }
@@ -75,7 +78,7 @@ const scenario = ({
             ? {
                 worth: asks !== true,
                 why: "ring_push indexes an array with a counter.",
-                files: ["src/ring.c"],
+                files,
                 context: [],
                 properties: ["ring_push never writes past the end of data."],
               }
@@ -430,6 +433,42 @@ describe("a proof Aristotle pauses", () => {
     const build = ended.world.turns.find((turn) => turn.step === "build")!.prompt;
     expect(build).toContain("ring_push_in_bounds");
     expect(build).toContain("Its run ended as paused");
+  });
+
+  it.each([
+    // It goes on in the check's project, where one of the three reads as it did before.
+    ["goes on", WAIT, 4, "Aristotle: 2 proved, 1 not checked again."],
+    ["is gone on without", WITHOUT, FOR_GOOD, "run stopped before its end, paused"],
+  ] as const)("keeps a document left out when it %s", async (_, choice, looks, merge) => {
+    const ended = await runTicket(
+      scenario({
+        asks: "too",
+        files: ["src/ring.c", "docs/spec.md"],
+        script: [pausing(noCredits(looks)), pausing(noCredits(looks))],
+        aristotle: { credits: [1000, 0] },
+        answer: (name) => (PAUSED.test(name) ? choice : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(pauseCards(ended).map((step) => step.name)).toEqual([
+      "spec/paused/1",
+      "proof/1/paused/1",
+    ]);
+    for (const at of ["spec", "proof/1"]) {
+      expect(ended.steps.find((step) => step.name === `${at}/check`)!.outcome).toBe(
+        "Left out docs/spec.md, which isn't code Aristotle takes",
+      );
+      expect(card(ended.world, `${at}/ask`).data.body).toContain("Left out, as Aristotle takes");
+    }
+    const { projects } = ended.world.aristotle()!;
+    const prompts = projects.flatMap(({ tasks }) => tasks.map(({ prompt }) => prompt));
+    expect(prompts).toHaveLength(2);
+    for (const prompt of prompts) expect(prompt).toContain("aren't code you take: docs/spec.md.");
+    for (const { files } of projects) expect(Object.keys(files)).toEqual(["src/ring.c"]);
+    const build = ended.world.turns.find((turn) => turn.step === "build")!.prompt;
+    expect(build).toMatch(/check properties of ` ?src\/ring\.c ?` as they are/);
+    expect(build).toContain("ring_push_in_bounds");
+    expect(card(ended.world, `merge/${H1}`).title).toContain(merge);
   });
 });
 

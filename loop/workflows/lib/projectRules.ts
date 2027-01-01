@@ -12,11 +12,12 @@ import {
   sameList,
   showsAsWritten,
 } from "./projectCard.ts";
-import { BY_HAND, FIRST_CHECK } from "./projectFacts.ts";
+import { BY_HAND, FIRST_CHECK, IMAGE_FILE } from "./projectFacts.ts";
 import type {
   Choice,
   Choices,
   Facts,
+  Image,
   Lists,
   Model,
   Note,
@@ -86,10 +87,25 @@ const factsAt = (facts: Facts, tickets: Tickets | undefined): Facts => {
       };
 };
 
+export const sameImage = (a: Image | null | undefined, b: Image | null | undefined) =>
+  a?.path === b?.path && a?.commit === b?.commit;
+/** The image files a workspace can be built from; undefined where there is none to choose. */
+const imagesOf = ({ images, held }: Facts): Lists["images"] => {
+  if (images === undefined) return undefined;
+  const { commit, paths } = images;
+  const newest = commit === null ? [] : paths.map((path) => ({ path, commit, inUse: false }));
+  const all =
+    held.image === undefined || newest.some((one) => sameImage(one, held.image))
+      ? newest
+      : [{ ...held.image, inUse: true }, ...newest];
+  return all.length === 0 ? undefined : all;
+};
+
 /** What each choice may be. */
 export const listsOf = (facts: Facts): Lists => {
   const server = serverOf(facts);
   const github = githubOf(facts);
+  const images = imagesOf(facts);
   return {
     repos: facts.repos.values,
     branches: github?.branches ?? [],
@@ -103,15 +119,31 @@ export const listsOf = (facts: Facts): Lists => {
     sites: server?.sites ?? [],
     labels: facts.labels.values,
     states: facts.states.values,
+    ...(images === undefined ? {} : { images }),
   };
 };
 
-/** All of a setup: the choices, and what code works out beside them. */
+/** Whether an app from before image files sent these choices for a project that has one: it stays. */
+const keepsImage = ({ held }: Facts, image: Choices["image"], packages: Choices["packages"] = []) =>
+  image === undefined && held.image !== undefined && packages.length === 0;
+
+/**
+ * All of a setup: the choices, and what code works out beside them. `text` is the image file's, without
+ * which that is left out.
+ */
 export const settingsOf = (
   facts: Facts,
-  { packages, tickets, ...choices }: Choices,
+  {
+    image,
+    // The server keeps an image file until it is told of packages, if only of none.
+    packages = image === null && facts.held.image !== undefined ? [] : undefined,
+    tickets,
+    ...choices
+  }: Choices,
+  text?: string,
 ): ProjectSettings => ({
   ...choices,
+  ...(image == null || text === undefined ? {} : { image: { ...image, text } }),
   ...(tickets === undefined ? {} : { tickets }),
   // One that nobody picked a list for has none to leave: it only had its repository's issues.
   ...(tickets !== undefined &&
@@ -120,7 +152,10 @@ export const settingsOf = (
   !sameList(facts.tickets.now, tickets)
     ? { from: facts.tickets.now }
     : {}),
-  ...(packages === undefined ? {} : { packages: sorted(packages) }),
+  // An image file is in place of them.
+  ...(packages === undefined || image != null || keepsImage(facts, image, packages)
+    ? {}
+    : { packages: sorted(packages) }),
   project: facts.project,
   name: facts.name,
   checkout: facts.root,
@@ -153,8 +188,8 @@ export const problemsOf = (all: Facts, choices: Choices): ReadonlyArray<Problem>
   };
   for (const [key, value] of Object.entries(facts.held)) {
     const choice = key as Choice;
-    // The one setting another setup may change.
-    if (choice === "packages") continue;
+    // What another setup may change.
+    if (choice === "packages" || choice === "image") continue;
     // An app from before this choice doesn't send it, and then the tickets stay where they are.
     if (choice === "tickets" && choices.tickets === undefined) continue;
     if (value === undefined || same(plain(choice, value), plain(choice, choices[choice]))) continue;
@@ -224,6 +259,18 @@ export const problemsOf = (all: Facts, choices: Choices): ReadonlyArray<Problem>
     (choices.packages ?? []).length === 0 || server === undefined || server.packages !== undefined,
     "packages",
     "This server can't add tools to a workspace yet. Set BOX_USER in /etc/v3studio-update.conf, and run sudo loop/update/setup.sh once in its checkout.",
+  );
+  need(
+    choices.image == null || server === undefined || facts.images !== undefined,
+    "image",
+    "This server can't build a workspace from an image file yet. Update it, and run sudo loop/update/setup.sh once in its checkout.",
+  );
+  need(
+    choices.image !== undefined ||
+      facts.held.image === undefined ||
+      (choices.packages ?? []).length === 0,
+    "packages",
+    "The project's workspace is built from an image file now, which this app doesn't know of. Update the app to add tools instead.",
   );
   need(
     server === undefined || lists.sites.some(({ name }) => name === choices.sites),
@@ -729,12 +776,46 @@ const rulesPick = (facts: Facts, makes: boolean): Proposed => {
             "What it needs couldn't be told from its files now, so add that yourself.",
           ),
         }),
+    ...(imagesOf(facts) === undefined ? {} : { image: rulesImage(facts) }),
     ...(ticketLists(facts) === undefined ? {} : { tickets: rulesTickets(facts) }),
   };
 };
 
+/** The image file proposed: the one made for this. Any other is there to pick. */
+const rulesImage = ({ images, held }: Facts) => {
+  const commit = images?.commit ?? null;
+  const newest = (path: string, why: string) =>
+    commit === null || images?.paths.includes(path) !== true
+      ? undefined
+      : byRules({ path, commit }, why);
+  return (
+    (images?.changed === true && held.image !== undefined
+      ? newest(
+          held.image.path,
+          "The file changed since the workspace was built from it. This builds it again.",
+        )
+      : undefined) ??
+    newest(IMAGE_FILE, "The repository has this file for its workspace.") ??
+    byRules(null, "The repository has image files, but none that is named for this.")
+  );
+};
+
 export const LAST_TIME = "You chose this last time.";
+const GONE = "What you chose last time isn't possible any more.";
 export const HAS_ALREADY = "The project has this already.";
+type OwnImage = NonNullable<Proposed["image"]>;
+/** As a choice from before, but at the newest commit: what was wrong with the file may be right there. */
+const imageFor = ({ images, held }: Facts, last: Choices["image"], own: OwnImage): OwnImage => {
+  if (last === null) return byRules(null, LAST_TIME);
+  const commit = images?.commit ?? null;
+  const other = last === undefined || sameImage(last, held.image) ? undefined : last;
+  if (other !== undefined && commit !== null && images?.paths.includes(other.path) === true) {
+    return byRules({ path: other.path, commit }, LAST_TIME);
+  }
+  const now =
+    held.image === undefined || images?.changed === true ? own : byRules(held.image, HAS_ALREADY);
+  return other === undefined || commit === null ? now : { ...now, why: `${GONE} ${now.why}` };
+};
 const NONE_ADDED = "Nothing was added to its workspace yet.";
 
 /**
@@ -762,6 +843,7 @@ export const choicesFor = (
       if (choice === "firstTicket" && facts.filed) return [name, own];
       const held = choice === "firstTicket" ? undefined : facts.held[choice];
       const last = elsewhere?.has(choice) === true ? undefined : kept?.[choice];
+      if (choice === "image") return [name, imageFor(facts, kept?.image, own as OwnImage)];
       // It may differ from what the project has, so what was asked for last counts first.
       if (choice === "packages" && last !== undefined && !gone.has(choice)) {
         return [name, byRules(last, LAST_TIME)];
@@ -776,7 +858,7 @@ export const choicesFor = (
       // One from before a choice was there, too.
       if (kept === undefined || last === undefined) return [name, own];
       return gone.has(choice)
-        ? [name, { ...own, why: `What you chose last time isn't possible any more. ${own.why}` }]
+        ? [name, { ...own, why: `${GONE} ${own.why}` }]
         : [name, byRules(last, LAST_TIME)];
     }),
   ) as Proposed;

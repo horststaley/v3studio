@@ -62,7 +62,9 @@ is_as_before() {
 for user in loop-warden loop-proxy; do useradd --system --user-group --shell /usr/sbin/nologin "$user"; done
 useradd --create-home --shell /bin/bash studio
 useradd --create-home --shell /usr/sbin/nologin loop-agent
-install -d -o studio -g studio /home/demo/engine/.git
+install -d -o studio -g studio /home/demo/engine
+engine() { as_studio git -C /home/demo/engine -c user.name=Demo -c user.email=demo@example.com "$@"; }
+engine init --quiet
 install -d -m 0700 -o loop-warden -g loop-warden /var/lib/loop-warden /var/lib/loop-warden/policies
 install -d -m 0700 -o loop-proxy -g loop-proxy /var/lib/loop-proxy /var/lib/loop-proxy/log /var/lib/loop-proxy/credentials
 install -d /usr/local/libexec/loop-box /srv/loop
@@ -167,7 +169,21 @@ case $1 in
     grep -qx "$made" images || echo "$made" >>images
     echo "$made"
     ;;
+  file)
+    rm -rf git && git init --quiet --bare git && git -C git index-pack --stdin >/dev/null 2>&1 && git -C git cat-file -e "$4" 2>/dev/null ||
+      { echo "packages.sh: the project's folder on the server doesn't have the commit $4" >&2 && exit 1; }
+    text=$(git -C git cat-file blob "$4:$6" | sha256sum)
+    [[ $text == "$5  -" ]] && text=right
+    echo "$(id -un) file ${2: -1} $4 $6 $text" >>log
+    [[ $(cat /srv/loop/next 2>/dev/null) != fail ]] ||
+      { echo "packages.sh: the image file couldn't be built: made up" >&2 && exit 1; }
+    made=localhost/$3@sha256:$(sha256sum <<<"$2 $4 $5" | cut -c 1-64)
+    grep -qx "$made" images || echo "$made" >>images
+    echo "$made"
+    ;;
   installed) echo git && [[ $2 != *4 ]] || echo tree ;;
+  # The standard ones aren't built here.
+  starts) [[ $2 != localhost/v3studio-project/* ]] || grep -qxF "$2" images ;;
   images) sed 's/$/ 1 GB/' images ;;
   remove) grep -vxF "$(printf '%s\n' "${@:2}")" images >left || true && mv left images ;;
   clean) echo clean >>log ;;
@@ -180,7 +196,7 @@ test_ "it lists the workspaces and the site lists"
 project list || fail "the list"
 says '"name":"node","roles":\["builder","dispatcher","reviewer"\]'
 says '"name":"default","opens":\["registry.npmjs.org","api.anthropic.com"\]'
-says '"packages":{"snapshot":"20[0-9]*T[0-9]*Z"}'
+says '"packages":{"snapshot":"20[0-9]*T[0-9]*Z"},"imageFiles":true'
 ! grep -qE 'sha256|/home|/var|phone' "$out" || fail "it said more than names"
 
 # --- What it refuses ---
@@ -512,5 +528,68 @@ project images --remove || fail "the removal"
 for image in $gone; do ! grep -qxF "$image" "$builds/images" || fail "$image is still there"; done
 for image in $second; do grep -qxF "$image" "$builds/images" || fail "it removed one to go back to"; done
 no_change 0 "Every image built here is in use" images --remove
+
+# --- A project's own image file ---
+
+# The question for that file of a commit, answered with Yes. The shared card names a made-up commit.
+sample=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).cards[5].change.image.commit' "$cards")
+ask_file() {
+  ask 5 "${2:-{\}}"
+  sed -i "s/$sample/$1/g" /srv/loop/step.json
+}
+commit() {
+  engine add --all && engine commit --quiet --message "$1" && engine rev-parse HEAD
+}
+built_from() { [[ $(grep file "$builds/log" | sort) == "$(printf "loop-agent file %s $1 loop/Containerfile right\n" "${@:2}")" ]] || fail "it built something else"; }
+as_studio mkdir /home/demo/engine/loop
+node -e 'process.stdout.write(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).cards[5].change.image.text)' "$cards" |
+  as_studio tee /home/demo/engine/loop/Containerfile >/dev/null
+agreed=$(commit First)
+
+test_ "an image file that can't be built changes nothing, and so does one without a Yes"
+ask_file "$agreed"
+echo fail >/srv/loop/next
+no_change 1 "packages.sh: the image file couldn't be built" build run-1
+no_change 1 "couldn't be built; nothing changed" add run-1
+rm /srv/loop/next
+ask_file "$agreed" '{"choice":"No"}'
+no_change 1 "didn't say Yes" build run-1
+ask_file "$(printf '%040d' 7)"
+no_change 1 "doesn't have the commit" build run-1
+
+test_ "it is built from its commit as the boxes' user, for each role, and put in"
+: >"$builds/log"
+ask_file "$agreed"
+no_change 0 "is ready" build run-1
+built_from "$agreed" 2 3 5
+standard=$(images_of example/engine)
+project add run-1 || fail "the switch"
+first=$(images_of example/engine)
+[[ $first != "$standard" && $first == *localhost/v3studio-project/example-engine-* ]] || fail "it has the old workspace"
+project list
+says "\"packages\":\[\],\"image\":{\"path\":\"loop/Containerfile\",\"commit\":\"$agreed\"}"
+
+test_ "a later commit is built only after a new Yes, and a new standard workspace gets the agreed one"
+echo later | as_studio tee /home/demo/engine/README.md >/dev/null
+later=$(commit Later)
+no_change 0 "is built on its standard one" rebuild
+no_change 0 "in its settings already" add run-1
+: >"$builds/log"
+sed -i "s#$(digest 5)#$(digest 6)#" "${settings[2]}"
+project rebuild || fail "the rebuild"
+built_from "$agreed" 2 3 6
+: >"$builds/log"
+ask_file "$later"
+project add run-1 || fail "the new one"
+built_from "$later" 2 3 6
+
+test_ "it goes back to the one before, and to this one again"
+second=$(images_of example/engine)
+project back example/engine || fail "the way back"
+[[ $(images_of example/engine) != "$second" ]] || fail "it has the same one"
+project list
+says "$agreed"
+project back example/engine || fail "the way back again"
+[[ $(images_of example/engine) == "$second" ]] || fail "it has another one"
 
 echo "project.sh: passed"

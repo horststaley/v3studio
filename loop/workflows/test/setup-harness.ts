@@ -76,6 +76,8 @@ const start = () => ({
     },
     head: sha("a"),
     branches: ["main", "dev"],
+    /** The newest commit of a branch that isn't at `head`. */
+    heads: {} as Record<string, string>,
     pulls: [sha("b"), sha("c")],
     checks: {
       [sha("b")]: { runs: ["Test", "Lint", "Sometimes"], statuses: ["loop/gate"] },
@@ -87,6 +89,12 @@ const start = () => ({
       ".github/workflows/ci.yml": "jobs:\n  test:\n    name: Test",
       "src/index.ts": "export const nothing = 1;",
     }) as Record<string, ReturnType<typeof file>>,
+    /** The next this many whole trees can't be read; and the files a whole tree leaves out. */
+    noTrees: 0,
+    cut: [] as Array<string>,
+    /** The files other commits have, and how a branch compares to them, or that GitHub can't say. */
+    older: {} as Record<string, Record<string, ReturnType<typeof file>>>,
+    compared: {} as Record<string, "ahead" | "behind" | "diverged" | "fails">,
     /** The name GitHub still answers to, once the repository has another. */
     was: null as string | null,
     rulesets: [] as Array<{ id: number; name: string; [key: string]: unknown }>,
@@ -108,10 +116,13 @@ const start = () => ({
     /** What root's command does next, each once and then the last: "done" when nothing is left. */
     add: [] as Array<"done" | "busy" | "no yes" | "no GitHub" | "broken">,
     lacks: [] as Array<string>,
-    /** What a build comes to, each once: "done" when nothing is left, else why it failed. */
+    /**
+     * What a build comes to, each once: "done" when nothing is left, "a long log" for that at length,
+     * else why it failed.
+     */
     build: [] as Array<string>,
-    /** The lists it built, and how each rebuild ends: its code and what it says. */
-    built: [] as Array<ReadonlyArray<string>>,
+    /** The lists and image files it built, and how each rebuild ends: its code and what it says. */
+    built: [] as Array<ReadonlyArray<string> | { path: string; commit: string }>,
     rebuild: [[0, "Every project's workspace is built on its standard one"]] as Array<
       [number, string]
     >,

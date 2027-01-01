@@ -124,6 +124,8 @@ pub struct Shown {
     pub policies: Vec<String>,
     /// Always true: this warden can read where a project's tickets live on a setup's card.
     pub project_tickets: bool,
+    /// Always true: it can read a project's own image file there.
+    pub project_image: bool,
 }
 
 /// What a project spent on a day, as its daily floor counts it: open reservations included.
@@ -268,6 +270,7 @@ impl Warden {
             }),
             policies: self.read_policies().file_names(),
             project_tickets: true,
+            project_image: true,
         }
     }
 

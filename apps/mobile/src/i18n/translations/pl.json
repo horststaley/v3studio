@@ -1483,6 +1483,9 @@
   "9d1b5fc49478c312": "Rozpoczęty przez pierwsze uruchomienie",
   "d4b2f7ee5a355f8b": "Obszar roboczy",
   "af9c8e3ea9b92d8c": "Wybierz obszar roboczy",
+  "2a1f08fa7a4662a3": "Dodatki",
+  "fbf746da59da508c": "Z Ubuntu",
+  "147790947998f83e": [["file"], " (w użyciu)"],
   "60905071ee02f159": "Narzędzia",
   "02a71092f364ea98": "Planista",
   "1c218380789bcb33": "Wykonawca",
@@ -2952,6 +2955,9 @@
   "7fbc2e5eaea20d5f": ["Zgłoszenia GitHub, ", ["repository"]],
   "b324f90a75e421d3": ["V3 Studio, ", ["prefix"], " (nowy)"],
   "8e0f41c8e3535bbf": ["V3 Studio, ", ["prefix"]],
+  "106d04f9e8921b46": "Narzędzia z Ubuntu, wybierane poniżej.",
+  "372ed0d527de2e10": ["Budowany z ", ["file"], " w wersji używanej teraz."],
+  "362669c3ebdf67c6": ["Budowany z ", ["file"], " z plikami z najnowszego commita gałęzi."],
   "a4656c0da1840e7b": ["Używanie ", ["names"], " wymaga ", ["providerName"], " ", ["version"], " lub nowszego, ale beczka Homebrew claude-code ma tylko ", ["latestVersion"], ". Przejdź na beczkę claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [

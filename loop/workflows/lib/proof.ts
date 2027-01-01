@@ -2,7 +2,13 @@
 // never sent, the prompt, the PR's comment and the lines the run shows. Pure, for the proof steps.
 import type { Property, Result, Standing, Stands } from "./aristotle.ts";
 import { quoted, spelled } from "./briefs.ts";
-import type { ProofMissing, ProofProgress, ProofReady, ProofReply } from "./schemas.ts";
+import type {
+  ProofChecked,
+  ProofMissing,
+  ProofProgress,
+  ProofReady,
+  ProofReply,
+} from "./schemas.ts";
 import { count, REFUTED_LISTED } from "./words.ts";
 
 /** Sources Aristotle verifies: C, C++, Rust and Verilog. A change with none has nothing to prove. */
@@ -67,6 +73,9 @@ export const provable = (changed: ReadonlyArray<string>) => changed.some(isCode)
 /** Whether `path` is code Aristotle verifies, or a header of it. */
 export const isCode = (path: string) => SOURCES.test(path) || HEADERS.test(path);
 
+/** Whether `path` is of a kind Aristotle takes: code, or a build file. */
+const taken = (path: string) => isCode(path) || BUILD.test(path);
+
 /** A code folder and the Aristotle project its proofs go on in, as the project's settings name them. */
 export interface FolderProject {
   /** From the repository's root; "." is all of it. */
@@ -108,13 +117,12 @@ export const differing = (
   const paths = Object.keys(held)
     .filter((path) => !sent.includes(path))
     .toSorted();
-  const builds = (path: string) => isCode(path) || BUILD.test(path);
-  const barred = (path: string) => builds(path) && CREDENTIAL_NAMES.test(path);
+  const barred = (path: string) => taken(path) && CREDENTIAL_NAMES.test(path);
   const changed = paths.filter((path) => Object.hasOwn(head, path) && head[path] !== held[path]);
   return {
-    older: changed.filter((path) => builds(path) && !barred(path)),
-    absent: paths.filter((path) => builds(path) && !Object.hasOwn(head, path)),
-    stale: changed.filter((path) => !builds(path)),
+    older: changed.filter((path) => taken(path) && !barred(path)),
+    absent: paths.filter((path) => taken(path) && !Object.hasOwn(head, path)),
+    stale: changed.filter((path) => !taken(path)),
     barred: changed.filter(barred),
   };
 };
@@ -131,50 +139,85 @@ export const nameless = (text: string) =>
     )
     .replace(UUID, "[removed]");
 
+/** Why a path can't be sent, whatever its kind: one outside the repo, or named like a credential. */
+const nameProblem = (path: string) => {
+  const parts = path.split("/");
+  if (
+    path === "" ||
+    path.startsWith("/") ||
+    path.includes("\\") ||
+    parts.some((part) => part === "" || part === "." || part === "..") ||
+    // A name the apps or the CLI could show as something else.
+    /[\x00-\x1f\x7f]/.test(path)
+  ) {
+    return `${JSON.stringify(path)}: not a path inside the repo`;
+  }
+  if (path.includes("`") || spelled(path) !== path) {
+    return `${JSON.stringify(path)}: a name the cards can't show as written`;
+  }
+  if (CREDENTIAL_NAMES.test(path) || secretsIn(path).length > 0) {
+    return `${scrub(path)}: named like a file that holds a credential`;
+  }
+  return undefined;
+};
+
+/** Whether the only thing that keeps `path` from going is its kind, as a document's. */
+const otherKind = (path: string) => nameProblem(path) === undefined && !taken(path);
+
+/** `offered` without the files that are only of a kind Aristotle doesn't take, which `left` names. */
+export const withoutOthers = (offered: Offered): Offered => {
+  const left = [...new Set([...offered.files, ...offered.context].filter(otherKind))];
+  if (left.length === 0) return offered;
+  const goes = (path: string) => !left.includes(path);
+  return {
+    ...offered,
+    files: offered.files.filter(goes),
+    context: offered.context.filter(goes),
+    left,
+  };
+};
+
+/** The files to prove as the builder is told them: those that go, or all where none does. */
+export const toldFiles = (files: ReadonlyArray<string>) => {
+  const go = files.filter((path) => !otherKind(path));
+  return (go.length === 0 ? files : go).map(scrub);
+};
+
 /**
  * Why each path can't be sent, by name: one outside the repo, of a kind Aristotle doesn't take, or
  * named like a credential. Also, none of `files` the PR changes, no source at all, or too many.
- * `changed` is null where the ticket names the files, whatever the PR changes.
+ * `changed` is null where the ticket names the files, whatever the PR changes. Those `left` out
+ * still count towards the most a list may name.
  */
 export const pathProblems = (
   files: ReadonlyArray<string>,
   context: ReadonlyArray<string>,
   changed: ReadonlyArray<string> | null,
   older: ReadonlyArray<string> = [],
+  left: ReadonlyArray<string> = [],
 ): ReadonlyArray<string> => {
   const all = [...files, ...context, ...older];
+  const named = all.length + left.length;
   const problems = all.flatMap((path) => {
-    const parts = path.split("/");
-    if (
-      path === "" ||
-      path.startsWith("/") ||
-      path.includes("\\") ||
-      parts.some((part) => part === "" || part === "." || part === "..") ||
-      // A name the apps or the CLI could show as something else.
-      /[\x00-\x1f\x7f]/.test(path)
-    ) {
-      return [`${JSON.stringify(path)}: not a path inside the repo`];
-    }
-    if (path.includes("`") || spelled(path) !== path) {
-      return [`${JSON.stringify(path)}: a name the cards can't show as written`];
-    }
-    if (CREDENTIAL_NAMES.test(path)) return [`${path}: named like a file that holds a credential`];
-    if (!SOURCES.test(path) && !HEADERS.test(path) && !BUILD.test(path)) {
-      return [`${path}: not C, C++, Rust or Verilog, nor a build file they need`];
-    }
-    return [];
+    const problem = nameProblem(path);
+    if (problem !== undefined) return [problem];
+    return taken(path) ? [] : [`${path}: not C, C++, Rust or Verilog, nor a build file they need`];
   });
   const twice = all.filter((path, index) => all.indexOf(path) !== index);
   return [
     ...problems,
     ...[...new Set(twice)].map((path) => `${path}: named twice`),
-    ...(changed === null || files.some((path) => changed.includes(path))
-      ? []
-      : ["none of the files to prove is one this pull request changes"]),
-    ...(all.some((path) => SOURCES.test(path))
-      ? []
-      : ["no C, C++, Rust or Verilog source among them"]),
-    ...(all.length > LIMITS.files ? [`${all.length} files, more than ${LIMITS.files}`] : []),
+    ...(files.length === 0
+      ? ["none of the files to prove is code Aristotle takes"]
+      : [
+          ...(changed === null || files.some((path) => changed.includes(path))
+            ? []
+            : ["none of the files to prove is one this pull request changes"]),
+          ...(all.some((path) => SOURCES.test(path))
+            ? []
+            : ["no C, C++, Rust or Verilog source among them"]),
+        ]),
+    ...(named > LIMITS.files ? [`${named} files, more than ${LIMITS.files}`] : []),
   ];
 };
 
@@ -182,12 +225,45 @@ export const pathProblems = (
 export const contentProblems = (path: string, content: string) =>
   secretsIn(content).map((kind) => `${path}: holds text shaped like ${kind}`);
 
+const TOO_BIG = "the files are too big";
+/** What the merge question says for each problem, which it tells by how that one reads. */
+const PLAIN: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^the prompt: holds text shaped like /, "what it asks looks like it holds a key"],
+  [
+    /: (named like a file that holds a credential|holds text shaped like [^:]+)$/,
+    "a file looks like it holds a key",
+  ],
+  [/: (not a path inside the repo|no such file at \w+)$/, "a file isn't in the repository"],
+  [/: a name the cards can't show as written$/, "a file's name can't be shown as written"],
+  [/: named twice$/, "a file is named twice"],
+  [/: (not text|not a file GitHub gives whole)$/, "a file can't be read as text"],
+  [/: larger than the 1 MB GitHub's contents API gives$/, TOO_BIG],
+  [/^\d+ bytes in all, more than \d+$/, TOO_BIG],
+  [/^\d+ files, more than \d+$/, "there are too many files"],
+  [/^none of the files to prove is code/, "none of the files to prove is code Aristotle takes"],
+  [/^no C, C\+\+, Rust or Verilog source among them$/, "there is no source file among them"],
+];
+
+/** Why a list was refused, in plain words that name no file, each reason once. */
+export const plainly = (problems: ReadonlyArray<string>) =>
+  listing([
+    ...new Set(
+      problems.map(
+        (problem) =>
+          PLAIN.find(([pattern]) => pattern.test(problem))?.[1] ??
+          "some files couldn't go to Aristotle",
+      ),
+    ),
+  ]);
+
 /** What the builder offers to prove, as the run checks and sends it. */
 export interface Offered {
   readonly files: ReadonlyArray<string>;
   readonly context: ReadonlyArray<string>;
   readonly properties: ReadonlyArray<string>;
   readonly why: string;
+  /** Files it named that stay out, as `withoutOthers` found; absent when none does. */
+  readonly left?: ReadonlyArray<string>;
 }
 
 /** What a run on Aristotle is for: the `proof` of a PR's head, or the `spec` run before the build. */
@@ -214,7 +290,7 @@ export const proofPrompt = (
   continued: false | "own" | "named" = false,
   differs: Differs = { older: [], absent: [], stale: [] },
 ) => {
-  const { files, context, properties, why } = offered;
+  const { files, context, properties, why, left = [] } = offered;
   return [
     ...(continued === false ? [] : [CONTINUED[continued], ""]),
     at.pr === undefined
@@ -223,6 +299,9 @@ export const proofPrompt = (
     context.length === 0
       ? ""
       : `These files come with them${at.pr === undefined ? "" : " unchanged"}, for what the code needs: ${context.join(", ")}.`,
+    left.length === 0
+      ? ""
+      : `These were named too but not sent, as they aren't code you take: ${left.join(", ")}. A property may still name one. That is no mistake: go by what the property itself says.`,
     differs.older.length === 0
       ? ""
       : `The project held other versions of these files, which are sent again as they are at that commit: ${differs.older.join(", ")}.`,
@@ -910,14 +989,26 @@ export const refutedLater = (
       : undefined;
 
 /** What the check of the offer found, whose paths and kinds are named as the builder gave them. */
-export const checkedOutcome = (
-  read:
-    | { readonly state: "ok" }
-    | { readonly state: "refused"; readonly problems: ReadonlyArray<string> },
-) =>
-  read.state === "refused"
-    ? { text: "Some files can't go to Aristotle", points: read.problems.map(scrub) }
-    : "Nothing among them that can't go";
+export const checkedOutcome = (read: typeof ProofChecked.Type) => {
+  const { left = [] } = read;
+  const names = left.join(", ");
+  const kind = `which ${left.length === 1 ? "isn't" : "aren't"} code Aristotle takes`;
+  if (read.state === "refused") {
+    return {
+      text: "Some files can't go to Aristotle",
+      points: [
+        ...read.problems.map(scrub),
+        ...(left.length === 0 ? [] : inPoints(`Left out: ${names}, ${kind}`, 2)),
+      ],
+    };
+  }
+  if (left.length === 0) return "Nothing among them that can't go";
+  return {
+    text: `Left out ${filesLine(left)}, ${kind}`,
+    // One short path is on the row already.
+    points: names.length > LINE || left.length > 1 ? inPoints(names, 2) : [],
+  };
+};
 
 /** How sending an answer went; `answered` needs no line of its own. */
 export const replyOutcome = (question: string) => (sent: string) => {

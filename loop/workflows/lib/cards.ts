@@ -417,6 +417,8 @@ export const prove = (
     readonly head: string;
     readonly files: ReadonlyArray<string>;
     readonly context: ReadonlyArray<string>;
+    /** Files named with them that aren't sent, for their kind. */
+    readonly left?: ReadonlyArray<string> | undefined;
     readonly properties: ReadonlyArray<string>;
     /** Empty where the ticket asks for it. */
     readonly why: string;
@@ -470,6 +472,9 @@ export const prove = (
           ...(asked.context.length === 0
             ? []
             : ["", `Sent with them${spec ? "" : ", unchanged"}: ${paths(asked.context)}.`]),
+          ...(asked.left === undefined
+            ? []
+            : ["", `Left out, as Aristotle takes only code and build files: ${some(asked.left)}.`]),
           "",
           ...(asked.why === "" ? [`${asked.ticket} asks for this.`] : ["Why:", written(asked.why)]),
           "",
