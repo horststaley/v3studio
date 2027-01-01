@@ -58,7 +58,7 @@ const layoutWords = (value: unknown): string => {
   );
 };
 
-/** Whether two values of an app setting mean the same, however each is written. */
+/** Whether two values of a setting mean the same, however each is written. */
 export const sameMeaning = (key: string, one: unknown, other: unknown): boolean => {
   if (isModel(one) && isModel(other)) return modelSelectionsEqual(one, other);
   const plain = (value: unknown): unknown => {

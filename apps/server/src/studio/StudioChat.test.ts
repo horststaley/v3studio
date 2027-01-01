@@ -266,10 +266,19 @@ it.effect("says why it can't be opened", () =>
         Effect.provide(world(options).layer),
         Effect.map(({ message }) => message),
       );
-    assert.include(
-      yield* why({ providers: [provider("codex", "codex")] }),
-      "needs a Claude account",
-    );
+    const boxed = {
+      driver: ProviderDriverKind.make("claudeAgent"),
+      config: { binaryPath: "/usr/local/bin/loop-box-claude" },
+    };
+    for (const options of [
+      { providers: [provider("codex", "codex")] },
+      { settings: { providerInstances: { [ProviderInstanceId.make("claudeAgent")]: boxed } } },
+    ]) {
+      assert.include(
+        yield* why(options),
+        "a Claude account that is on and doesn't run in a loop box",
+      );
+    }
     assert.include(yield* why({ stops: "No such model" }), "No such model");
   }),
 );

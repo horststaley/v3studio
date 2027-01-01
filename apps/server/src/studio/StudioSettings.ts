@@ -43,7 +43,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { redactServerSettingsForClient, ServerSettingsService } from "../serverSettings.ts";
-import { type ModelName, same } from "../workflows/settings.ts";
+import type { ModelName } from "../workflows/settings.ts";
 import * as WorkflowSettings from "../workflows/WorkflowSettings.ts";
 import {
   APP_SETTINGS,
@@ -232,7 +232,12 @@ const make = Effect.gen(function* () {
   const loop = Effect.gen(function* () {
     const { groups } = yield* workflowSettings.list;
     const group = groups.find(({ declaration }) => declaration.name === LOOP_SETTINGS);
-    return group ?? (yield* fail("This server has no workflow settings: workflows are off."));
+    return (
+      group ??
+      (yield* fail(
+        "This server has no workflow settings for projects: its workflows are off, or the loop's aren't there.",
+      ))
+    );
   });
   const entryIn = (group: WorkflowSettingsGroup, project: string) =>
     Object.hasOwn(group.values.entries, project)
@@ -451,7 +456,12 @@ const make = Effect.gen(function* () {
       const onPage = fail(`${row.title} can only be changed on its page now.`);
       const { target } = row;
       if (target.kind === "project") {
-        const field = yield* fieldIn(yield* loop, target.field);
+        const group = yield* loop;
+        const field = group.declaration.fields.find(({ key }) => key === target.field);
+        if (field === undefined || !Object.hasOwn(group.values.entries, target.entry)) {
+          const gone = field === undefined ? row.title : target.called;
+          return yield* fail(`${gone} is no longer in the workflow settings: nothing was undone.`);
+        }
         if (workflowWay(LOOP_SETTINGS, field) !== "now") return yield* onPage;
         const known = yield* providers;
         const { changed: wrote } = yield* workflowSettings
@@ -480,7 +490,7 @@ const make = Effect.gen(function* () {
               : {}),
           },
           (current) => {
-            wrote = same(current[target.key as keyof ServerSettings], row.after);
+            wrote = sameMeaning(target.key, current[target.key as keyof ServerSettings], row.after);
             return wrote;
           },
         );
@@ -724,7 +734,8 @@ const make = Effect.gen(function* () {
           }
           const before = entry.values[setting] ?? null;
           const after = given(field, value);
-          if (same(before, after)) return yield* fail(`${field.title} already is so.`);
+          if (sameMeaning(setting, before, after))
+            return yield* fail(`${field.title} already is so.`);
           return {
             field: setting,
             before,

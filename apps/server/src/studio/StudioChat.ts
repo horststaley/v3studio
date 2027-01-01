@@ -102,7 +102,9 @@ const make = Effect.gen(function* () {
     }
     const first = usable.find(({ status }) => status === "ready") ?? usable[0];
     return first === undefined
-      ? yield* fail("The Studio chat needs a Claude account on this server. Add one in Settings.")
+      ? yield* fail(
+          "The Studio chat needs a Claude account that is on and doesn't run in a loop box. Add one or turn one on in Settings.",
+        )
       : ({
           instanceId: first.instanceId,
           model: first.models[0]!.slug,

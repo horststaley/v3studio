@@ -262,6 +262,19 @@ describe("the app's settings", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("undoes a change that was saved again since, written another way", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const setting = "defaultModelSelection";
+      const change = (yield* studio.change({ setting, value: model("opus") }))!;
+      yield* (yield* ServerSettingsService).updateSettings({
+        [setting]: { ...model("opus"), options: [] },
+      });
+      yield* studio.undo({ id: change.id }, phone);
+      assert.isNull((yield* settingsNow)[setting]);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it("names the account of a model that two accounts have", () => {
     const work = { ...provider, instanceId: ProviderInstanceId.make("work"), displayName: "Work" };
     const words = (providers: ReadonlyArray<ServerProvider>, value: unknown) =>
@@ -395,6 +408,21 @@ describe("a project's settings", () => {
       yield* sql`UPDATE studio_changes SET target_json = json_set(target_json, '$.field', 'merge_method')`;
       const error = yield* studio.undo({ id: change.id }, phone).pipe(Effect.flip);
       assert.include(error.message, "only be changed on its page");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("says to the owner when the setting or its project is gone since", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const sql = yield* SqlClient.SqlClient;
+      const setting = "dispatcher_digest_times";
+      const change = (yield* studio.change({ project: "tailspin", setting, value: "18:00" }))!;
+      const why = Effect.map(Effect.flip(studio.undo({ id: change.id }, phone)), (e) => e.message);
+      const gone = "is no longer in the workflow settings: nothing was undone.";
+      yield* sql`UPDATE studio_changes SET target_json = json_set(target_json, '$.entry', 'old')`;
+      assert.equal(yield* why, `Tailspin [Toys] ${gone}`);
+      yield* sql`UPDATE studio_changes SET target_json = json_set(target_json, '$.field', 'old')`;
+      assert.equal(yield* why, `Digest time ${gone}`);
     }).pipe(Effect.provide(layer)),
   );
 
