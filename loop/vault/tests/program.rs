@@ -125,7 +125,8 @@ impl Folder {
             .collect()
     }
 
-    /// A warden that allows every change whose number starts with `a`, and says nothing about `c`.
+    /// A warden that allows every change and use whose number starts with `a`, and says nothing about
+    /// `c`. In each run the owner has said Yes to the use that `use_login` asks for.
     fn warden(&self) -> bool {
         let listener = match UnixListener::bind(self.0.join("warden")) {
             Err(e) if e.kind() == ErrorKind::PermissionDenied => {
@@ -141,14 +142,19 @@ impl Folder {
             for mut stream in listener.incoming().flatten() {
                 let mut line = String::new();
                 BufReader::new(&stream).read_line(&mut line).unwrap();
-                let answer: &[u8] = match line.strip_prefix(r#"{"op":"confirm","change":""#) {
-                    Some(change) if change.starts_with('a') => {
-                        b"{\"ok\":true,\"decision\":\"allow\",\"session\":\"phone\"}\n"
-                    }
-                    Some(change) if change.starts_with('c') => b"",
-                    _ => b"{\"ok\":true,\"decision\":\"deny\",\"reason\":\"no\"}\n",
+                let asked: Value = serde_json::from_str(&line).unwrap();
+                let number = |key: &str| asked[key].as_str().unwrap_or("").chars().next();
+                let answer = match asked["op"].as_str().unwrap() {
+                    "login" => format!("{}\n", yes()),
+                    _ => match number("change").or(number("use")) {
+                        Some('a') => {
+                            "{\"ok\":true,\"decision\":\"allow\",\"session\":\"phone\"}\n".into()
+                        }
+                        Some('c') => String::new(),
+                        _ => "{\"ok\":true,\"decision\":\"deny\",\"reason\":\"no\"}\n".into(),
+                    },
                 };
-                let _ = stream.write_all(answer);
+                let _ = stream.write_all(answer.as_bytes());
             }
         });
         true
@@ -168,6 +174,23 @@ impl Drop for Service {
 fn add(who: char, name: &str) -> Value {
     json!({ "op": "add", "change": who.to_string().repeat(64),
             "login": { "name": name, "sites": ["garden.example"], "user_name": "sam", "password": PASSWORD } })
+}
+
+fn now() -> u64 {
+    std::time::UNIX_EPOCH.elapsed().unwrap().as_secs()
+}
+
+/// The warden's answer about a Yes that a phone has just signed.
+fn yes() -> Value {
+    json!({ "decision": "allow", "login": { "lasts": "once", "signed_at": now(),
+        "use": { "login": 1, "name": "Garden shop", "user_name": "sam", "site": "garden.example",
+                 "reason": "To see the orders.", "thread": "t-1", "thread_title": "Orders",
+                 "project": "Garden", "target": { "tab": "tab-1" } } } })
+}
+
+fn use_login(who: char) -> Value {
+    json!({ "op": "use", "use": who.to_string().repeat(64), "run": "r1", "login": 1,
+            "site": "garden.example", "thread": "t-1", "target": { "tab": "tab-1" } })
 }
 
 #[test]
@@ -290,6 +313,34 @@ fn the_service_answers_on_its_socket() {
         log.contains("loop-vault: add login 1 \"Garden shop\", asked for by session \"phone\"\n")
     );
     assert!(!log.contains(PASSWORD));
+}
+
+#[test]
+fn a_yes_outlives_the_service_and_no_longer_than_it_was_to() {
+    let folder = Folder::new("use");
+    if !folder.warden() {
+        return;
+    }
+    folder.make();
+    let service = folder.serve();
+    folder.ask(&add('a', "Garden shop")).unwrap();
+    assert_eq!(folder.ask(&use_login('b')).unwrap()["code"], "no_yes");
+    let given = folder.ask(&use_login('a')).unwrap();
+    assert_eq!(given["password"], PASSWORD);
+    let until = given["until"].as_u64().unwrap();
+    assert!((now() + 290..=now() + 300).contains(&until));
+    let mode = fs::metadata(folder.0.join("uses.json")).unwrap().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    drop(service);
+
+    let _service = folder.serve();
+    assert_eq!(folder.ask(&use_login('a')).unwrap()["until"], until);
+    assert_eq!(folder.ask(&json!({ "op": "end" })).unwrap()["ok"], true);
+    assert_eq!(folder.ask(&use_login('a')).unwrap()["code"], "ended");
+    for file in ["log", "uses.json"] {
+        let text = fs::read_to_string(folder.0.join(file)).unwrap();
+        assert!(text.contains("Garden shop") && !text.contains(PASSWORD));
+    }
 }
 
 #[test]

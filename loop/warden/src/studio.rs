@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::confirm::ChangeRead;
 use crate::http::{self, Base, encode_segment};
+use crate::login::UseRead;
 use crate::object::{Object, object, objects};
 use crate::phones::OfferedKey;
 use crate::secret::{Matcher, Secret};
@@ -304,6 +305,17 @@ impl HttpStudio {
     pub fn login_change(&self, change: &str) -> Result<ChangeRead, LookupError> {
         let parsed = self.get(
             &format!("/api/logins/changes/{}", encode_segment(change)),
+            http::MAX_BODY,
+        )?;
+        serde_json::from_value(parsed)
+            .map(|Object(read)| read)
+            .map_err(|_| LookupError::Failed("its answer didn't parse".into()))
+    }
+
+    /// The run that the use of a login is for, by the use's number.
+    pub fn login_use(&self, number: &str) -> Result<UseRead, LookupError> {
+        let parsed = self.get(
+            &format!("/api/logins/uses/{}", encode_segment(number)),
             http::MAX_BODY,
         )?;
         serde_json::from_value(parsed)

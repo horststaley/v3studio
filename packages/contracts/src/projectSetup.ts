@@ -69,6 +69,13 @@ const fields = {
  * at most 100. Left out, a new project has none, and one that is set up keeps those it has.
  */
 const packages = Schema.Array(Schema.String);
+/** An image file in the project's repository, as a commit of its branch has it. */
+export const ProjectSetupImage = Schema.Struct({
+  path: Schema.String,
+  /** All 40 hex digits. */
+  commit: Schema.String,
+});
+export type ProjectSetupImage = typeof ProjectSetupImage.Type;
 /**
  * One list of tickets: a prefix of V3 Studio's own (`v3studio`), the issues of a repository on
  * `github`, or what a project uses of another tracker, such as a team on `linear`.
@@ -84,6 +91,12 @@ export const ProjectSetupChoices = Schema.Struct({
   /** Where its tickets live, out of `lists.tickets`. Left out, they stay where they are. */
   tickets: Schema.optional(ProjectSetupTickets),
   packages: Schema.optional(packages),
+  /**
+   * The project's own image file, out of `lists.images`, which its workspace is built from in place of
+   * adding `packages`; null for none. Left out, a project that is set up keeps what it has:
+   * so no `undefined`, which would be saved as null.
+   */
+  image: Schema.optionalKey(Schema.NullOr(ProjectSetupImage)),
 });
 export type ProjectSetupChoices = typeof ProjectSetupChoices.Type;
 
@@ -139,6 +152,8 @@ export const ProjectProposal = Schema.Struct({
     firstTicket: proposed(fields.firstTicket),
     /** Left out when this server can't build a project a workspace of its own. */
     packages: Schema.optionalKey(proposed(packages)),
+    /** Null for none. Left out when there is no such file, or this server can't build from one. */
+    image: Schema.optionalKey(proposed(ProjectSetupImage)),
     /** Left out when this server can't choose where a project's tickets live. */
     tickets: Schema.optionalKey(proposed(ProjectSetupTickets)),
   }),
@@ -174,6 +189,16 @@ export const ProjectProposal = Schema.Struct({
             started: proposed(fields.started),
             done: proposed(fields.done),
           }),
+        }),
+      ),
+    ),
+    /** The image files there are, each at the commit it would be built from. */
+    images: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          ...ProjectSetupImage.fields,
+          /** The project's workspace is built from this one now, and the branch has gone on since. */
+          inUse: Schema.Boolean,
         }),
       ),
     ),

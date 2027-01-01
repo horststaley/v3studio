@@ -45,16 +45,17 @@ One JSON object per line, answered by one JSON object per line:
   See "The gate" below.
 - `hold`, `release` and `holds` set, end and list the owner's holds on a PR. See "Holds" below.
 - `settings` shows what the config holds that is safe to show, for V3 Studio's workflow settings
-  page: `{"op":"settings"}` answers with `settings`, holding each project's `daily_floors`,
-  what each of them `spent` on each of the last eight UTC days it spent on (`day` counts from
-  1970-01-01; open reservations count, as they do against the floor), the `builders_change_ci`
-  projects (all three null without a config), the gate's `reviewers` (a number), its
-  `repos` with their `required_checks` and how many `confirmed_sessions` it takes answers from
-  (`gate` is null without one), and the policy files' names in `policies`. `project_tickets` is always
-  true: a warden from before it can't read a setup's card that says where the tickets live (see "A
-  project's setup"). It never shows a key, a token, the App's or an installation's id, or a session id,
-  and reads neither GitHub nor V3 Studio. What it shows of the config changes only as the config does: edit it as root, then
-  restart the warden. The spending is kept in memory, read from the log once, at start.
+  page: `{"op":"settings"}` answers with `settings`, holding each project's `daily_floors`, what
+  each of them `spent` on each of the last eight UTC days it spent on (`day` counts from 1970-01-01;
+  open reservations count, as they do against the floor), the `builders_change_ci` projects (all
+  three null without a config), the gate's `reviewers` (a number), its `repos` with their
+  `required_checks` and how many `confirmed_sessions` it takes answers from (`gate` is null without
+  one), and the policy files' names in `policies`. `project_tickets` is always true: a warden from
+  before it can't read a setup's card that says where the tickets live (see "A project's setup"). So
+  is `project_image`, for a card with an image file. It never shows a key, a token, the App's or an
+  installation's id, or a session id, and reads neither GitHub nor V3 Studio. What it shows of the
+  config changes only as the config does: edit it as root, then restart the warden. The spending is
+  kept in memory, read from the log once, at start.
 - `explain` returns the newest 100 recorded decisions, or as many as fit in 1 MiB, for one `run`,
   one `pr`, or a time range `from`/`to` in Unix seconds, inclusive (either end may be left out),
   with `truncated` set when older ones matched too. It searches only the log's newest 64 MiB, so
@@ -69,6 +70,8 @@ One JSON object per line, answered by one JSON object per line:
   dispatcher's sites" below.
 - `confirm` is the login store's: whether one of the owner's confirmed sessions asked for a change to the
   logins; see "A change to the logins" below.
+- `login` and `use` are the login store's too: whether the owner said Yes to the use of a login, and whether
+  V3 Studio asks for that use right now; see "The use of a login" below.
 
 Every reply has a `decision` (`allow` or `deny`), its `reasons`, the `policy_version` it was made
 under, and `seq`, the audit record it made (absent when it made none: a connection over the limit,
@@ -284,6 +287,40 @@ asked for it, while the change is under way. These are its rules:
 7. Whoever may connect to the socket may ask. It hands out no credential, and only V3 Studio's server and
    the store know a change's number.
 
+## The use of a login
+
+```json
+{"op":"use","use":"5d0c…","run":"41"}
+{"decision":"allow","reasons":["V3 Studio asks for it now"],"policy_version":"9f2c…","seq":15}
+{"op":"login","run":"41"}
+{"decision":"allow","reasons":["the owner's phone signed a Yes for login 3 on shop.example, for the thread t-1"],"policy_version":"9f2c…","seq":16,
+ "login":{"use":{"login":3,"name":"Garden shop","user_name":"","site":"shop.example","reason":"…","thread":"t-1","thread_title":"…","project":"…","target":{"tab":"tab-1"}},"lasts":"once","signed_at":1798559161}}
+```
+
+`loop-vault` gives a login's password, key or code out for nothing else than a Yes this reads. How long a Yes
+then lasts, and what it covers, are the store's rules (`loop/vault/README.md`, "The use of a login").
+
+`login` reads the Yes in a run of `loop-login`. It takes one by the same function as a command as root,
+`runs::owner_yes`, so a phone of the owner's must have signed it within the hour ("Signed answers"). There is no
+switch for that, and with no phone added there is no Yes. Besides, all of these must hold:
+
+1. The answer is "Yes, once" or "Yes, for this thread". The second counts for a browser tab only.
+2. The question's `data` is `use` and `body` and nothing else. The use has every field and no other, each of a
+   form a card shows as written and within its limit.
+3. `body` is, to the letter, the text the warden writes for that use. No two uses have the same text. The text
+   is the workflow's too, in `loop/workflows/lib/loginCard.ts`, and both sides' tests read
+   `tests/login-cards.json`.
+
+`signed_at` is the phone's time, or V3 Studio's as it took the answer if that is earlier: a phone whose clock is
+ahead doesn't make its Yes newer than it is.
+
+`use` asks V3 Studio's `GET /api/logins/uses/<use>`, which names the run while V3 Studio itself is asking the
+store. It is allowed only if V3 Studio names exactly this use and this run. So a program that reaches the
+store's socket but isn't V3 Studio gets nothing with the id of a run whose Yes holds.
+
+Both only read. Each is one audit record, written before the reply, and a deny if it can't be. A deny's
+reasons don't quote what the question held.
+
 ## Spending
 
 ```json
@@ -354,15 +391,20 @@ does (see "The owner's answers"), and only when all of these hold:
   words, then every exact name;
 - they name at least `gate.reviewers` reviewers.
 
-Three fields may be left out, but not null. An app from before them leaves them out, and the text then says
-nothing of them. `tickets` is the list the project's tickets live on, as `tracker` and `scope`: a start of
-V3 Studio's own ticket numbers (`v3studio`, `GEN`), a repository's issues (`github`, `owner/name`), or what
-another tracker calls it. `from`, in the same form and only beside `tickets`, is the list the project leaves,
-and is never that same list.
+Four fields may be left out, but not null. An app from before them leaves them out, and the text then
+says nothing of them. `tickets` is the list the project's tickets live on, as `tracker` and `scope`: a
+start of V3 Studio's own ticket numbers (`v3studio`, `GEN`), a repository's issues (`github`,
+`owner/name`), or what another tracker calls it. `from`, in the same form and only beside `tickets`, is
+the list the project leaves, and is never that same list.
 
 `packages` are the Ubuntu packages added to the project's workspace. Each is a package's name of 2 to 100 small
 letters, digits, `+`, `.` and `-`, the first a letter or digit, so none is an option. There are at most 100,
 no two the same, and the text names every one.
+
+`image` is the project's own image file, which its workspace is built from in place of packages, so the two
+are never both there. It holds the `path` in the repository, the `commit`, all 40 digits of it, and the
+`text` of the file, at most 16000 characters, which the card shows whole. It has only plain English letters
+and signs, tabs and line ends, and no backtick, `**` or `__`, so the card shows it as it is.
 
 The text and the forms are the workflow's too, in `loop/workflows/lib/projectCard.ts`. Both sides'
 tests read `tests/project-cards.json`, so a change to one alone fails.
@@ -762,7 +804,7 @@ device isn't on the list. Answer on one that is, or add it. No app can: it takes
 5. On the device, answer the card that is open now.
 
 A device that is signed out and in again has a new session, so add that one and take the old one off.
-A command as root also needs the phone's key on the server (see "Signed answers").
+A command as root and the use of a login also need the phone's key on the server (see "Signed answers").
 
 ### What the owner is shown
 
@@ -821,8 +863,8 @@ v3studio signed yes 1
 ```
 
 and so on. The length comes first, so no text can pass for two, or for the next one. A question whose title
-or body isn't text, whose choices aren't a list of texts, or whose choices don't hold the answer has no such
-bytes, and so no Yes. The rest of a question's `data` isn't signed, as the phone doesn't show it: what acts on
+or body isn't text, whose choices aren't a list of at most 10 texts, or whose choices don't hold the answer has
+no such bytes, and so no Yes. The rest of a question's `data` isn't signed, as the phone doesn't show it: what acts on
 a signed Yes must hold that data to the body, to the letter, as `root` does.
 
 The signature is ECDSA on P-256 with SHA-256, in DER, as lower-case hex in the answer's `signature`; the time is

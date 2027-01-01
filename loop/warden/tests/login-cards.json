@@ -1,0 +1,410 @@
+{
+  "about": "The owner's card for the use of a stored login, for loop/warden/src/login.rs and loop/workflows/lib/loginCard.ts, which must agree to the letter: `use` with each `change` gives `body`, or is refused for its `part`. `shown` is how loop/vault/src/uses.rs and loginCard.ts put a name on it.",
+  "use": {
+    "login": 3,
+    "name": "Garden shop",
+    "user_name": "gardener@example.com",
+    "site": "shop.example",
+    "reason": "To read the open orders you asked about.",
+    "thread": "mcp:0b0e0000-0000-4000-8000-000000000001",
+    "thread_title": "Sort the open orders",
+    "project": "Garden tools",
+    "target": {
+      "tab": "tab-1"
+    }
+  },
+  "cards": [
+    {
+      "name": "a browser tab",
+      "change": {},
+      "body": [
+        "Login: Garden shop",
+        "",
+        "User name: gardener@example.com",
+        "",
+        "Site: shop.example",
+        "",
+        "Asked for by an agent in the thread: Sort the open orders",
+        "",
+        "Of the project: Garden tools",
+        "",
+        "Why, in the agent's words: To read the open orders you asked about.",
+        "",
+        "V3 Studio types the login into this site's page in its own browser. The agent never sees the password or the code. Once signed in, the agent can do there whatever this account can.",
+        "",
+        "Yes, once is for one sign-in: V3 Studio can type the login into one browser tab for 5 minutes. Yes, for this thread is for every sign-in with this login on this site from this thread, until the thread ends, 24 hours at most.",
+        "",
+        "For the record: login 3, tab tab-1, thread mcp:0b0e0000-0000-4000-8000-000000000001"
+      ]
+    },
+    {
+      "name": "a key for every project's MCP server",
+      "change": {
+        "login": 7,
+        "name": "Orders API",
+        "user_name": "",
+        "site": "api.shop.example:8443",
+        "target": {
+          "server": "orders",
+          "header": "X-Api-Key",
+          "scope": "all"
+        }
+      },
+      "body": [
+        "Login: Orders API",
+        "",
+        "It has no user name.",
+        "",
+        "Site: api.shop.example:8443",
+        "",
+        "MCP server of every project: orders",
+        "",
+        "Asked for by an agent in the thread: Sort the open orders",
+        "",
+        "Of the project: Garden tools",
+        "",
+        "Why, in the agent's words: To read the open orders you asked about.",
+        "",
+        "V3 Studio saves the key in that MCP server's settings, if its address is https on this site.",
+        "",
+        "From then on a chat agent on this server can read the key.",
+        "",
+        "Your Yes is for saving it once, within 5 minutes. It can't be taken back here: to end the key, delete it on the site.",
+        "",
+        "For the record: login 7, header X-Api-Key, thread mcp:0b0e0000-0000-4000-8000-000000000001"
+      ]
+    },
+    {
+      "name": "a key for this project's MCP server",
+      "change": {
+        "login": 7,
+        "name": "Orders API",
+        "user_name": "",
+        "site": "api.shop.example:8443",
+        "target": {
+          "server": "orders",
+          "header": "X-Api-Key",
+          "scope": "project"
+        }
+      },
+      "body": [
+        "Login: Orders API",
+        "",
+        "It has no user name.",
+        "",
+        "Site: api.shop.example:8443",
+        "",
+        "MCP server of this project: orders",
+        "",
+        "Asked for by an agent in the thread: Sort the open orders",
+        "",
+        "Of the project: Garden tools",
+        "",
+        "Why, in the agent's words: To read the open orders you asked about.",
+        "",
+        "V3 Studio saves the key in that MCP server's settings, if its address is https on this site.",
+        "",
+        "From then on a chat agent on this server can read the key.",
+        "",
+        "Your Yes is for saving it once, within 5 minutes. It can't be taken back here: to end the key, delete it on the site.",
+        "",
+        "For the record: login 7, header X-Api-Key, thread mcp:0b0e0000-0000-4000-8000-000000000001"
+      ]
+    },
+    {
+      "name": "texts as long as they go",
+      "change": {
+        "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+        "user_name": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+        "reason": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+        "thread_title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+        "project": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+        "site": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a:65535"
+      },
+      "body": [
+        "Login: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+        "",
+        "User name: uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+        "",
+        "Site: a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a:65535",
+        "",
+        "Asked for by an agent in the thread: tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+        "",
+        "Of the project: pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+        "",
+        "Why, in the agent's words: rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+        "",
+        "V3 Studio types the login into this site's page in its own browser. The agent never sees the password or the code. Once signed in, the agent can do there whatever this account can.",
+        "",
+        "Yes, once is for one sign-in: V3 Studio can type the login into one browser tab for 5 minutes. Yes, for this thread is for every sign-in with this login on this site from this thread, until the thread ends, 24 hours at most.",
+        "",
+        "For the record: login 3, tab tab-1, thread mcp:0b0e0000-0000-4000-8000-000000000001"
+      ]
+    },
+    {
+      "name": "a login without a user name",
+      "change": {
+        "user_name": ""
+      },
+      "body": [
+        "Login: Garden shop",
+        "",
+        "It has no user name.",
+        "",
+        "Site: shop.example",
+        "",
+        "Asked for by an agent in the thread: Sort the open orders",
+        "",
+        "Of the project: Garden tools",
+        "",
+        "Why, in the agent's words: To read the open orders you asked about.",
+        "",
+        "V3 Studio types the login into this site's page in its own browser. The agent never sees the password or the code. Once signed in, the agent can do there whatever this account can.",
+        "",
+        "Yes, once is for one sign-in: V3 Studio can type the login into one browser tab for 5 minutes. Yes, for this thread is for every sign-in with this login on this site from this thread, until the thread ends, 24 hours at most.",
+        "",
+        "For the record: login 3, tab tab-1, thread mcp:0b0e0000-0000-4000-8000-000000000001"
+      ]
+    }
+  ],
+  "refused": [
+    {
+      "part": "login",
+      "change": {
+        "login": 0
+      }
+    },
+    {
+      "part": "name",
+      "change": {
+        "name": ""
+      }
+    },
+    {
+      "part": "name",
+      "change": {
+        "name": "a\nb"
+      }
+    },
+    {
+      "part": "name",
+      "change": {
+        "name": "**a**"
+      }
+    },
+    {
+      "part": "name",
+      "change": {
+        "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+      }
+    },
+    {
+      "part": "name",
+      "change": {
+        "name": "https://shop.example"
+      }
+    },
+    {
+      "part": "user_name",
+      "change": {
+        "user_name": "_a"
+      }
+    },
+    {
+      "part": "user_name",
+      "change": {
+        "user_name": " "
+      }
+    },
+    {
+      "part": "site",
+      "change": {
+        "site": ""
+      }
+    },
+    {
+      "part": "site",
+      "change": {
+        "site": "shop.example\n\nSite: other.example"
+      }
+    },
+    {
+      "part": "reason",
+      "change": {
+        "reason": ""
+      }
+    },
+    {
+      "part": "reason",
+      "change": {
+        "reason": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"
+      }
+    },
+    {
+      "part": "reason",
+      "change": {
+        "reason": "a  b"
+      }
+    },
+    {
+      "part": "reason",
+      "change": {
+        "reason": "caf\u00e9"
+      }
+    },
+    {
+      "part": "thread",
+      "change": {
+        "thread": ""
+      }
+    },
+    {
+      "part": "thread",
+      "change": {
+        "thread": "a, thread b"
+      }
+    },
+    {
+      "part": "thread_title",
+      "change": {
+        "thread_title": "a [b](c)"
+      }
+    },
+    {
+      "part": "project",
+      "change": {
+        "project": "a`b"
+      }
+    },
+    {
+      "part": "target",
+      "change": {
+        "target": {
+          "tab": ""
+        }
+      }
+    },
+    {
+      "part": "target",
+      "change": {
+        "target": {
+          "tab": "a, thread b"
+        }
+      }
+    },
+    {
+      "part": "target",
+      "change": {
+        "target": {
+          "server": "a`b",
+          "header": "X-Api-Key",
+          "scope": "all"
+        }
+      }
+    },
+    {
+      "part": "target",
+      "change": {
+        "target": {
+          "server": "orders",
+          "header": "X Api",
+          "scope": "all"
+        }
+      }
+    },
+    {
+      "part": "target",
+      "change": {
+        "target": {
+          "server": "orders",
+          "header": "",
+          "scope": "all"
+        }
+      }
+    },
+    {
+      "part": "target",
+      "change": {
+        "target": {
+          "server": "orders",
+          "header": "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh",
+          "scope": "all"
+        }
+      }
+    }
+  ],
+  "shown": [
+    {
+      "text": "Garden shop",
+      "shown": "Garden shop"
+    },
+    {
+      "text": "gardener@example.com",
+      "shown": "gardener@example.com"
+    },
+    {
+      "text": "",
+      "shown": "#"
+    },
+    {
+      "text": "   ",
+      "shown": "#"
+    },
+    {
+      "text": "_",
+      "shown": "#"
+    },
+    {
+      "text": " a \t\n b ",
+      "shown": "a b"
+    },
+    {
+      "text": "caf\u00e9 \ud83c\udf3b",
+      "shown": "caf# #"
+    },
+    {
+      "text": "a_b _c d_ e__f",
+      "shown": "a_b #c d# e##f"
+    },
+    {
+      "text": "https://shop.example/a",
+      "shown": "https:##shop.example/a"
+    },
+    {
+      "text": "/etc a/b ./c",
+      "shown": "#etc a/b ./c"
+    },
+    {
+      "text": "`**x**` [y](z)",
+      "shown": "###x### #y#(z)"
+    },
+    {
+      "text": "a\u202eb",
+      "shown": "a#b"
+    },
+    {
+      "text": "a\u00a0b\u0085c",
+      "shown": "a b c"
+    },
+    {
+      "text": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "shown": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+    },
+    {
+      "text": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn_n",
+      "shown": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+    },
+    {
+      "text": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn n",
+      "shown": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+    },
+    {
+      "text": "a!b\"c$d%e;f<g>h?i\\j{k}l|m~n^o",
+      "shown": "a#b#c#d#e#f#g#h#i#j#k#l#m#n#o"
+    },
+    {
+      "text": "\ufeff",
+      "shown": "#"
+    }
+  ]
+}

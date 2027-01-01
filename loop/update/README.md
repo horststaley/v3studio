@@ -144,9 +144,9 @@ What it adds, all or nothing:
 | `/var/lib/loop-homes`                           | A home of 20 GiB for its dispatcher, when the workspace has an image for one and `homes` is set (`loop/boxes/README.md`)            |
 
 - **It only adds.** Another project's values and the shared ones stay as they are. A value of this project
-  that is there and differs is a refusal: change it by hand. Only the packages added to its workspace may
-  be others. A repository in `gate.repos` without checks counts as having none yet. The files come out with
-  their JSON laid out afresh.
+  that is there and differs is a refusal: change it by hand. Only the packages added to its workspace, or its
+  image file, may be others. A repository in `gate.repos` without checks counts as having none yet. The files
+  come out with their JSON laid out afresh.
 - **It restarts nothing while an agent works.** `add` looks every 5 seconds for a moment without one, for
   15 minutes, and reads the Yes and the files again after it. Then it ends with 4, and the workflow tries
   again later. Only the services whose files changed restart: the warden, the proxy or both.
@@ -164,9 +164,14 @@ then make an image for each role from the standard one and these packages, as `B
 `/etc/v3studio-update.conf`, never as root (`loop/boxes/README.md`, "A project's own packages"). Without a
 `BOX_USER` the setup offers none.
 
-- `workspaces.json` keeps, for each project, the standard workspace, the packages, the standard images it was
-  made from, its own images, and the same of the one it had before, if there was one. The launcher reads only
-  its own config, which names the images by their digests.
+Or it names an image file in the project's repository, at a commit. The images are then built from that file
+with that commit's files, which the server's user takes from the project's folder here
+(`loop/boxes/README.md`, "A project's own image file").
+
+- `workspaces.json` keeps, for each project, the standard workspace, the packages or the image file (its path,
+  its commit and its text's digest), the standard images it was made from, its own images, and the same of the
+  one it had before, if there was one. The launcher reads only its own config, which names the images by their
+  digests.
 - **Building disturbs nobody.** It needs no idle moment and changes no setting. If one image can't be built,
   none is put in. One build or update runs at a time: a second one ends with 4.
 - **Switching waits.** A project that is set up gets its new images once no agent is at work anywhere on the
@@ -175,15 +180,16 @@ then make an image for each role from the standard one and these packages, as `B
   work. Run again, it swaps them back. No Yes is read for it, so it is the one thing here that asks for your
   password.
 - **A new standard image** goes in the launcher's config by hand, as before. The workflow
-  `loop-workspace-rebuild` runs `rebuild` each day at 04:30, which builds each project's own workspace on
-  it from the saved list. A project whose build fails keeps what it has, and the run says why. One you took
-  back to an older workspace stays there until there is a newer standard one. A project without packages of
-  its own isn't touched.
+  `loop-workspace-rebuild` runs `rebuild` each day at 04:30, which builds each project's own workspace on it
+  from the saved list, or from the same image file at the same commit. A project whose build fails keeps what
+  it has, and the run says why. One you took back to an older workspace stays there until there is a newer
+  standard one. A project with neither packages nor an image file isn't touched.
 - Images you put in a project's settings by hand count as its new standard ones: `rebuild` adds its packages
-  to them.
+  to them, or builds its image file on them.
 - `images` names those no project uses now or can go back to, with their sizes. `--remove` removes them.
 
-`list` prints names, not paths, images or keys. Its logs are in `/var/log/v3studio-project`, for the
+`list` prints names, and each project's image file by its path in the repository and its commit. It prints no
+path on the server, no image and no key. Its logs are in `/var/log/v3studio-project`, for the
 server's user to read; a try that ended with 3 or 4 leaves none. No update can start while it waits.
 
 ## v3studio-root
@@ -260,9 +266,11 @@ list, a changed unit file, and a recovery from what a power cut leaves.
 warden, proxy and launcher: a caller's odd words, a No, another session's answer, another asking, a changed
 body, an App without access, an agent and an update at work, a service that doesn't start, a kill midway, a
 file a program refuses, the project added and nothing else, the same again, other settings for it, and a
-recovery. For a project's own workspace: a build that fails, one that is killed, a second one while it runs, the
-switch only when no agent works, the way back, a changed standard image, and the images that are left over.
-`home.sh` and `packages.sh` are stand-ins there (`loop/boxes/tests` tries the real ones).
+recovery. For a project's own workspace: a build that fails, one that is killed, a second one while it runs,
+the switch only when no agent works, the way back, a changed standard image, and the images that are left
+over. For an image file: a build that fails, a No, a commit the server doesn't have, the build for each role,
+a later commit without a Yes and with one, a changed standard image, and the way back. `home.sh` and
+`packages.sh` are stand-ins there (`loop/boxes/tests` tries the real ones).
 `loop/workflows/test/projectSettings.test.ts` covers what is added to each file, and each refusal.
 
 `tests/root.sh` runs after it, in the same container, for `v3studio-root`: a caller's odd words, no answer, a

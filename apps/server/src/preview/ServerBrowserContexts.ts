@@ -57,14 +57,20 @@ const stubWorkerBadges = (client: Browser | BrowserContext) => {
   };
 };
 
-// On Linux the headless shell dies on any WebAssembly trap unless V8 checks bounds itself.
-// Chromium keeps only the last --disable-features, so this replaces Playwright's list with a longer one.
-const wasmTrapArgs = async (chromium: Launcher) => {
+// Chromium keeps only the last of a switch that is given twice, so these replace Playwright's lists with longer ones.
+const longerSwitches = async (chromium: Launcher, platform: NodeJS.Platform) => {
   const defaults = await implOf<{
     defaultArgs?(options: object, isPersistent: boolean, userDataDir: string): Promise<string[]>;
-  }>(chromium)?.defaultArgs?.({}, false, "");
-  const disabled = defaults?.find((arg) => arg.startsWith("--disable-features="));
-  return disabled ? { disabled, args: [`${disabled},WebAssemblyTrapHandler`] } : undefined;
+  }>(chromium)?.defaultArgs?.({ headless: true }, false, "");
+  return [
+    // On Linux the headless shell dies on any WebAssembly trap unless V8 checks bounds itself.
+    ...(platform === "linux" ? [["--disable-features=", "WebAssemblyTrapHandler"] as const] : []),
+    // Text that is merely selected could be pasted into any other page, a stored login's among it.
+    ["--blink-settings=", "middleClickPasteAllowed=false"] as const,
+  ].flatMap(([name, added]) => {
+    const replaced = defaults?.find((arg) => arg.startsWith(name));
+    return replaced ? [{ replaced, arg: `${replaced},${added}` }] : [];
+  });
 };
 
 interface Options {
@@ -269,8 +275,7 @@ export class ServerBrowserContexts {
     const env = this.options.env ?? process.env;
     // A page's override never reaches its workers, so the browser itself must name Chrome.
     const userAgent = chromeUserAgent(this.options.chrome);
-    const wasm =
-      this.options.chrome.platform === "linux" ? await wasmTrapArgs(this.chromium()) : undefined;
+    const longer = await longerSwitches(this.chromium(), this.options.chrome.platform);
     return {
       executable,
       env,
@@ -279,9 +284,9 @@ export class ServerBrowserContexts {
         "--force-device-scale-factor=2",
         "--disable-blink-features=AutomationControlled",
         ...(userAgent ? [`--user-agent=${userAgent}`] : []),
-        ...(wasm?.args ?? []),
+        ...longer.map(({ arg }) => arg),
       ],
-      ignoreDefaultArgs: ["--enable-automation", ...(wasm ? [wasm.disabled] : [])],
+      ignoreDefaultArgs: ["--enable-automation", ...longer.map(({ replaced }) => replaced)],
       headless: true,
       // Only an explicit operator opt-out disables sandboxing. Launch errors never do.
       chromiumSandbox: !sandboxDisabled(env),

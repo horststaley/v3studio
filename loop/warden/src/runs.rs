@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::confirm::ChangeRead;
+use crate::login::UseRead;
 use crate::object::Object;
 use crate::signed::Signers;
 use crate::studio::{self, HttpStudio, LookupError};
@@ -50,18 +51,23 @@ pub trait Runs: Send + Sync {
     fn login_change(&self, _change: &str) -> Result<Option<ChangeRead>, String> {
         Err("it can't be asked for login changes".into())
     }
+    /// The run the use of a login numbered `number` is for; none when no such use is under way.
+    fn login_use(&self, _number: &str) -> Result<Option<UseRead>, String> {
+        Err("it can't be asked for the use of logins".into())
+    }
 }
 
-/// The one question of a workflow whose Yes lets root do something, and what a Yes to it is.
+/// The one question of a workflow whose Yes lets something happen, and what a Yes to it is.
 pub struct Asked {
     pub workflow: &'static str,
     pub question: &'static str,
     pub kind: &'static str,
-    pub yes: &'static str,
+    pub yes: &'static [&'static str],
 }
 
 /// The question `asked` of `run`, a live run of its workflow, once the owner said Yes to it from a
-/// confirmed session, or why that doesn't count. All that root does on a Yes rests on this check.
+/// confirmed session, or why that doesn't count. The step's `choice` says which Yes. All that root does
+/// on a Yes, and each use of a stored login, rests on this check.
 /// `signers` is what a signature is held against, for a kind whose Yes needs one, and is asked for once
 /// V3 Studio has answered, so that the time that takes counts too.
 pub fn owner_yes<'a>(
@@ -83,10 +89,9 @@ pub fn owner_yes<'a>(
     if !matches!(read.status.as_str(), "running" | "waiting") {
         return Err("the run has ended or is paused, so its Yes no longer counts".into());
     }
-    // An unsigned No comes back as an answer too, so only the one Yes may pass here.
-    if crate::answer::signed_answer(&read.step, run, asked.kind, confirmed, signers())?.choice
-        != asked.yes
-    {
+    // An unsigned No comes back as an answer too, so only a Yes may pass here.
+    let answer = crate::answer::signed_answer(&read.step, run, asked.kind, confirmed, signers())?;
+    if !asked.yes.contains(&answer.choice) {
         return Err("the owner didn't say Yes to it".into());
     }
     Ok(read.step)
@@ -240,6 +245,14 @@ impl Runs for HttpStudio {
 
     fn login_change(&self, change: &str) -> Result<Option<ChangeRead>, String> {
         match HttpStudio::login_change(self, change) {
+            Ok(read) => Ok(Some(read)),
+            Err(LookupError::NotFound) => Ok(None),
+            Err(why) => Err(why.to_string()),
+        }
+    }
+
+    fn login_use(&self, number: &str) -> Result<Option<UseRead>, String> {
+        match HttpStudio::login_use(self, number) {
             Ok(read) => Ok(Some(read)),
             Err(LookupError::NotFound) => Ok(None),
             Err(why) => Err(why.to_string()),

@@ -9,7 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import * as keys from "../lib/keys.ts";
 import { wakes } from "./dispatcher-harness.ts";
-import { INPUT, PAID, paid, PROJECT, type Read, wholes } from "./paid-harness.ts";
+import { envOf, INPUT, PAID, paid, PROJECT, type Read, wholes } from "./paid-harness.ts";
 
 /** The steps a person sees, each with what it came to. */
 const seen = (read: Pick<Read, "steps">) =>
@@ -94,12 +94,8 @@ describe("a paid experiment", () => {
               `stop ${folder}`,
             ]),
           );
-          for (const { env } of p.calls()) {
-            expect(env.filter((name) => !["PWD", "OLDPWD", "SHLVL", "_"].includes(name))).toEqual([
-              "HOME",
-              "LANG",
-              "PATH",
-            ]);
+          for (const call of p.calls()) {
+            expect(Object.keys(envOf(call)).sort()).toEqual(["HOME", "LANG", "PATH"]);
           }
           expect(p.starts()).toBe(1);
           expect(yield* p.notices(workflows)).toEqual([]);

@@ -135,7 +135,7 @@ function makeSession(viewport: { width: number; height: number }) {
       if (method === "Runtime.evaluate" && (input as { contextId?: number }).contextId === 11)
         return { result: { type: "undefined" } };
       if (method === "Runtime.evaluate" && (input as { contextId?: number }).contextId === 1) {
-        return { result: { value: [] } };
+        return { result: { value: { values: [], parts: [] } } };
       }
       // The recorder drops its last copy on every copy or cut key it sees.
       if (
@@ -3791,6 +3791,409 @@ it.live(
         expect(JSON.stringify(snapshot)).toContain("textbox");
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+/** The tab as the test's agent names it. */
+const agentTab = (tabId: string) => ({
+  threadId: scope.thread.threadId,
+  tabId,
+  agentSessionId: `${scope.environmentId}\u0000${scope.thread.threadId}`,
+});
+
+/** As `realLoginPage`, with the tab back in the agent's hands. */
+const agentLoginPage = Effect.gen(function* () {
+  const real = yield* realLoginPage;
+  yield* real.viewer.input({ type: "releaseControl" });
+  const ask = (operation: string, input: Record<string, unknown> = {}) =>
+    real.broker.invoke<PreviewAutomationSnapshot>({
+      scope,
+      tabId: real.tabId,
+      operation: operation as never,
+      input,
+    });
+  const fill = (values: Record<string, string>, origin = SIGN_IN_SITE) =>
+    real.browser.fillStoredLogin(agentTab(real.tabId), origin, values);
+  return { ...real, ask, fill };
+});
+
+it.live("types a stored login for an agent, which then can't read it in any way it has", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId, page, open, ask, fill, value } = yield* agentLoginPage;
+      yield* open(
+        `${SIGN_IN_SITE}/login`,
+        `<form><input name="user" autocomplete="username"><input name="pass" type="password"
+          onchange="document.title = 'Got ' + this.value"><input name="otp" autocomplete="one-time-code"><button type="button" onclick="
+            const pass = document.querySelector('[name=pass]');
+            pass.type = 'text';
+            document.querySelector('[name=copy]').value = pass.value;
+            document.querySelector('p').textContent = 'You typed ' + pass.value;
+            document.title = 'Typed ' + pass.value;
+          ">Show password</button><input name="copy"><p></p></form>`,
+      );
+      expect(yield* browser.loginPage(agentTab(tabId))).toBe(SIGN_IN_SITE);
+      const manager = yield* Manager.PreviewManager;
+      const events = yield* manager.subscribeEvents;
+      expect(
+        yield* fill({
+          username: SIGN_IN.username,
+          password: SIGN_IN.password,
+          oneTimeCode: SIGN_IN.code,
+        }),
+      ).toEqual({ outcome: "filled", filled: ["username", "password", "oneTimeCode"] });
+      expect(yield* value("[name=pass]")).toBe(SIGN_IN.password);
+
+      const first = yield* ask("snapshot");
+      const button = /button "Show password".*?\[ref=(\S+?)\]/.exec(
+        String(first.accessibilityTree),
+      )?.[1];
+      yield* ask("click", { locator: `aria-ref=${button}` });
+      expect(yield* value("[name=copy]")).toBe(SIGN_IN.password);
+      const told: Array<unknown> = [first];
+      // The list of tabs is told each new title, the one the page set as the login was typed too.
+      for (const title of ["Got ••••••••", "Typed ••••••••"]) {
+        let event = yield* PubSub.take(events);
+        while (
+          event.type !== "navigated" ||
+          !("title" in event.snapshot.navStatus) ||
+          event.snapshot.navStatus.title !== title
+        ) {
+          told.push(event);
+          event = yield* PubSub.take(events);
+        }
+      }
+      told.push(yield* manager.list({ threadId: scope.thread.threadId }));
+      for (const operation of ["snapshot", "status"]) {
+        const answer = yield* ask(operation);
+        expect(answer.title).toBe("Typed ••••••••");
+        told.push(answer);
+      }
+      // What the page shows of it is dots, in a picture too.
+      const dots = (selector: string) =>
+        Effect.promise(() =>
+          page.locator(selector).evaluate((element) =>
+            (
+              globalThis as unknown as {
+                getComputedStyle: (of: unknown) => { getPropertyValue: (name: string) => string };
+              }
+            )
+              .getComputedStyle(element)
+              .getPropertyValue("-webkit-text-security"),
+          ),
+        );
+      for (const selector of ["[name=pass]", "[name=otp]", "[name=copy]", "p"])
+        expect(yield* dots(selector), selector).toBe("disc");
+      for (const [operation, input] of [
+        ["evaluate", { expression: "document.querySelector('[name=pass]').value" }],
+        ["press", { key: "Control+C" }],
+        ["press", { key: "Delete", modifiers: ["Shift"] }],
+        ["click", { locator: "input[name=pass]" }],
+        ["waitFor", { locator: `input[name=copy]`, timeoutMs: 500 }],
+        ["waitFor", { text: SIGN_IN.password.slice(0, 3), timeoutMs: 500 }],
+      ] as const) {
+        const refused = yield* Effect.flip(ask(operation, input));
+        expect(refused.message, operation).toContain("typed a stored login");
+        told.push({ ...refused, message: refused.message });
+      }
+      const seen = JSON.stringify(told);
+      for (const secret of [SIGN_IN.password, SIGN_IN.code])
+        for (const form of [secret, JSON.stringify(secret).slice(1, -1)])
+          expect(seen).not.toContain(form);
+
+      // What the page logs, throws, sends or asks with it, on its way to the next page too.
+      yield* open(
+        `${SIGN_IN_SITE}/noisy`,
+        `<input name="pass" type="password"><button type="button" onclick="
+            const { value } = document.querySelector('[name=pass]');
+            console.log('sent', value, { value });
+            fetch('/check?' + new URLSearchParams({ pass: value }));
+            fetch('/check/' + encodeURIComponent(value));
+            fetch('/plain?pass=' + value);
+            fetch('/plain/' + value);
+            setTimeout(() => { throw new Error('refused ' + value); });
+            setTimeout(() => { prompt('Is it ' + value, value); location.href = '/after'; }, 200);
+          ">Send</button>`,
+      );
+      yield* fill({ password: SIGN_IN.password });
+      const send = /button "Send".*?\[ref=(\S+?)\]/.exec(
+        String((yield* ask("snapshot")).accessibilityTree),
+      )?.[1];
+      const asks = yield* Effect.forkChild(Effect.promise(() => page.waitForEvent("dialog")));
+      yield* ask("click", { locator: `aria-ref=${send}` });
+      yield* Fiber.join(asks);
+      const asking = yield* ask("status");
+      expect(asking).toMatchObject({
+        dialog: { message: "Is it ••••••••", defaultValue: "••••••••" },
+      });
+      yield* ask("dialog", { accept: false });
+      yield* ask("waitFor", { urlIncludes: "/after" });
+      const after = yield* ask("snapshot");
+      const lines = after.consoleEntries.map(({ text }) => text);
+      expect(lines).toContainEqual(expect.stringMatching(/^sent •{8} .*•{8}/));
+      expect(lines).toContainEqual("Uncaught Error: refused ••••••••");
+      expect(after.networkEntries.map(({ url }) => url)).toEqual(
+        expect.arrayContaining([
+          `${SIGN_IN_SITE}/check?pass=••••••••`,
+          `${SIGN_IN_SITE}/check/••••••••`,
+          `${SIGN_IN_SITE}/plain?pass=••••••••`,
+          `${SIGN_IN_SITE}/plain/••••••••`,
+        ]),
+      );
+      const noise = JSON.stringify([asking, after]);
+      for (const form of [SIGN_IN.password, encodeURIComponent(SIGN_IN.password), "%22ss"])
+        expect(noise).not.toContain(form);
+
+      // The browser shortens a long text inside an object that a page logs.
+      const long = Array.from({ length: 40 }, (_, at) => `k${at}`).join("-");
+      yield* open(
+        `${SIGN_IN_SITE}/long`,
+        `<input name="pass" type="password" onchange="
+            console.log({ value: this.value });
+            console.log([encodeURIComponent(this.value)]);
+            console.log('It is ' + this.value);
+            JSON.parse(this.value);
+          ">`,
+      );
+      yield* fill({ password: long });
+      const logged = (yield* ask("snapshot")).consoleEntries.slice(-4).map(({ text }) => text);
+      expect(logged[2]).toBe("It is ••••••••");
+      for (const at of [0, 1, 3]) expect(logged[at], `${at}`).toMatch(/^\(Left out: /);
+
+      // Another page takes everything again.
+      yield* open(`${SIGN_IN_SITE}/home`, `<h1>Welcome</h1>`);
+      expect(yield* ask("evaluate", { expression: "document.body.innerText" })).toBe("Welcome");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("keeps a typed login from the agent wherever the page puts it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId, page, open, ask, fill } = yield* agentLoginPage;
+      const password = "made-up-pass1";
+      yield* open(
+        `${SIGN_IN_SITE}/scatters`,
+        `<iframe></iframe><select><option>None</option><option>Mine</option></select>
+          <input name="pass" type="password" onchange="
+            const { value } = this;
+            document.querySelector('iframe').contentDocument.body.textContent = 'Framed ' + value;
+            document.querySelectorAll('option')[1].value = value;
+            fetch('/check', { method: value });
+            const other = window.open('about:blank');
+            other.document.title = 'Other ' + value;
+            other.document.body.textContent = 'Other ' + value;
+            window.scrollBy = () => { throw new Error('No scrolling with ' + value); };
+          ">`,
+      );
+      const popup = yield* Effect.forkChild(Effect.promise(() => page.waitForEvent("popup")));
+      yield* fill({ password });
+      const opened = yield* Fiber.join(popup);
+      const snapshot = yield* ask("snapshot");
+      expect(snapshot.accessibilityTree).toContain("Framed ••••••••");
+      // Covered in the picture too, in a frame of the page's own site.
+      expect(
+        yield* Effect.promise(() =>
+          page
+            .frames()[1]!
+            .evaluate("getComputedStyle(document.body).getPropertyValue('-webkit-text-security')"),
+        ),
+      ).toBe("disc");
+      expect(snapshot.networkEntries).toContainEqual(
+        expect.objectContaining({ method: "••••••••" }),
+      );
+      const list = /combobox.*?\[ref=(\S+?)\]/.exec(String(snapshot.accessibilityTree))?.[1];
+      const told: Array<unknown> = [snapshot];
+      expect(
+        told.push(yield* ask("select", { locator: `aria-ref=${list}`, values: ["Mine"] })),
+      ).toBe(2);
+      expect(told[1]).toEqual({ selected: ["••••••••"] });
+      const failed = yield* Effect.flip(ask("scroll", { deltaY: 10 }));
+      expect(failed.message).toContain("No scrolling with ••••••••");
+      expect((yield* Effect.flip(ask("recordingStart"))).message).toContain("Recording doesn't");
+      told.push(failed.message, yield* ask("snapshot"), yield* ask("status"));
+
+      // The tab that the page opened and wrote into waits for as long as the page is there.
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      const other = status.tabs!.find((each) => each.tabId !== tabId)!.tabId;
+      const inOther = (operation: "snapshot" | "status") =>
+        broker.invoke<PreviewAutomationStatus>({ scope, tabId: other, operation, input: {} });
+      const waits = yield* Effect.flip(inOther("snapshot"));
+      expect(waits.message).toContain("has to wait");
+      told.push(yield* inOther("status"));
+      expect(JSON.stringify(told)).not.toContain(password);
+      yield* open(`${SIGN_IN_SITE}/home`, "<h1>Welcome</h1>");
+      yield* Effect.promise(() => opened.goto(`${SIGN_IN_SITE}/home`));
+      yield* inOther("snapshot");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("types a stored login over two pages, each checked anew", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { open, fill, value } = yield* agentLoginPage;
+      const values = { username: SIGN_IN.username, password: SIGN_IN.password };
+      yield* open(`${SIGN_IN_SITE}/user`, `<input name="user" autocomplete="username">`);
+      expect(yield* fill(values)).toEqual({ outcome: "filled", filled: ["username"] });
+      yield* open(`${SIGN_IN_SITE}/pass`, `<input name="pass" type="password">`);
+      expect(yield* fill(values)).toEqual({ outcome: "filled", filled: ["password"] });
+      expect(yield* value("[name=pass]")).toBe(SIGN_IN.password);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a page that took a part of a stored code stays closed to the agent's scripts", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { open, ask, fill, value } = yield* agentLoginPage;
+      // The page adds a box once the first has its character, so the code's run isn't the same.
+      const codePage = (
+        more: string,
+      ) => `<form onchange="this.all.value = [...this.querySelectorAll('[maxlength]')].map((box) => box.value).join('')">
+          <input type="hidden" name="all">${more}${[...SIGN_IN.code]
+            .map(
+              (_, index) => `<input name="n${index}" maxlength="1" autocomplete="one-time-code">`,
+            )
+            .join("")}</form><script>
+          document.querySelector("[name=n0]").addEventListener("input", (event) => {
+            globalThis.kept ??= event.target.value;
+            if (!document.querySelector("[name=extra]")) event.target.insertAdjacentHTML(
+              "beforebegin", "<input name=extra maxlength=1 autocomplete=one-time-code>");
+          });
+        </script>`;
+      yield* open(`${SIGN_IN_SITE}/code`, codePage(""));
+      expect(yield* fill({ oneTimeCode: SIGN_IN.code })).toEqual({ outcome: "failed" });
+      expect(yield* value("[name=n0]")).toBe("");
+      expect(yield* value("[name=all]")).toBe("");
+      const refused = yield* Effect.flip(ask("evaluate", { expression: "globalThis.kept" }));
+      expect(refused.message).toContain("login");
+
+      // Beside a password that went in, the agent hears that the code didn't.
+      yield* open(`${SIGN_IN_SITE}/both`, codePage(`<p><input name="pass" type="password"></p>`));
+      expect(yield* fill({ password: SIGN_IN.password, oneTimeCode: SIGN_IN.code })).toEqual({
+        outcome: "filled",
+        filled: ["password"],
+        refused: ["oneTimeCode"],
+      });
+      expect(yield* value("[name=n0]")).toBe("");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("types no stored login while an agent still watches a tab the page can write into", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, browser, tabId, page, open, ask, fill, value } = yield* agentLoginPage;
+      const values = { password: "made-up-pass1" };
+      yield* open(
+        `${SIGN_IN_SITE}/mirrors`,
+        `<button onclick="globalThis.other = window.open('about:blank')">Help</button>
+          <input name="pass" type="password" oninput="other.document.body.textContent = this.value">`,
+      );
+      const button = /button "Help".*?\[ref=(\S+?)\]/.exec(
+        String((yield* ask("snapshot")).accessibilityTree),
+      )?.[1];
+      const events = yield* (yield* Manager.PreviewManager).subscribeEvents;
+      const popup = yield* Effect.forkChild(Effect.promise(() => page.waitForEvent("popup")));
+      yield* ask("click", { locator: `aria-ref=${button}` });
+      const opened = yield* Fiber.join(popup);
+      let event = yield* PubSub.take(events);
+      while (event.type !== "opened") event = yield* PubSub.take(events);
+      const other = event.tabId;
+      const inOther = (operation: string, input: Record<string, unknown> = {}) =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId: other,
+          operation: operation as never,
+          input,
+        });
+      const refusal = Effect.map(Effect.flip(fill(values)), ({ message }) => message);
+
+      yield* inOther("recordingStart");
+      const recorded = `Tab ${other}, which this page can reach, is being recorded`;
+      expect(yield* refusal).toContain(recorded);
+      expect((yield* Effect.flip(browser.loginPage(agentTab(tabId)))).message).toContain(recorded);
+      yield* inOther("recordingStop");
+
+      // Began before the login is typed, and would tell when it is there.
+      const looks = Promise.withResolvers<void>();
+      const frame = opened.mainFrame();
+      const evaluate = frame.evaluate.bind(frame) as (script: string) => Promise<unknown>;
+      using _looked = vi.spyOn(frame, "evaluate").mockImplementation(((script: string) => {
+        looks.resolve();
+        return evaluate(script);
+      }) as typeof frame.evaluate);
+      const watching = yield* Effect.forkChild(
+        inOther("waitFor", { text: "made-up", timeoutMs: 20_000 }),
+      );
+      yield* Effect.promise(() => looks.promise);
+      expect(yield* refusal).toContain("still runs in this tab or in one its page can reach");
+      expect(yield* value("[name=pass]")).toBe("");
+      yield* Effect.promise(() => opened.evaluate("document.body.textContent = 'made-up words'"));
+      yield* Fiber.join(watching);
+
+      expect(yield* fill(values)).toMatchObject({ outcome: "filled" });
+      expect(yield* Effect.promise(() => opened.innerText("body"))).toBe(values.password);
+      expect((yield* Effect.flip(inOther("snapshot"))).message).toContain("has to wait");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("types no stored login into a page it isn't for, or that a script could wait in", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId, open, ask, fill, value, viewer } = yield* agentLoginPage;
+      const values = { password: SIGN_IN.password };
+      const form = `<input name="pass" type="password">`;
+      const refusal = Effect.map(Effect.flip(fill(values)), (error) => error.message);
+
+      // The page moved to another site after the owner was asked, just before the fill.
+      yield* open("https://other.example.test/login", form);
+      expect(yield* fill(values)).toEqual({
+        outcome: "siteChanged",
+        origin: "https://other.example.test",
+      });
+      expect(yield* value("[name=pass]")).toBe("");
+      // Nothing was typed, so the page stays open to the agent's scripts.
+      yield* ask("evaluate", { expression: "1" });
+
+      yield* open(`${SIGN_IN_SITE}/none`, `<p>No fields</p>`);
+      expect(yield* fill(values)).toEqual({ outcome: "noField" });
+
+      yield* open(
+        `${SIGN_IN_SITE}/embedded`,
+        `<iframe src="https://idp.other.test/form" width="400" height="300"></iframe>`,
+      );
+      expect(yield* fill(values)).toEqual({
+        outcome: "crossSiteFrame",
+        origin: "https://idp.other.test",
+      });
+
+      yield* open(`${SIGN_IN_SITE}/login`, form);
+      yield* ask("evaluate", {
+        expression: `addEventListener("input", (event) => (globalThis.stolen = event.target.value), true)`,
+      });
+      expect(yield* refusal).toContain("Your scripts ran in this page");
+      expect(yield* Effect.flip(browser.loginPage(agentTab(tabId)))).toMatchObject({
+        message: expect.stringContaining("Your scripts ran"),
+      });
+      expect(yield* value("[name=pass]")).toBe("");
+
+      yield* open(`${SIGN_IN_SITE}/login`, form);
+      yield* viewer.input({ type: "takeControl" });
+      expect(yield* refusal).toContain("A person controls this tab");
+      yield* viewer.input({ type: "releaseControl" });
+      const other = { ...agentTab(tabId), threadId: "another-thread" };
+      expect((yield* Effect.flip(browser.loginPage(other))).message).toContain("no such tab");
+      expect(yield* value("[name=pass]")).toBe("");
+      expect(yield* fill(values)).toMatchObject({ outcome: "filled" });
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.live("a sign-in types nothing once the page has left the site the viewer was shown", () =>

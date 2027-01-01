@@ -14,6 +14,7 @@ import {
   needsYouQuestionKey,
   needsYouThreadKey,
   needsYouUnlisted,
+  threadLoginQuestions,
 } from "./needsYou.ts";
 
 const studio = EnvironmentId.make("env-studio");
@@ -359,5 +360,47 @@ describe("dispatcherThreadQuestions", () => {
     // Another dispatcher thread of the first project shows its questions; no thread's request.
     expect(shown("other", lumen)).toEqual(["run-1", "run-p"]);
     expect(shown("dispatcher", lumen, laptop)).toEqual([]);
+  });
+});
+
+describe("threadLoginQuestions", () => {
+  const about = (threadId: string): WorkflowRun["subject"] => ({
+    kind: "thread",
+    key: threadId,
+    address: { threadId, projectId: lumen },
+    title: "",
+    url: null,
+  });
+  const items = needsYouItems({
+    workflows: [
+      {
+        environmentId: studio,
+        snapshot: {
+          workflows: [],
+          runs: [
+            run("own", about("orders")),
+            run("proposal", about("orders")),
+            run("other", about("beds")),
+          ],
+          questions: [
+            question("own", { kind: "login" }),
+            question("proposal"),
+            question("other", { kind: "login" }),
+            question("left-out", { kind: "login" }),
+          ],
+        },
+      },
+    ],
+    threads: [shell("orders", { hasPendingApprovals: true })],
+  });
+
+  it("shows only whether the thread's own agent may use a login", () => {
+    const shown = (id: string, environmentId = studio) =>
+      threadLoginQuestions(items, { id, environmentId }).map((item) => item.question.runId);
+    expect(shown("orders")).toEqual(["own"]);
+    expect(shown("beds")).toEqual(["other"]);
+    expect(shown("quiet")).toEqual([]);
+    // A thread of the same name on another server is another thread.
+    expect(shown("orders", laptop)).toEqual([]);
   });
 });

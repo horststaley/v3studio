@@ -19,31 +19,55 @@ const change = (dbPath: string, make: (db: NodeSqlite.DatabaseSync) => void) =>
     catch: (cause) => new ScenarioError({ message: `The seed order has no card: ${cause}` }),
   });
 
-/** A thread in which an agent needs a login, which the server reads on its next start. */
-export const addSeedOrder = (dbPath: string, project: string) =>
+/** A thread with one message, which the server reads on its next start. */
+export const addThread = (
+  dbPath: string,
+  project: string,
+  {
+    id,
+    title,
+    text,
+    minutes = 1500,
+  }: {
+    readonly id: string;
+    readonly title: string;
+    readonly text: string;
+    /** How long ago it was written to. */
+    readonly minutes?: number;
+  },
+) =>
   Effect.flatMap(clock, (minutesAgo) =>
     change(dbPath, (db) => {
       db.prepare(
         `INSERT INTO projection_threads (
            thread_id, project_id, title, model_selection_json, runtime_mode, interaction_mode,
            latest_turn_id, latest_user_message_at, created_at, updated_at
-         ) VALUES (?, ?, 'Order the spring seeds', ?, 'full-access', 'default', ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, 'full-access', 'default', ?, ?, ?, ?)`,
       ).run(
-        THREAD,
+        id,
         project,
+        title,
         '{"instanceId":"claudeAgent","model":"claude-opus-5-6"}',
-        `${THREAD}-turn`,
-        minutesAgo(1500),
-        minutesAgo(1500),
-        minutesAgo(1499),
+        `${id}-turn`,
+        minutesAgo(minutes),
+        minutesAgo(minutes),
+        minutesAgo(minutes - 1),
       );
       db.prepare(
         `INSERT INTO projection_thread_messages (
            message_id, thread_id, turn_id, role, text, is_streaming, created_at, updated_at
-         ) VALUES (?, ?, ?, 'user', 'Please order the seeds for spring.', 0, ?, ?)`,
-      ).run(`${THREAD}-0`, THREAD, `${THREAD}-turn`, minutesAgo(1500), minutesAgo(1500));
+         ) VALUES (?, ?, ?, 'user', ?, 0, ?, ?)`,
+      ).run(`${id}-0`, id, `${id}-turn`, text, minutesAgo(minutes), minutesAgo(minutes));
     }),
   );
+
+/** A thread in which an agent needs a login. */
+export const addSeedOrder = (dbPath: string, project: string) =>
+  addThread(dbPath, project, {
+    id: THREAD,
+    title: "Order the spring seeds",
+    text: "Please order the seeds for spring.",
+  });
 
 /** Its private card, with a field of each kind. A server that starts closes the cards it finds. */
 export const askForLogin = (dbPath: string) =>

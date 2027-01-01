@@ -35,9 +35,13 @@ const fields = {
 /** One list of tickets: a tracker, and the prefix, repository or team on it. */
 export const Tickets = Schema.Struct({ tracker: Text, scope: Text });
 export type Tickets = typeof Tickets.Type;
+/** An image file in the project's repository, at a commit. */
+export const Image = Schema.Struct({ path: Text, commit: Text });
+export type Image = typeof Image.Type;
 export const Choices = Schema.Struct({
   ...fields,
   packages: Schema.optional(Texts),
+  image: Schema.optionalKey(Schema.NullOr(Image)),
   tickets: Schema.optional(Tickets),
 }) satisfies Codec<contract.ProjectSetupChoices>;
 export type Choices = typeof Choices.Type;
@@ -60,6 +64,7 @@ export const Held = Schema.Struct({
   done: Schema.optional(fields.done),
   instructions: Schema.optional(fields.instructions),
   packages: Schema.optional(Texts),
+  image: Schema.optional(Image),
   tickets: Schema.optional(Tickets),
 });
 export type Held = typeof Held.Type;
@@ -67,6 +72,7 @@ export type Held = typeof Held.Type;
 export const Settings = Schema.Struct({
   ...fields,
   packages: Schema.optional(Texts),
+  image: Schema.optional(Schema.Struct({ ...Image.fields, text: Text })),
   tickets: Schema.optional(Tickets),
   /** The list the project was bound to and leaves; left out for one bound to none. */
   from: Schema.optional(Tickets),
@@ -131,6 +137,7 @@ export const Lists = Schema.Struct({
   labels: Texts,
   states: Texts,
   packages: Schema.optional(Schema.Array(Tool)),
+  images: Schema.optional(Schema.Array(Schema.Struct({ ...Image.fields, inUse: Schema.Boolean }))),
   tickets: Schema.optional(Schema.Array(TicketList)),
 });
 export type Lists = typeof Lists.Type;
@@ -156,6 +163,7 @@ export const Proposal = Schema.Struct({
     instructions: proposed(fields.instructions),
     firstTicket: proposed(fields.firstTicket),
     packages: Schema.optionalKey(proposed(Texts)),
+    image: Schema.optionalKey(proposed(Image)),
     tickets: Schema.optionalKey(proposed(Tickets)),
   }),
   lists: Lists,
@@ -195,6 +203,8 @@ export const Server = Schema.Struct({
   packages: Schema.optional(
     Schema.Struct({ snapshot: Schema.String.check(Schema.isPattern(/^\d{8}T\d{6}Z$/)) }),
   ),
+  /** It can build one from a project's own image file. An older command doesn't say. */
+  imageFiles: Schema.optional(Schema.Boolean),
   projects: Schema.Array(
     Schema.Struct({
       repo: Text,
@@ -203,6 +213,7 @@ export const Server = Schema.Struct({
       checks: Schema.NullOr(Texts),
       /** What was added to its workspace; an older command doesn't say. */
       packages: Schema.optional(Texts),
+      image: Schema.optional(Image),
     }),
   ),
 });
@@ -273,6 +284,16 @@ export const Facts = Schema.Struct({
       ),
       /** The warden can read that choice on a card. Without, it is offered to nobody. */
       shown: Schema.Boolean,
+    }),
+  ),
+  /** The image files its workspace can be built from; left out where a setup can't name one. */
+  images: Schema.optional(
+    Schema.Struct({
+      /** The newest commit of its branch, and the files there. */
+      commit: Schema.NullOr(Text),
+      paths: Texts,
+      /** The one it is built from now is another there. */
+      changed: Schema.Boolean,
     }),
   ),
   /** The repository it is for; null when the project has none on GitHub. */

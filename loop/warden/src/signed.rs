@@ -23,6 +23,9 @@ pub fn needed(kind: &str) -> bool {
 const LASTS: u64 = 60 * 60;
 /// How far the phone's clock may be ahead of this one, in seconds.
 const AHEAD: u64 = 5 * 60;
+/// The most choices of a question whose answer is signed. Each is signed with its description, so a
+/// question that repeats one choice without end would make far more bytes than it has itself.
+const MOST_CHOICES: usize = 10;
 
 /// What the answers to this server are held against.
 #[derive(Debug, Clone, Copy)]
@@ -44,8 +47,8 @@ impl Signers<'_> {
 }
 
 /// The bytes that sign `choice` at `signed_at` as the answer to `step`, a question of `run`: the
-/// format's name, then each text after its length in bytes. None when the question isn't all text, or
-/// has no such choice.
+/// format's name, then each text after its length in bytes. None when the question isn't all text, has
+/// too many choices, or has no such choice.
 pub fn message(
     server: &str,
     run: &str,
@@ -65,7 +68,7 @@ pub fn message(
         question["data"]["body"].as_str()?,
     ];
     let choices = question["choices"].as_array()?;
-    if !choices.iter().any(|one| one == choice) {
+    if choices.len() > MOST_CHOICES || !choices.iter().any(|one| one == choice) {
         return None;
     }
     let details = question["choiceDetails"].as_array();
@@ -129,8 +132,47 @@ pub fn check(step: &Step, run: &str, choice: &str, by: Signers<'_>) -> Result<()
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::*;
+    use ring::rand::SystemRandom;
+    use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
     use serde_json::json;
+
+    use super::*;
+    use crate::runs::StepRead;
+
+    /// A phone made for a test.
+    pub(crate) struct Phone(EcdsaKeyPair);
+
+    impl Phone {
+        pub(crate) fn new() -> Self {
+            let (kind, random) = (&ECDSA_P256_SHA256_ASN1_SIGNING, SystemRandom::new());
+            let key = EcdsaKeyPair::generate_pkcs8(kind, &random).unwrap();
+            Phone(EcdsaKeyPair::from_pkcs8(kind, key.as_ref(), &random).unwrap())
+        }
+
+        pub(crate) fn key(&self) -> PhoneKey {
+            PhoneKey::parse(&hex(self.0.public_key().as_ref())).unwrap()
+        }
+
+        /// The question as this phone signs its answer at `at`, for `run` on `server`.
+        pub(crate) fn signs(
+            &self,
+            mut read: StepRead,
+            server: &str,
+            run: &str,
+            at: &str,
+        ) -> StepRead {
+            let choice = read.step.result["choice"].as_str().unwrap();
+            let bytes = message(server, run, &read.step, choice, at).unwrap_or_default();
+            let signature = self.0.sign(&SystemRandom::new(), &bytes).unwrap();
+            read.step.result["signature"] = hex(signature.as_ref()).into();
+            read.step.result["signedAt"] = at.into();
+            read
+        }
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
 
     pub(crate) fn shared() -> Value {
         serde_json::from_str(include_str!("../tests/signed-yes.json")).unwrap()
@@ -367,5 +409,24 @@ pub(crate) mod tests {
         ]);
         let bytes = message("s", "r", &step, "Yes", "t").unwrap();
         assert!(bytes.ends_with(b"3:Yes\n3:one\n"));
+    }
+
+    #[test]
+    fn a_question_that_repeats_a_choice_makes_no_endless_bytes() {
+        let mut step = answered(&shared()["examples"][0]);
+        let mut signed = |repeats: usize| {
+            let mut choices = vec!["Yes"];
+            choices.resize(1 + repeats, "");
+            step.request = json!({
+                "title": "a",
+                "data": {"body": "b"},
+                "choices": choices,
+                "choiceDetails": [{"value": "", "description": "long ".repeat(1000)}],
+            });
+            message("s", "r", &step, "Yes", "t")
+        };
+        assert!(signed(9).is_some());
+        assert_eq!(signed(10), None);
+        assert_eq!(signed(20_000), None);
     }
 }

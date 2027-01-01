@@ -23,6 +23,8 @@ use crate::digest::sha256_hex;
 use crate::gate::{Facts, Gathered, decide, gather, held};
 use crate::github::{Minted, RepoName, format_utc};
 use crate::holds::{CODE_BYTES, Hold, HoldChange, Holds, hold_body, hold_key, release_body};
+use crate::login::{LoginRequest, UseRequest, Yes, agreed, under_way};
+use crate::phones::PhoneKey;
 use crate::policy::{MAX_REASON, Policies};
 use crate::pulls::{PullRequest, Pulls};
 use crate::rate::TokenBucket;
@@ -33,6 +35,7 @@ use crate::request::{
 };
 use crate::runs::{Runs, Step, read_run};
 use crate::secret::Secret;
+use crate::server::unix_now;
 use crate::studio::{DISPATCHER, Sites};
 
 const OVER_RATE: &str = "over the connection's request rate";
@@ -58,7 +61,12 @@ pub struct Outside {
     pub config: GateConfig,
     pub github: Box<dyn Pulls>,
     pub studio: Box<dyn Runs>,
+    pub phones: ReadPhones,
 }
+
+/// Reads this server's name and the owner's phones as they are now, so one that was removed counts no
+/// more from then on.
+pub type ReadPhones = Box<dyn Fn() -> Result<(String, Vec<PhoneKey>), String> + Send + Sync>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Reply {
@@ -97,6 +105,9 @@ pub struct Reply {
     /// confirmed, so the run may ask again. Left out when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unlisted_device: bool,
+    /// The owner's Yes to the use of a login, for an allowed `login`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login: Option<Yes>,
 }
 
 /// The config's parts a `settings` request shows. Never a key, a token, an App or installation
@@ -117,6 +128,8 @@ pub struct Shown {
     pub policies: Vec<String>,
     /// Always true: this warden can read where a project's tickets live on a setup's card.
     pub project_tickets: bool,
+    /// Always true: it can read a project's own image file there.
+    pub project_image: bool,
 }
 
 /// What a project spent on a day, as its daily floor counts it: open reservations included.
@@ -158,6 +171,7 @@ impl Reply {
             settings: None,
             confirmed: None,
             unlisted_device: false,
+            login: None,
         }
     }
 }
@@ -261,6 +275,7 @@ impl Warden {
             }),
             policies: self.read_policies().file_names(),
             project_tickets: true,
+            project_image: true,
         }
     }
 
@@ -328,6 +343,8 @@ impl Warden {
             Request::Gate(gate) => return self.gate(record, gate),
             Request::Hold(asked) => return self.hold(record, asked, peer),
             Request::Confirm(asked) => return self.confirm(record, asked),
+            Request::Login(asked) => return self.login(record, asked),
+            Request::Use(asked) => return self.login_use(record, asked),
             Request::Release(asked) => return self.release(record, asked, peer),
             Request::Holds(asked) => {
                 record.policy_version = self.policy_version();
@@ -1528,6 +1545,56 @@ impl Warden {
         reply
     }
 
+    /// The owner's signed Yes to the use of a login. It reads V3 Studio once and changes nothing.
+    fn login(&self, mut record: Record, asked: &LoginRequest) -> Reply {
+        record.policy_version = self.policy_version();
+        let yes = match &self.outside {
+            None => Err(GATE_NOT_CONFIGURED.to_owned()),
+            Some(outside) => (outside.phones)().and_then(|(server, phones)| {
+                agreed(
+                    outside.studio.as_ref(),
+                    &asked.run,
+                    &outside.config.confirmed_sessions,
+                    &server,
+                    &phones,
+                    unix_now,
+                )
+            }),
+        };
+        match &yes {
+            Ok(yes) => {
+                record.decision = Verdict::Allow;
+                record.reasons = vec![format!(
+                    "the owner's phone signed a Yes for login {} on {}, for the thread {}",
+                    yes.what.login, yes.what.site, yes.what.thread
+                )];
+            }
+            Err(why) => record.reasons = vec![clip(why, MAX_REASON)],
+        }
+        let mut reply = self.record(record);
+        if reply.decision == Verdict::Allow {
+            reply.login = yes.ok();
+        }
+        reply
+    }
+
+    /// Whether V3 Studio asks for this use of a login right now. As `login`, it only reads.
+    fn login_use(&self, mut record: Record, asked: &UseRequest) -> Reply {
+        record.policy_version = self.policy_version();
+        let asks = match &self.outside {
+            None => Err(GATE_NOT_CONFIGURED.to_owned()),
+            Some(outside) => under_way(outside.studio.as_ref(), asked),
+        };
+        match asks {
+            Ok(()) => {
+                record.decision = Verdict::Allow;
+                record.reasons = vec!["V3 Studio asks for it now".to_owned()];
+            }
+            Err(why) => record.reasons = vec![clip(&why, MAX_REASON)],
+        }
+        self.record(record)
+    }
+
     /// Settles a reservation the egress proxy made, charging what the request cost in its place,
     /// to the reservation's project, past its floor if need be: the cost has happened. Each
     /// reservation is settled once, by a report for its own run and step.
@@ -1924,6 +1991,11 @@ fn describe(request: &Request, record: &mut Record) {
         Request::Holds(asked) => record.pr = asked.pr.clone(),
         Request::Settings(_) => {}
         Request::Confirm(asked) => record.subject = Some(format!("change {}", asked.change)),
+        Request::Login(asked) => record.run = Some(asked.run.clone()),
+        Request::Use(asked) => {
+            record.run = Some(asked.run.clone());
+            record.subject = Some(format!("use {}", asked.number));
+        }
         // Named once the ticket or session is found: the request holds only its key, and a
         // token.
         Request::Ticket(_) | Request::Renew(_) | Request::End(_) | Request::Revoke(_) => {}
@@ -2060,6 +2132,8 @@ fn op_name(request: &Request) -> &'static str {
         Request::Holds(_) => "holds",
         Request::Settings(_) => "settings",
         Request::Confirm(_) => "confirm",
+        Request::Login(_) => "login",
+        Request::Use(_) => "use",
         Request::Ticket(_) => "ticket",
         Request::Renew(_) => "renew",
         Request::End(_) => "end",
@@ -2378,6 +2452,7 @@ mod tests {
             .unwrap(),
             github: Box::new(Nowhere),
             studio: Box::new(Nowhere),
+            phones: Box::new(|| Err("unreachable".into())),
         })
     }
 

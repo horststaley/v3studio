@@ -329,6 +329,7 @@ fn load(dir: &Path, github: &FakeGitHub, studio: &FakeStudio) -> Warden {
         config: config(),
         github: Box::new(github.clone()),
         studio: Box::new(studio.clone()),
+        phones: Box::new(|| Err("a gate reads no phone".into())),
     })
 }
 
@@ -510,6 +511,7 @@ fn nothing_required_refuses() {
         config,
         github: Box::new(s.github.clone()),
         studio: Box::new(s.studio.clone()),
+        phones: Box::new(|| Err("a gate reads no phone".into())),
     });
     drop(s.warden);
     let line = format!(r#"{{"op":"gate","run":"run-1","pr":"o/r#7","head":"{HEAD}"}}"#);

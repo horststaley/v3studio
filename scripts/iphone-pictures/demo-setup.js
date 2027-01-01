@@ -65,6 +65,33 @@ const ticketLists = (name) => [
   },
 ];
 
+const COMMIT = "4c1d9e0b7a52f6830d2e4b19c7a8f05361be9d27";
+/** An image file as long as real ones are wide. */
+const IMAGE_TEXT = [
+  "ARG BASE",
+  "FROM $BASE AS compiler",
+  "RUN unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy && curl -fsSL https://ftp.gnu.org/gnu/gcc/gcc-16.2.0/gcc-16.2.0.tar.xz | tar -xJ -C /tmp",
+  "RUN cd /tmp/gcc-16.2.0 && ./contrib/download_prerequisites && ./configure --prefix=/opt/gcc-16 --enable-languages=c,c++ --disable-multilib && make -j8 && make install-strip",
+  "",
+  "FROM $BASE",
+  "COPY --from=compiler /opt/gcc-16 /opt/gcc-16",
+  "ENV PATH=/opt/gcc-16/bin:$PATH",
+].join("\n");
+/** The demo project Linux has an image file made for this, and the others one of another name. */
+const imageFor = (name) => {
+  const image = {
+    path: name === "Linux" ? "loop/Containerfile" : "tools/Containerfile",
+    commit: COMMIT,
+  };
+  return {
+    choice:
+      name === "Linux"
+        ? picked(image, "The repository has this file for its workspace.")
+        : picked(null, "The repository has image files, but none that is named for this."),
+    list: [{ ...image, inUse: false }],
+  };
+};
+
 const proposalFor = (project, name) => ({
   project,
   name: name.toLowerCase(),
@@ -94,6 +121,7 @@ const proposalFor = (project, name) => ({
       "Its files need these, and the workspace Standard doesn't have them.",
       "model",
     ),
+    image: imageFor(name).choice,
     tickets: picked({ tracker: "v3studio", scope: "DEMO" }, LIST_WHY),
   },
   lists: {
@@ -121,6 +149,7 @@ const proposalFor = (project, name) => ({
       { name: "graphviz", why: "Draws the plan of the beds.", by: "model" },
       { name: "libcairo2-dev", why: "Installed in .github/workflows/test.yml.", by: "rules" },
     ],
+    images: imageFor(name).list,
     tickets: ticketLists(name),
   },
   blocked: [],
@@ -263,7 +292,12 @@ const cardFor = (project, name, choices) =>
       : "- Its builders may not change the files that define the checks",
     ...modelLines(choices, modelWords),
     `- Workspace: ${choices.workspace}`,
-    `- Ubuntu packages added to it: ${choices.packages.toSorted().join(", ") || "none"}`,
+    ...(choices.image
+      ? [
+          `- Image file it is built from: ${choices.image.path}`,
+          `- With the files of this commit: ${choices.image.commit}`,
+        ]
+      : [`- Ubuntu packages added to it: ${choices.packages.toSorted().join(", ") || "none"}`]),
     `- Sites its agents may reach: ${choices.sites}`,
     `- Its tickets live in: ${listWords(choices.tickets)}`,
     ...choices.labels.map((label) => `- Its tickets have the label: ${label}`),
@@ -283,7 +317,17 @@ const cardFor = (project, name, choices) =>
           "",
           ...block(`${choices.firstTicket.title}\n\n${choices.firstTicket.body}`),
         ]),
-    ...(choices.packages.length === 0
+    ...(choices.image
+      ? [
+          "",
+          "What that image file says:",
+          "",
+          ...block(IMAGE_TEXT),
+          "",
+          "The server builds that workspace for this project alone, by running this file with the files of that commit. The build may use the internet. The file adds to the workspace: if it changes how a box starts, what V3 Studio tells its agents, or the settings of git and npm, it isn't used. When the workspace itself is a new one, the server builds this same file on it again. A later change to the file needs a new Yes.",
+        ]
+      : []),
+    ...(choices.image || choices.packages.length === 0
       ? []
       : [
           "",
