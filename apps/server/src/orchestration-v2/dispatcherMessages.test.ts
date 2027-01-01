@@ -11,6 +11,7 @@ import {
   GuestShareId,
   MessageId,
   ProjectId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -36,6 +37,7 @@ import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
@@ -255,6 +257,63 @@ describe("a message in a dispatcher's chat", () => {
           waiting: [],
         });
       }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("waits whatever a client says it is, and not when the server carries on its work", () =>
+    Effect.gen(function* () {
+      yield* turnOn;
+      yield* createThread(dispatcher, "dispatcher");
+      const runId = RunId.make("run-other");
+      const fields = {
+        notification: {
+          source: { kind: "command" },
+          outcome: "completed",
+          title: "Done",
+        } as never,
+        idleCompaction: "onReturn",
+        restartContinuationOfRunId: runId,
+        usageLimitContinuationOfRunId: runId,
+        manualContinuationOfRunId: runId,
+        steerFollowUpOfRunId: runId,
+        delegatedCompletion: { parentRunId: runId, generation: 1, taskIds: [] },
+      } as const;
+      for (const [name, value] of Object.entries(fields)) {
+        yield* write(name, { [name]: value });
+      }
+      expect(yield* chat()).toMatchObject({ runs: [] });
+      expect((yield* chat()).waiting).toHaveLength(Object.keys(fields).length);
+      yield* write("server", {
+        idleCompaction: "onReturn",
+        createdBy: "agent",
+        creationSource: "server",
+      });
+      expect((yield* chat()).runs).toHaveLength(1);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("is no part of the history a new session of the dispatcher is given", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const inHistory = (threadId: ThreadId) =>
+        Effect.gen(function* () {
+          const all = [
+            yield* store.getProviderSwitchHistory(threadId, [null]),
+            yield* store.getBoundedHandoffItems(threadId),
+            yield* store.getHandoffItems(threadId),
+            yield* store.getTurnStartHistory(threadId),
+          ];
+          return all.map((items) =>
+            items.flatMap((item) =>
+              "type" in item && item.type === "user_message" ? [item.messageId] : [],
+            ),
+          );
+        });
+      yield* turnOn;
+      yield* createThread(dispatcher, "dispatcher");
+      yield* write("m1");
+      yield* write("wake", { createdBy: "system", creationSource: "server" });
+      expect(yield* inHistory(dispatcher)).toEqual([[], ["wake"], ["wake"], ["wake"]]);
     }).pipe(Effect.provide(layer)),
   );
 

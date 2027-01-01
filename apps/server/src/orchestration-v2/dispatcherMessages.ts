@@ -23,9 +23,19 @@ type Dispatched = Extract<OrchestrationV2Command, { readonly type: "message.disp
 const isDispatcherThread = (thread: Pick<OrchestrationV2AppThread, "workflowRun">) =>
   thread.workflowRun?.role === "dispatcher" && thread.workflowRun.workflow === DISPATCHER_WORKFLOW;
 
+/** What the server alone sends, to carry on or report work of the thread. */
+const isServerWork = (message: Partial<Dispatched>) =>
+  message.notification !== undefined ||
+  message.delegatedCompletion !== undefined ||
+  message.idleCompaction !== undefined ||
+  message.restartContinuationOfRunId !== undefined ||
+  message.usageLimitContinuationOfRunId !== undefined ||
+  message.steerFollowUpOfRunId !== undefined;
+
 /**
  * Whether a message waits for the dispatcher's next wake. Not the owner's from a signed-in app, the
- * loop's own wake (`system`), or what the server sends to carry on or report work of the thread.
+ * loop's own wake (`system`), or the server's own work. A client's message is always `user`, and
+ * can't pass for the server's by the fields it sets.
  */
 export const waitsForWake = (
   thread: Pick<OrchestrationV2AppThread, "workflowRun">,
@@ -34,13 +44,7 @@ export const waitsForWake = (
   isDispatcherThread(thread) &&
   message.fromSignedInApp !== true &&
   message.createdBy !== "system" &&
-  message.notification === undefined &&
-  message.delegatedCompletion === undefined &&
-  message.idleCompaction === undefined &&
-  message.manualContinuationOfRunId === undefined &&
-  message.restartContinuationOfRunId === undefined &&
-  message.usageLimitContinuationOfRunId === undefined &&
-  message.steerFollowUpOfRunId === undefined;
+  (message.createdBy === "user" || !isServerWork(message));
 
 /** A message as the loop reads it, until a wake told it. */
 const Waiting = Schema.Struct({

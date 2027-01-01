@@ -111,7 +111,7 @@ describe("Spec: Provider turn startup", () => {
         Story.runs(thread, ["failed"]),
 
         Story.when(Thread.updateMetadata(thread, { worktreePath: cwd })),
-        Story.when(Thread.continue(thread)),
+        Story.when(Thread.continue(thread, OWNERS)),
         Story.rejected("OrchestratorDispatchError", /can no longer be resumed/),
         Story.when(ownerSends(thread, "How is it going?")),
         Story.turnStarts(thread, /^(?![\s\S]*2 runs ended)[\s\S]*How is it going\?$/),
