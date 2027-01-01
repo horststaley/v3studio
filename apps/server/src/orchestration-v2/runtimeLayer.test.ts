@@ -133,7 +133,10 @@ import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { claudeQueryEnvironment } from "./Adapters/ClaudeAdapter.ts";
-import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import {
+  isListedThreadLineage,
+  SIGN_IN_CHANGING_ERROR_CODE,
+} from "@t3tools/contracts/orchestrationV2";
 
 const layerProjectSetupScriptRunnerNoScript = Layer.succeed(
   ProjectSetupScriptRunner.ProjectSetupScriptRunner,
@@ -5620,7 +5623,12 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
               completedAt: now,
               updatedAt: now,
               type: "error",
-              failure: { class: "validation_error", message, code: null, retryable: false },
+              failure: {
+                class: "validation_error",
+                message,
+                code: SIGN_IN_CHANGING_ERROR_CODE,
+                retryable: false,
+              },
             },
           },
         ],
@@ -5629,7 +5637,13 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
         const agents = yield* WorkflowAgents;
         return yield* agents.result({ threadId, turnId: step });
       }).pipe(Effect.provide(layerWorkflowAgentThreads));
-      assert.deepEqual(result, { ending: "failed", detail: `failed: ${message}`, reply: "" });
+      assert.deepEqual(result, {
+        ending: "failed",
+        detail: `failed: ${message}`,
+        reply: "",
+        signInChanging: true,
+        neverStarted: true,
+      });
     }),
   );
 

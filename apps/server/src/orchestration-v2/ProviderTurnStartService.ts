@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import {
+  SIGN_IN_CHANGING_ERROR_CODE,
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
   findProviderHandoffAtRewindBoundary,
@@ -33,18 +34,21 @@ import {
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { Quiescence } from "@t3tools/shared/Quiescence";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
@@ -118,6 +122,7 @@ import {
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import { isAgentMessageId } from "../workflows/WorkflowAgents.ts";
 import {
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
@@ -434,6 +439,11 @@ const RESUME_PROMPT = "Continue where you left off.";
 const START_GAVE_UP_MESSAGE =
   "T3 Code could not start this turn. Send the message again; if it keeps failing, check the server logs.";
 
+const SIGN_IN_POLL = Duration.seconds(2);
+const SIGN_IN_WAIT = Duration.minutes(15);
+const SIGN_IN_GAVE_UP_MESSAGE =
+  "This provider's sign-in was still changing after 15 minutes. Finish or cancel it, then try again.";
+
 const startFailureMessage = (error: Error): string => {
   const nestedCause = "cause" in error ? error.cause : undefined;
   return (
@@ -459,6 +469,7 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly attemptId: RunAttemptId;
     readonly rootNodeId: NodeId;
     readonly message?: string;
+    readonly code?: string;
     /** Owner of a native thread that was never released; the next start releases it again. */
     readonly unreleasedProviderThread?: OrchestrationV2ProviderThread;
   }) => Effect.Effect<void, ProviderTurnStartError | ProviderTurnStartRunStateMissingError>;
@@ -1208,6 +1219,13 @@ export const layer: Layer.Layer<
             (source.status === "completed" || deliveredRunIds().has(source.id)),
         );
       };
+      // A dispatcher's workflow sends a wake whose turn never started again itself: carried into a
+      // later turn too, its news would be told twice.
+      const isSentAgain = (source: OrchestrationV2Run) =>
+        projection.thread.workflowRun?.role === "dispatcher" &&
+        source.status === "failed" &&
+        source.startedAt === null &&
+        isAgentMessageId(source.userMessageId);
       // A retry delta carries later refused prompts. An accepted prompt and its reply need the full recovery history.
       const firstDestination = providerThread?.firstRunOrdinal;
       const firstHandoff =
@@ -2395,7 +2413,8 @@ export const layer: Layer.Layer<
             (source.status === "failed" ||
               source.status === "interrupted" ||
               (source.status === "cancelled" && droppedAttemptIds.has(source.activeAttemptId))) &&
-            !deliveredAttemptIds.has(source.activeAttemptId),
+            !deliveredAttemptIds.has(source.activeAttemptId) &&
+            !isSentAgain(source),
         );
         const missedRunIds = new Set(missedRuns.map((source) => source.id));
         return {
@@ -2504,7 +2523,8 @@ export const layer: Layer.Layer<
           const isIncludedRun = (source: OrchestrationV2Run) =>
             source.ordinal >= boundary &&
             source.ordinal < run.ordinal &&
-            source.status !== "rolled_back";
+            source.status !== "rolled_back" &&
+            !isSentAgain(source);
           const includedRunIds = new Set<OrchestrationV2Run["id"]>();
           let to = from;
           for (const source of runs) {
@@ -4054,6 +4074,115 @@ export const layer: Layer.Layer<
       },
     );
 
+    const failStartingRun: ProviderTurnStartServiceV2Shape["failStartingRun"] = Effect.fn(
+      "ProviderTurnStartService.failStartingRun",
+    )(
+      function* ({
+        threadId,
+        runId,
+        attemptId,
+        rootNodeId,
+        message,
+        code,
+        unreleasedProviderThread,
+      }) {
+        const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
+        const run = projection.runs.find((candidate) => candidate.id === runId);
+        if (
+          run === undefined ||
+          run.status !== "starting" ||
+          run.activeAttemptId !== attemptId ||
+          run.rootNodeId !== rootNodeId
+        )
+          return;
+        const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
+        const attempt = projection.attempts.find(
+          (candidate) => candidate.id === run.activeAttemptId,
+        );
+        if (rootNode === undefined || attempt === undefined) {
+          return yield* new ProviderTurnStartRunStateMissingError({ runId });
+        }
+        const now = yield* DateTime.now;
+        const providerThread =
+          unreleasedProviderThread === undefined
+            ? undefined
+            : projection.providerThreads.find(
+                (candidate) => candidate.id === unreleasedProviderThread.id,
+              );
+        yield* writeBeforeStart({
+          run,
+          rootNode,
+          attempt,
+          turnItems: projection.turnItems,
+          signal: "provider-turn-start-failure",
+          status: "failed",
+          now,
+          ...(unreleasedProviderThread === undefined || providerThread === undefined
+            ? {}
+            : {
+                providerThreadUpdate: {
+                  ...providerThread,
+                  providerInstanceId: unreleasedProviderThread.providerInstanceId,
+                  providerSessionId: unreleasedProviderThread.providerSessionId,
+                  updatedAt: now,
+                },
+              }),
+          providerInstanceId: run.providerInstanceId,
+          itemProviderThreadId: run.providerThreadId,
+          item: {
+            type: "error",
+            title: "Turn failed to start",
+            failure: makeProviderFailure({ message: message ?? START_GAVE_UP_MESSAGE, code }),
+          },
+        });
+      },
+      (effect, { runId }) =>
+        effect.pipe(
+          Effect.mapError((cause) =>
+            isProviderTurnStartRunStateMissingError(cause)
+              ? cause
+              : new ProviderTurnStartError({ runId, cause }),
+          ),
+        ),
+    );
+
+    /**
+     * Waits out a sign-in that is changing, before a workflow step's turn opens its session: the
+     * step would fail on a refusal that is over in a moment. False once the wait ran out, with the
+     * run settled as failed.
+     */
+    const awaitSignIn = Effect.fn("ProviderTurnStartService.awaitSignIn")(function* (input: {
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+    }) {
+      const { runs } = yield* projectionStore.getThreadRecords(input.threadId, ["runs"], {
+        runIds: [input.runId],
+      });
+      const run = runs[0];
+      if (run?.status !== "starting" || run.activeAttemptId === null || run.rootNodeId === null) {
+        return true;
+      }
+      const changing = providerAuth.isChanging(run.modelSelection.instanceId);
+      if (!(yield* changing)) return true;
+      const quiescence = yield* Quiescence;
+      const settled = yield* quiescence.waiting(
+        changing.pipe(
+          Effect.repeat({ while: (still) => still, schedule: Schedule.spaced(SIGN_IN_POLL) }),
+          Effect.timeoutOption(SIGN_IN_WAIT),
+        ),
+      );
+      if (Option.isSome(settled)) return true;
+      yield* failStartingRun({
+        threadId: input.threadId,
+        runId: input.runId,
+        attemptId: run.activeAttemptId,
+        rootNodeId: run.rootNodeId,
+        code: SIGN_IN_CHANGING_ERROR_CODE,
+        message: SIGN_IN_GAVE_UP_MESSAGE,
+      });
+      return false;
+    });
+
     const startWithWorkspaceLease: ProviderTurnStartServiceV2Shape["start"] = Effect.fn(
       "ProviderTurnStartService.start",
     )(
@@ -4066,6 +4195,7 @@ export const layer: Layer.Layer<
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
           let { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
+          if (thread.workflowRun !== undefined && !(yield* awaitSignIn(input))) return;
           let admission;
           if (input.launchSlot && isDelegatedAppThread(thread)) {
             const { runs, messages } = yield* projectionStore.getThreadRecords(
@@ -4189,67 +4319,7 @@ export const layer: Layer.Layer<
     );
     return ProviderTurnStartServiceV2.of({
       start: startWithWorkspaceLease,
-      failStartingRun: Effect.fn("ProviderTurnStartService.failStartingRun")(
-        function* ({ threadId, runId, attemptId, rootNodeId, message, unreleasedProviderThread }) {
-          const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
-          const run = projection.runs.find((candidate) => candidate.id === runId);
-          if (
-            run === undefined ||
-            run.status !== "starting" ||
-            run.activeAttemptId !== attemptId ||
-            run.rootNodeId !== rootNodeId
-          )
-            return;
-          const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
-          const attempt = projection.attempts.find(
-            (candidate) => candidate.id === run.activeAttemptId,
-          );
-          if (rootNode === undefined || attempt === undefined) {
-            return yield* new ProviderTurnStartRunStateMissingError({ runId });
-          }
-          const now = yield* DateTime.now;
-          const providerThread =
-            unreleasedProviderThread === undefined
-              ? undefined
-              : projection.providerThreads.find(
-                  (candidate) => candidate.id === unreleasedProviderThread.id,
-                );
-          yield* writeBeforeStart({
-            run,
-            rootNode,
-            attempt,
-            turnItems: projection.turnItems,
-            signal: "provider-turn-start-failure",
-            status: "failed",
-            now,
-            ...(unreleasedProviderThread === undefined || providerThread === undefined
-              ? {}
-              : {
-                  providerThreadUpdate: {
-                    ...providerThread,
-                    providerInstanceId: unreleasedProviderThread.providerInstanceId,
-                    providerSessionId: unreleasedProviderThread.providerSessionId,
-                    updatedAt: now,
-                  },
-                }),
-            providerInstanceId: run.providerInstanceId,
-            itemProviderThreadId: run.providerThreadId,
-            item: {
-              type: "error",
-              title: "Turn failed to start",
-              failure: makeProviderFailure({ message: message ?? START_GAVE_UP_MESSAGE }),
-            },
-          });
-        },
-        (effect, { runId }) =>
-          effect.pipe(
-            Effect.mapError((cause) =>
-              isProviderTurnStartRunStateMissingError(cause)
-                ? cause
-                : new ProviderTurnStartError({ runId, cause }),
-            ),
-          ),
-      ),
+      failStartingRun,
     });
   }),
 );

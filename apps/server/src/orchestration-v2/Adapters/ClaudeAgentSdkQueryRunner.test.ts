@@ -963,10 +963,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
   const rootRefusal =
     "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
 
-  const startupFailureMessage = (stderr: string, result?: object) =>
+  const startupFailureMessage = (stderr: string, result?: object, exitCode = 1) =>
     Effect.gen(function* () {
       const output = result === undefined ? "" : `${JSON.stringify(result)}\n`;
-      const cli = fakeClaudeCli(`printf '%s\\n' '${stderr}' >&2\nprintf '%s' '${output}'\nexit 1`);
+      const cli = fakeClaudeCli(
+        `printf '%s\\n' '${stderr}' >&2\nprintf '%s' '${output}'\nexit ${exitCode}`,
+      );
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => NodeFS.rmSync(NodePath.dirname(cli), { recursive: true, force: true })),
       );
@@ -1012,6 +1014,20 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       );
       assert.include(missingConversation, "could not find this conversation");
       assert.notInclude(missingConversation, "sk-private-123");
+    }).pipe(Effect.provide(realQueryRunner)),
+  );
+
+  it.effect("says in plain words why an agent's box didn't start, with no exit code", () =>
+    Effect.gen(function* () {
+      const message = yield* startupFailureMessage(
+        'loop-box: the warden refused credentials: run run-1, step "wake/1/0": the step is failed',
+        undefined,
+        125,
+      );
+      assert.equal(
+        message,
+        "This agent's box didn't start: its workflow step has already failed. The server's log has the details.",
+      );
     }).pipe(Effect.provide(realQueryRunner)),
   );
 

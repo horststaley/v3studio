@@ -293,6 +293,7 @@ import {
   PROVIDER_RETRY_BUDGET_MS,
   providerProcessExitGuidance,
 } from "@t3tools/provider-core/server/failure";
+import { boxStartFailure } from "@t3tools/provider-core/server/boxFailure";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/server/attachmentPrompt";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -957,11 +958,13 @@ export class ClaudeCodeStartupExitError extends Schema.TaggedError<ClaudeCodeSta
   {
     status: Schema.String,
     guidance: Schema.String,
+    /** Why the agent's box didn't start, when that is what ended it. */
+    box: Schema.optional(Schema.String),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
-    return `${this.status} before it started. ${this.guidance}`;
+    return this.box ?? `${this.status} before it started. ${this.guidance}`;
   }
 }
 
@@ -1064,6 +1067,12 @@ function claudeProcessExit(
     CLAUDE_PROCESS_EXIT_ERROR_CLASSES.has(errorClass) &&
     typeof telemetryMessage === "string"
     ? { status: telemetryMessage, code: errorClass }
+    : undefined;
+}
+
+function claudeExitCode(sdkError: unknown): unknown {
+  return typeof sdkError === "object" && sdkError !== null && "exitCode" in sdkError
+    ? sdkError.exitCode
     : undefined;
 }
 
@@ -2410,6 +2419,7 @@ export const makeClaudeQueryRunner = (
                               `${stderrTail}\n${startupFailure ?? ""}`,
                               startupFailure,
                             ),
+                            box: boxStartFailure(stderrTail, claudeExitCode(cause)),
                             cause,
                           })
                         : cause,

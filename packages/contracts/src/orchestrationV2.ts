@@ -579,6 +579,8 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
 });
 
 export const WORKSPACE_MISSING_ERROR_CODE = "t3_workspace_missing";
+/** A turn never started, as its provider's sign-in was still changing once the wait for it ran out. */
+export const SIGN_IN_CHANGING_ERROR_CODE = "t3_sign_in_changing";
 
 const MISSING_WORKSPACE_MESSAGE_PREFIX =
   "This thread's workspace folder no longer exists or is not a directory: ";

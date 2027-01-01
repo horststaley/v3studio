@@ -43,7 +43,10 @@ import {
 import { noteReference } from "./runReferences.ts";
 import { type IssueAddress, linkedPullRequestReferences, WorkflowForge } from "./WorkflowForge.ts";
 import { withoutRoutineSpans } from "@t3tools/shared/observability";
-import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
+import {
+  isProviderNativeSubagentThread,
+  SIGN_IN_CHANGING_ERROR_CODE,
+} from "@t3tools/contracts/orchestrationV2";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { outputRequestProblem } from "../orchestration-v2/runOutput.ts";
 
@@ -422,13 +425,15 @@ const make = Effect.gen(function* () {
             return { ending: "unreadable" as const, detail: records.failure.reason, reply: "" };
           }
           const items = records.success.turnItems;
-          const error = items.findLast((item) => item.type === "error")?.failure.message;
+          const failure = items.findLast((item) => item.type === "error")?.failure;
           const limited = latestRootProviderFailure(run, items)?.class === "usage_limit";
           return {
             ending,
-            detail: error ? `${run.status}: ${error}` : run.status,
+            detail: failure?.message ? `${run.status}: ${failure.message}` : run.status,
             reply: "",
             ...(limited ? { usageLimited: true } : {}),
+            ...(failure?.code === SIGN_IN_CHANGING_ERROR_CODE ? { signInChanging: true } : {}),
+            ...(ending === "failed" && run.startedAt === null ? { neverStarted: true } : {}),
           };
         }
         const records = yield* threads

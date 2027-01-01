@@ -72,6 +72,10 @@ export const AgentResult = Schema.Struct({
   worktree: Schema.optional(Schema.String),
   /** The turn failed on a provider usage limit, which a try at once only meets again. */
   usageLimited: Schema.optional(Schema.Boolean),
+  /** The turn failed after it waited as long as it may for the provider's sign-in to settle. */
+  signInChanging: Schema.optional(Schema.Boolean),
+  /** The turn failed before it started, so its message never reached the agent. */
+  neverStarted: Schema.optional(Schema.Boolean),
 });
 export type AgentResult = typeof AgentResult.Type;
 
@@ -133,6 +137,9 @@ export const isProjectPath = (project: string) =>
  */
 export const agentMessageId = (key: string) =>
   `workflow:${NodeCrypto.createHash("sha256").update(key).digest("hex")}`;
+
+/** Whether a workflow step sent the message `id`. */
+export const isAgentMessageId = (id: string) => id.startsWith("workflow:");
 
 export class WorkflowAgents extends Context.Service<
   WorkflowAgents,

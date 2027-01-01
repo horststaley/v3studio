@@ -3,12 +3,20 @@ import * as NodeVM from "node:vm";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  MessageId,
+  ProviderSessionId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { SIGN_IN_CHANGING_ERROR_CODE } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { agentMessageId } from "../src/workflows/WorkflowAgents.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Provider turn startup", () => {
@@ -264,6 +272,109 @@ describe("Spec: Provider turn startup", () => {
       );
     },
   );
+
+  describe("while the provider's sign-in changes", () => {
+    const signIn = (minutes: number) =>
+      Story.make({
+        name: "sign-in-changing",
+        providerInstances: {
+          getInstance: () =>
+            Effect.succeed({
+              auth: {
+                isChangingCredentials: Effect.map(
+                  Clock.currentTimeMillis,
+                  (now) => now < Duration.toMillis(Duration.minutes(minutes)),
+                ),
+              },
+            } as never),
+        },
+      });
+    const stepThread = (thread: ThreadId, role: "builder" | "reviewer" | "dispatcher") =>
+      Thread.create(thread, {
+        workflowRun: {
+          environmentId: EnvironmentId.make("story"),
+          runId: "run",
+          workflow: "loop",
+          step: "step",
+          role,
+        },
+      });
+    const sentByStep = (key: string) => ({ messageId: MessageId.make(agentMessageId(key)) });
+
+    it.effect.each(["builder", "reviewer", "dispatcher"] as const)(
+      "a %s's turn waits for it to end, then starts once",
+      (role) => {
+        const thread = Thread.ref("waits");
+        return signIn(14)(
+          Story.when(stepThread(thread, role)),
+          Story.when(Thread.send(thread, "Go on", sentByStep("step"))),
+          Story.runs(thread, ["starting"]),
+          Story.advance("13 minutes"),
+          Story.runs(thread, ["starting"]),
+          Story.advance("1 minute"),
+          Story.turnStarts(thread, "Go on"),
+          Story.emit(Provider.turnCompleted(thread)),
+          Story.runs(thread, ["completed"]),
+        );
+      },
+    );
+
+    it.effect("fails a wake in plain words after 15 minutes, and tells its news once after", () => {
+      const thread = Thread.ref("gives-up");
+      return signIn(20)(
+        Story.when(stepThread(thread, "dispatcher")),
+        Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/1"))),
+        Story.advance("14 minutes"),
+        Story.runs(thread, ["starting"]),
+        Story.advance("1 minute"),
+        Story.runs(thread, ["failed"]),
+        Story.projection(thread, ({ runs, turnItems }) => {
+          assert.isNull(runs[0]?.startedAt);
+          const error = turnItems.findLast((item) => item.type === "error");
+          assert.equal(error?.failure.code, SIGN_IN_CHANGING_ERROR_CODE);
+          assert.equal(
+            error?.failure.message,
+            "This provider's sign-in was still changing after 15 minutes. Finish or cancel it, then try again.",
+          );
+        }),
+
+        // The owner writes first: the wake they see unread is not told here, as it is sent again.
+        Story.advance("5 minutes"),
+        Story.when(Thread.send(thread, "How is it going?")),
+        Story.turnStarts(thread, /^(?![\s\S]*2 runs ended)[\s\S]*How is it going\?$/),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/2"))),
+        Story.turnStarts(thread, "2 runs ended"),
+      );
+    });
+
+    it.effect("still carries an owner's message whose own turn gave up into their next", () => {
+      const thread = Thread.ref("owner-gives-up");
+      return signIn(20)(
+        Story.when(stepThread(thread, "dispatcher")),
+        Story.when(Thread.send(thread, "Ship the parser first")),
+        Story.advance("15 minutes"),
+        Story.runs(thread, ["failed"]),
+        Story.advance("5 minutes"),
+        Story.when(Thread.send(thread, "Did you see that?")),
+        Story.turnStarts(thread, /Ship the parser first[\s\S]*Did you see that\?$/),
+      );
+    });
+
+    it.effect("a turn stopped while it waits never starts", () => {
+      const thread = Thread.ref("stopped-waiting");
+      return signIn(5)(
+        Story.when(stepThread(thread, "reviewer")),
+        Story.when(Thread.send(thread, "Review it", sentByStep("review"))),
+        Story.advance("1 minute"),
+        Story.when(Thread.interrupt(thread)),
+        Story.runs(thread, ["interrupted"]),
+        // A call to the provider now would fail the story.
+        Story.advance("10 minutes"),
+        Story.runs(thread, ["interrupted"]),
+      );
+    });
+  });
 
   it.effect("retries session-open failures across backoff delays before failing the run", () => {
     const scripted = Story.make({

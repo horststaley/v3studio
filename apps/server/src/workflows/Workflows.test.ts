@@ -64,7 +64,7 @@ import {
   WorkflowForgeError,
 } from "./WorkflowForge.ts";
 import { issueReference, noteReference } from "./runReferences.ts";
-import { agent, ask, settleTurn } from "./workflowAgent.ts";
+import { agent, ask, settleTurn, TURN_STOPPED } from "./workflowAgent.ts";
 import * as Workflows from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 import type { WorkflowRun, WorkflowRunStatus } from "./WorkflowStore.ts";
@@ -527,7 +527,8 @@ const control = [
         });
         if (second.outcome === "failed") return yield* stop(second.reason);
         const where = payload.thread === true ? ` in ${first.thread?.threadId ?? "no thread"}` : "";
-        return `${second.value.head} after: ${first.reason}${where}`;
+        const unread = first.neverStarted === true ? " (never started)" : "";
+        return `${second.value.head} after: ${first.reason}${where}${unread}`;
       }),
   ),
 ];
@@ -5315,6 +5316,63 @@ it.effect("a workflow can take an agent's failure as an answer and go on", () =>
           waited.result,
           "xyz after: the agent's turn was cut short: failed: You've hit your usage limit.",
         );
+
+        // So does a sign-in that outlasted the turn's wait for it, whose brief no agent read.
+        const waiting = yield* workflows.start(
+          "fallback",
+          { project: "p1" },
+          { idempotencyKey: "sign-in" },
+        );
+        yield* agents.started(waiting.runId, "first/0");
+        yield* agents.end(waiting.runId, "first/0", {
+          ending: "failed",
+          detail: "failed: still changing",
+          signInChanging: true,
+          neverStarted: true,
+        });
+        yield* agents.started(waiting.runId, "second/0");
+        yield* agents.end(waiting.runId, "second/0", { output: { head: "uvw" } });
+        const outlasted = yield* workflows.waitFor(waiting.runId, status("completed", "paused"));
+        assert.equal(
+          outlasted.result,
+          "uvw after: the agent's turn was cut short: failed: still changing (never started)",
+        );
+
+        // One whose turn a person stopped says so first, which the step's readers go by.
+        const halted = yield* workflows.start(
+          "fallback",
+          { project: "p1" },
+          { idempotencyKey: "halted" },
+        );
+        yield* agents.started(halted.runId, "first/0");
+        yield* agents.end(halted.runId, "first/0", { ending: "stopped", detail: "interrupted" });
+        yield* agents.started(halted.runId, "second/0");
+        yield* agents.end(halted.runId, "second/0", { output: { head: "opq" } });
+        yield* workflows.waitFor(halted.runId, status("completed", "paused"));
+        const [haltedStep] = (yield* workflows.get(halted.runId)).steps;
+        assert.deepStrictEqual(
+          [haltedStep?.status, haltedStep?.detail],
+          ["failed", `${TURN_STOPPED}: interrupted`],
+        );
+
+        // A turn that started once may have been read, though the one more try never started.
+        const startedOnce = yield* workflows.start(
+          "fallback",
+          { project: "p1" },
+          { idempotencyKey: "started-once" },
+        );
+        yield* agents.started(startedOnce.runId, "first/0");
+        yield* agents.end(startedOnce.runId, "first/0", { ending: "failed", detail: "failed" });
+        yield* agents.started(startedOnce.runId, "first/1");
+        yield* agents.end(startedOnce.runId, "first/1", {
+          ending: "failed",
+          detail: "failed",
+          neverStarted: true,
+        });
+        yield* agents.started(startedOnce.runId, "second/0");
+        yield* agents.end(startedOnce.runId, "second/0", { output: { head: "rst" } });
+        const read = yield* workflows.waitFor(startedOnce.runId, status("completed", "paused"));
+        assert.equal(read.result, "rst after: the agent's turn was cut short: failed");
 
         // An agent that cannot be started at all is an answer too.
         const lost = yield* workflows.start(

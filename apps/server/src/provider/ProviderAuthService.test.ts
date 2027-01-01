@@ -451,6 +451,16 @@ describe("ProviderAuthService", () => {
     }),
   );
 
+  it.effect("tells that a sign-in changes, whichever instance shares it", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness({ sharedCredentials: true, sharedBusy: true });
+      assert.isTrue(yield* service.isChanging(instanceId));
+      assert.isFalse(yield* service.isChanging(unsupportedInstanceId));
+      const settled = yield* makeHarness({ sharedCredentials: true });
+      assert.isFalse(yield* settled.service.isChanging(instanceId));
+    }),
+  );
+
   it.effect("keeps sign-in state private and accepts the owner's redirect URL", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness();

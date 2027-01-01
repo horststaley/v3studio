@@ -21,6 +21,7 @@ import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 
+import { boxStartFailure } from "./boxFailure.ts";
 import * as IdAllocator from "./IdAllocator.ts";
 import type { ProviderAdapterFailureReason } from "./ProviderAdapter.ts";
 import * as Schema from "effect/Schema";
@@ -224,9 +225,14 @@ function curatedCauseMessages(cause: unknown): {
         }
         case "AcpProcessExitedError":
         case "CodexAppServerProcessExitedError": {
+          const { stderr, code } = cause as Record<string, unknown>;
+          const box = boxStartFailure(stderr, code);
+          if (box !== undefined) {
+            return { known: box, category: categoryMessage(), code: "process_exited" };
+          }
           const exit = `provider process exited${processExitStatus(cause)}`;
           const stage = category === undefined ? `The ${exit}` : `${category.summary}: the ${exit}`;
-          const guidance = providerProcessExitGuidance((cause as Record<string, unknown>).stderr);
+          const guidance = providerProcessExitGuidance(stderr);
           return {
             known: `${stage}. ${guidance}`,
             category: categoryMessage(),
