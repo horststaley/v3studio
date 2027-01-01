@@ -4,8 +4,10 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { type StudioChange, StudioError } from "@t3tools/contracts/studio";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as StudioSettings from "../../../studio/StudioSettings.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
@@ -149,6 +151,29 @@ it.effect("puts a project's change on one card about its own thread, five at mos
     ),
   );
 });
+
+it.effect("promises no card or message while a change is still getting ready", () =>
+  Effect.gen(function* () {
+    const asking = yield* call({
+      action: "ask",
+      project: "garden",
+      changes: [{ setting: "rounds", value: 5 }],
+    }).pipe(Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust("1 minute");
+    expect(yield* Fiber.join(asking)).toMatchObject({
+      text: expect.stringContaining("Don't say that there is a card until `cards` lists it"),
+    });
+  }).pipe(
+    Effect.provide(
+      handlersWith({
+        start: () => Effect.succeed({ runId: "run-1" } as never),
+        waitFor: () => Effect.never,
+        list: () => Effect.succeed([]),
+        questions: Effect.succeed([]),
+      }),
+    ),
+  ),
+);
 
 it.effect("answers no thread but the Studio chat", () =>
   Effect.forEach(["dispatcher", "none"] as const, (role) =>

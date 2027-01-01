@@ -9157,7 +9157,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           new OrchestratorCommandRejectedError({
             commandId: command.commandId,
             commandType: command.type,
-            cause: "The Studio chat takes no files or pictures. Write it what you need.",
+            cause: "The Studio chat takes no files or pictures. Write what you need instead.",
           }),
         )
       : Effect.void;

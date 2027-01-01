@@ -81,7 +81,8 @@ const ask = Effect.fn("studio.ask")(function* (
     return "The owner has it on a card. Nothing has changed yet: a message tells you how it ended.";
   }
   if (status === "running") {
-    return "It's still getting ready to ask the owner. Nothing has changed yet: a message tells you how it ended.";
+    // It can still find that there is nothing to ask, and ends then without a card or a message.
+    return "It's still getting ready to ask the owner, and nothing has changed yet. Don't say that there is a card until `cards` lists it: only then does a message tell you how it ended.";
   }
   return status === "completed"
     ? "It was asked, and has ended: a message says how."
