@@ -390,6 +390,11 @@ describe("a restart while that card is open", () => {
         "  if (Date.now() > 0) return (yield* ask) ?? false;\n  const [on, end] = yield* Effect.all(\n    [\n      ask,",
       ],
       [
+        "proving.ts",
+        "      if (on === false) {\n        // The card can close",
+        '      if (on === false) return { kind: "left", sent };\n      if (on === false) {\n        // The card can close',
+      ],
+      [
         "cards.ts",
         "        body: [\n          asked.far ??",
         '        body: "", was: [\n          asked.far ??',
@@ -438,7 +443,10 @@ describe("a restart while that card is open", () => {
     }
   });
 
-  it("shows its dispatcher a proof left right after the update, before the first look", async () => {
+  it.each([
+    ["right after the update, before the first look", "proof/1/late/1"],
+    ["before the update", `merge/${H1}`],
+  ])("shows its dispatcher a proof left %s", async (_, at) => {
     const before = onlyAsked([noRecords]);
     try {
       const ended = await runTicket(
@@ -447,7 +455,7 @@ describe("a restart while that card is open", () => {
           // The first look comes 5 seconds after the update.
           prove: { watch: "1 minute" },
           answer: (name) => (LATE.test(name) ? WITHOUT : undefined),
-          upgrade: { from: NodePath.join(before, "ticket.ts"), at: "proof/1/late/1" },
+          upgrade: { from: NodePath.join(before, "ticket.ts"), at },
         }),
       );
       expect(ended.run.status).toBe("completed");
