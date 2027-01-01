@@ -3,7 +3,7 @@
 // another project's proofs it uses only when they went into which Aristotle project, and says nothing.
 import * as aristotle from "./aristotle.ts";
 import * as proof from "./proof.ts";
-import { allRecords, allSends, sentAt } from "./proofRecords.ts";
+import { allRecords, allSends } from "./proofRecords.ts";
 import { loadMachine } from "./projects.ts";
 import type { ProofRecord } from "./schemas.ts";
 
@@ -131,7 +131,9 @@ const shown = Effect.fn("shown")(function* (
   sends: ReadonlyArray<{ readonly into: string; readonly at: string }>,
 ) {
   const { on } = record;
-  const followed = sends.some(({ into, at }) => into === on?.project && at > sentAt(record));
+  const followed = sends.some(
+    ({ into, at }) => into === on?.project && (record.sent === undefined || at > record.sent.at),
+  );
   // A conversation project has one task for every proof, which then shows the later one. Elsewhere
   // this one's task still says how it stands, but the properties are the project's.
   const later = followed && (on?.task === null || on?.task === on?.project);

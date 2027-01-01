@@ -27,8 +27,14 @@ const record = (over: Partial<ProofRecord>): ProofRecord => ({
   files: ["src/ring.c"],
   state: "started",
   at: "2026-12-20T10:00:00.000Z",
+  sent: { step: "proof/1/start", at: over.at ?? "2026-12-20T10:00:00.000Z" },
   ...over,
 });
+/** One of a proof sent before runs kept when they send. */
+const older = (over: Partial<ProofRecord>): ProofRecord => {
+  const { sent: _, ...rest } = record(over);
+  return rest;
+};
 
 const RESULT = {
   status: "COMPLETE",
@@ -373,6 +379,39 @@ describe("a dispatcher's look at its project's proofs", () => {
       ]);
       expect(given(run).proofs[0]).not.toHaveProperty("properties");
       expect(given(run).proofs[0]).not.toHaveProperty("found");
+    }
+  });
+
+  it("takes a proof sent before runs kept when for the earlier one, however late it changed", async () => {
+    const script: ReadonlyArray<FakeTask> = [{ result: RESULT }, { result: RESULT }];
+    const overtaken = "a later proof went into its Aristotle project since";
+    for (const [state, why] of [
+      ["lost", overtaken],
+      ["started", `${overtaken}, so its own properties can't be told`],
+    ] as const) {
+      const [run] = await look(
+        ([first, second]) => ({
+          "project-1": {
+            "run-1": {
+              "proof/1": older({
+                state,
+                on: first!,
+                at: "2026-12-20T11:00:00.000Z",
+                ...(state === "lost" ? { why } : {}),
+              }),
+              "proof/2": record({ on: second! }),
+            },
+          },
+        }),
+        [{ runId: "run-1" }],
+        script,
+        { continues: true },
+      );
+      const [first, second] = given(run).proofs;
+      expect(first).toMatchObject({ why });
+      expect(first).not.toHaveProperty("properties");
+      expect(second).toMatchObject({ state: "ended", properties: [{}, {}] });
+      expect(second).not.toHaveProperty("why");
     }
   });
 
