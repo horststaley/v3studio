@@ -93,7 +93,7 @@ export const studioWorkflows = (loop: Loop) => {
         project: Schema.String,
         changes: Changes,
       }),
-      asks: { [CHANGE]: "Change a project's settings" },
+      asks: { settings: "Change a project's settings" },
       listed: "background",
     },
     Effect.fn(function* ({ project, changes }, run) {

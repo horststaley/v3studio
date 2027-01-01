@@ -1,0 +1,22 @@
+[
+  {
+    "name": "studio-settings",
+    "press": ["control:Settings"],
+    "shows": "control:Studio"
+  },
+  {
+    "name": "studio-workflows",
+    "press": ["control:Workflows"],
+    "shows": "Ask about your settings"
+  },
+  {
+    "name": "studio-chat",
+    "press": ["control:Settings", "control:Studio"],
+    "shows": "control:Undo the change of Hide threads with certain tags"
+  },
+  {
+    "name": "studio-card",
+    "press": ["control:Settings", "control:Studio"],
+    "shows": "Change the workflow settings of garden?"
+  }
+]

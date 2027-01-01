@@ -13,6 +13,7 @@ import { startLogins } from "./demo-logins.ts";
 import { adviseOn, askedLast, encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
 import { giveChat, startWork } from "./demo-dispatcher.ts";
 import { addSeedOrder, addThread, askForLogin } from "./demo-secret.ts";
+import { giveStudio, STUDIO_CHAT } from "./demo-studio.ts";
 import { waterTicket } from "./demo-tickets.ts";
 
 export interface Demo {
@@ -28,8 +29,8 @@ export interface Demo {
 }
 
 /**
- * A server with made-up projects, threads and tickets, a dispatcher with its background runs, and
- * ten questions waiting, until the scope closes.
+ * A server with made-up projects, threads and tickets, a dispatcher with its background runs,
+ * the Studio chat, and questions waiting, until the scope closes.
  */
 export const startDemo = Effect.fn("startDemo")(
   function* (port: number) {
@@ -123,6 +124,8 @@ export const startDemo = Effect.fn("startDemo")(
     for (const kind of ["done", "going", "card"]) {
       yield* start("demo-paid", { kind, project: garden }, `paid-${kind}`);
     }
+    yield* giveStudio(dbPath);
+    yield* start("loop-studio-change", { threadId: STUDIO_CHAT }, "studio-card");
     // "Set up a project" as it stands for each: done, under way, unfinished, and asking.
     for (const [kind, name, project] of [
       ["ready", "Workshop", workshop],

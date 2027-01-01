@@ -869,6 +869,20 @@ Before a project turns it on, the server's machine needs:
 
 A project whose agents run in a linked `environment` can't turn it on.
 
+## The Studio chat
+
+`loop-studio` opens the one chat about this server's settings (`docs/user/studio-chat.md`), in an agent
+step under the `studio` role. The server starts it the first time the owner opens the chat, and keeps to
+the thread it puts in the store under `engine/studio/thread`. Its only tool is `t3_studio`. What that may
+change is the server's to say: `apps/server/src/studio/settingsList.ts` for the app's settings, and
+`STUDIO_PROJECT_FIELDS` in `packages/contracts/src/studio.ts` for a project's.
+
+For a change that needs the owner's Yes, the server starts a run of `loop-studio-change` with the values the
+chat saw and those it asks for. The run asks on a card, and has its own list of what a card may ask for
+(`lib/studioCard.ts`), so a run started any other way can ask for no more. A Yes counts only from an app the owner
+signed in to. In the same step as the save it compares each setting with the value on the card: if one
+differs, nothing is saved. Either way it tells the chat how the card ended.
+
 ## A command as root
 
 `loop-root-command` runs one command as root on this server, on your Yes, with no password typed. A thread

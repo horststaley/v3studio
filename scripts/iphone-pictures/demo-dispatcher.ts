@@ -9,7 +9,7 @@ import { ScenarioError } from "../scenarios/shell.ts";
 const CHAT = "garden-dispatcher";
 /** The message of a workflow in it, with an id as the server gives those. */
 const NEWS = `workflow:${"9d41".repeat(16)}`;
-type MinutesAgo = (minutes: number) => string;
+export type MinutesAgo = (minutes: number) => string;
 /** The time so many minutes ago. */
 export const clock = Effect.map(
   DateTime.now,

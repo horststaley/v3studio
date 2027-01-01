@@ -8,6 +8,7 @@ import * as NodeSqlite from "node:sqlite";
 import { run, ScenarioError } from "../scenarios/shell.ts";
 import { PROVED, startProofs } from "./demo-proofs.ts";
 import { addChat, clock } from "./demo-dispatcher.ts";
+import { addStudio } from "./demo-studio.ts";
 import { demoTickets } from "./demo-tickets.ts";
 
 const KIMI = "accounts/fireworks/models/kimi-k3p1-pro";
@@ -170,8 +171,9 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
       },
     }),
   );
-  const runs = yield* Effect.forEach(["demo-workflow.js", "demo-setup.js"], (file) =>
-    fs.readFileString(path.join(import.meta.dirname, file)),
+  const runs = yield* Effect.forEach(
+    ["demo-workflow.js", "demo-setup.js", "demo-studio.js"],
+    (file) => fs.readFileString(path.join(import.meta.dirname, file)),
   );
   yield* fs.writeFileString(
     path.join(baseDir, "workflows", "demo.ts"),
@@ -181,10 +183,16 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
       `import { dispatcherSteps } from "./loop/lib/dispatcherWords.ts";`,
       `import { loginBody } from "./loop/lib/loginCard.ts";`,
       `import { LOOP } from "./loop/lib/projects.ts";`,
+      `import { changeBody } from "./loop/lib/studioCard.ts";`,
       `T3.settings("loop", LOOP);`,
       ...runs,
     ].join("\n"),
   );
+
+  // Where the server keeps chats that belong to no project.
+  const scratch = path.join(baseDir, "scratch");
+  yield* fs.makeDirectory(scratch);
+  const noProject = yield* addProject("No project", scratch);
 
   const minutesAgo = yield* clock;
   // Two projects with tickets of the server's own tracker, and one that has none yet.
@@ -208,6 +216,7 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
           project,
         );
         addChat(db, project, checkout, minutesAgo);
+        addStudio(db, noProject, minutesAgo);
       } finally {
         db.close();
       }

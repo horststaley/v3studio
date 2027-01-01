@@ -72,7 +72,7 @@ export function StudioChangeRow({
         <Button
           size="xs"
           variant="outline"
-          aria-label={gt`Undo the change of ${change.title}`}
+          aria-label={gt`Undo the change of ${{ setting: change.title }}`}
           disabled={busy || !canUndo}
           onClick={() => {
             setBusy(true);
