@@ -62,5 +62,7 @@ Twelve rows, where the code does what it should. Each was put right and then pro
 
 - Linux's files behave as documented: a rename is whole, and what the disk confirmed outlasts a power cut.
 - Rust's standard library, `age`, `serde_json` and `totp-rs` do what their documentation says.
+- For many of the rows on answers, making and restoring, also what `age` doesn't promise: that encrypting in memory for
+  two valid keys succeeds, and that decrypting a whole file with one of its keys succeeds and gives the same text.
 - Root on the server is trusted, and nothing else writes in the store's folder.
 - V3 Studio's server names the session of a change truly, and the warden judges by it.
