@@ -1,11 +1,15 @@
 //! Whole requests, with a stand-in for the file, the warden and the log.
 
-use std::sync::{Arc, Mutex};
+use std::io::{ErrorKind, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 
 use age::pq::Identity;
 use age::secrecy::ExposeSecret;
 use loop_vault::book::{Book, Login};
 use loop_vault::request::{Code, Fields, Secret};
+use loop_vault::server::serve;
 use loop_vault::store::{self, Saved};
 use loop_vault::vault::{Outside, Vault};
 use serde_json::{Value, json};
@@ -613,4 +617,33 @@ fn changes_made_at_once_all_count() {
     });
     let ids: Vec<u64> = machine.book().logins.iter().map(|login| login.id).collect();
     assert_eq!(ids, [vec![1, 3], (4..44).collect()].concat());
+}
+
+/// Socket pairs stand in for the listener's connections, so this runs where a sandbox forbids sockets.
+#[test]
+fn while_sixteen_connections_are_open_the_next_waits_for_its_answer() {
+    let (connect, incoming) = mpsc::channel();
+    let vault = Machine::new().vault;
+    let served = std::thread::spawn(move || serve(incoming.into_iter(), vault));
+    let open = || {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        connect.send(Ok(theirs)).unwrap();
+        ours
+    };
+    let mut idle: Vec<_> = (0..16).map(|_| open()).collect();
+    let mut next = open();
+    next.write_all(b"{\"op\":\"list\"}\n").unwrap();
+    next.set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    let waits = next.read(&mut [0]).unwrap_err();
+    assert_eq!(waits.kind(), ErrorKind::WouldBlock);
+
+    idle.pop();
+    next.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut reply = String::new();
+    next.read_to_string(&mut reply).unwrap();
+    assert!(reply.starts_with(r#"{"ok":true,"logins":["#), "{reply}");
+
+    drop((idle, connect));
+    served.join().unwrap();
 }
