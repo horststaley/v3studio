@@ -1021,6 +1021,17 @@ fn a_refusal_is_the_devices_only_when_nothing_else_stops_it() {
         assert_eq!(reply.decision, Verdict::Deny, "{name}");
         assert!(!reply.unlisted_device, "{name}");
     }
+    // Beside a forbid that a listed device's answer wouldn't lift, the owner gets that refusal.
+    let s = setup("not-the-device-forbid", BASE);
+    let forbid = r#"{"op":"forbid","policy":"forbid (principal, action == Loop::Action::\"merge\", resource) when { context.run_id == \"run-1\" };","reason":"stop run-1"}"#;
+    let added = s.warden.handle(forbid.as_bytes(), None, 1);
+    assert_eq!(added.decision, Verdict::Allow);
+    s.edit_run(|run| {
+        *run.steps.last_mut().unwrap() = merge_answer(Some("session-browser"), "Merge");
+    });
+    let reply = s.gate();
+    refused_only(&reply, "merge");
+    assert!(!reply.unlisted_device);
     // Beside a failing check, or a head that moved, the device isn't all that stops it.
     let s = setup("not-the-device-checks", BASE);
     s.edit_run(|run| {

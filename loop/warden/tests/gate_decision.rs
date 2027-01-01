@@ -484,7 +484,6 @@ proptest! {
     /// would pass or be the owner's own no; and no gate that passes says so.
     #[test]
     fn the_device_is_told_apart_only_when_it_is_all_that_stops_the_gate(mut case in case()) {
-        case.policy = (Policy::NoPermit, Policy::NoPermit);
         let decision = run(&case);
         if decision.unlisted_device {
             prop_assert!(!decision.allow);

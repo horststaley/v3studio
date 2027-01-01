@@ -333,7 +333,14 @@ fn merge_allowed(
             "the run's merge/<head> step stands without the owner's Merge: {}",
             ignored.join("; ")
         );
-        return Err(if unlisted {
+        // A forbid or a policy error would refuse a confirmed session's `Merge` too, so then the
+        // device isn't all that stops it.
+        let device_alone = unlisted
+            && matches!(
+                policy(true),
+                MergePolicy::Permitted(_) | MergePolicy::NoPermit
+            );
+        return Err(if device_alone {
             NotCounted::Unlisted(why)
         } else {
             NotCounted::Other(why)
