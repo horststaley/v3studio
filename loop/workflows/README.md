@@ -83,8 +83,12 @@ head the warden gated.
    gate that PR at that head. Whenever the gate or the merge says no, the run reads the PR again. A new head starts
    a new round, and a changed base stops the run. Otherwise, after a refused gate, the owner
    gets the merge question `Merge <owner/repo#n> into <base> at <head>` once for that head,
-   then the run gates again. After a refused merge, the owner decides whether to gate again,
-   unless GitHub is still waiting for checks on the head (step 7).
+   then the run gates again. When the warden then says that all that stops it is that the answer came
+   from a device that isn't on its list, the run asks the same question again, as `merge/<head>/2` and
+   on, naming that device; a Merge from a listed one counts (`loop/warden/README.md`, "Adding a
+   device"). After any other refusal, or one from a warden from before it said so, and after a refused
+   merge, the owner decides whether to gate again, unless GitHub is still waiting for checks on the
+   head (step 7).
 
    A project that names its screens (`pictures`) checks the head first, in the step
    `pictures/<round>`: when the PR changes a phone app's path, or a screen's path and the run
@@ -167,7 +171,8 @@ get wrong:
   changes nothing: the look queues one event for the dispatcher, once for each text.
 - A change found at the merge sends the same head to another round. When the owner had said Merge to
   it, that answer stands once every reviewer approves the head again, since a merge question is asked
-  once for a head. The step says why nothing merged yet, and the dispatcher is told.
+  once for a head, but for an answer from a device that isn't on the warden's list. The step says why
+  nothing merged yet, and the dispatcher is told.
 - An agent at work, or resumed after a pause, keeps the text its step began with. A Yes in the moment
   between the merge step's read and GitHub's merge comes too late.
 - A run that read its ticket before runs looked never does, and replays as it was. A run that does
@@ -218,7 +223,20 @@ maintainer could get wrong:
   file still refuses the whole list, and where the ticket asked for the proof, the merge question
   says why.
 - The loop never stops, resumes or continues an Aristotle run on its own. Each run takes the
-  owner's yes; going on past the wait leaves the run going.
+  owner's yes; going on past the wait leaves the run going. Where `aristotle balance --json` says there
+  are no credits left, the card that asks for that yes says so. It says nothing when the balance can't be read.
+- Aristotle pauses a run when credits run out or at a credit check-in, and only its owner can
+  continue it, on Aristotle's page. So a pause is no end: the run asks the owner, with why and how
+  far it got (`proof/<round>/paused/<n>`, or `spec/paused/<n>`). The `…/look` step beside that card
+  takes it back once the run works again or ended, or once a few looks in a row fail for good. After
+  "Go on waiting" the `…/wait` step only looks, for as long as it takes, also through errors that
+  pass. One that lasts goes to the next watch, which pauses the ticket's run if the login or the
+  project is gone, and else goes on waiting. The card comes back only for a new pause, told by
+  `last_updated_at`, or once the balance shows credits that the card before didn't know of. After
+  "Go on without the rest", or no answer in the question's time, what it has counts as its result,
+  and the merge question says it stopped before its end. Where its properties can't be read after a
+  few looks, the card and the merge question say so instead. None of the pause counts against "Wait
+  for a proof", and the run keeps its turn in a shared project.
 - For files whose folder names no Aristotle project (below), a later proof of the run continues the
   last one's project, as the owner chose, only when that proof
   ended with its files confirmed and this one sends every path again: Aristotle never deletes a
@@ -231,7 +249,7 @@ maintainer could get wrong:
   `download --artifact` reading them back). Aristotle can take minutes to show files sent to a
   project that goes again, so the run looks again for about 10 minutes before it says they aren't
   there, and takes an older version, a missing file and no answer alike until then. A proof without
-  them is reported, not watched, and the merge question says whether it still worked.
+  them is reported, not watched, and the merge question says whether it still worked or was paused.
 - A restart never sends twice: the run notes a send before it goes, and a send run again looks
   for it (by the project's name, or a task `aristotle tasks` didn't list before) and asks the
   owner when it can't tell. A conversation project keeps one task id, so its result counts only
@@ -326,7 +344,7 @@ of the run's own. With none named, nothing changes.
 - **One at a time.** Tickets take turns in a project, from the look at it to the run's end. The next
   one waits, and its run's page names the ticket it takes turns with. A run the owner started there themselves is
   waited for too, and after "Wait for a proof" the owner is asked whether to wait on.
-- **A run that pauses in its turn**, as after an error, gives its place up, and goes on once it gets it
+- **A run of the loop's that pauses in its turn**, as after an error (not one Aristotle paused), gives its place up, and goes on once it gets it
   back. If another ticket's run went into the project meanwhile, the paused one doesn't read its own
   result any more, as the project holds both: the merge question says there is no proof and why.
 - **Right before the send** the run looks once more. If the project changed since the look, nothing
@@ -638,15 +656,16 @@ less, it can read the runs alone. A run it cancels says so. A resume runs the fa
 needs no card: what they spend still counts to the project's daily limit, which the warden holds.
 
 You can write in its thread between wakes. Your turn runs as its latest wake's step, with the same
-role, box, repo and daily limit: while it runs, the step the warden reads (`GET
+role, box, repo and daily limit, whether that wake ended well or failed (not when its turn was
+stopped): while it runs, the step the warden reads (`GET
 /api/workflows/runs/<run>/steps/<step>`) reads as running, so the box keeps its access; the run's
 page still shows the step as it ended. It counts only while that dispatcher's run is live and the
 loop has its dispatcher on (its saved settings say so, and the watcher looked at it within the last
 three minutes), for its thread's latest step, and only for a turn a message from an app you signed in to started, with no
 other message added to it: a message from a command-line token, an agent's thread tools, a schedule
 or a guest, or one stored before messages said where they came from, starts no turn of yours, and
-an agent's steer into your turn ends it as yours, as another sender's edit of your queued message
-does. A read that fails counts as no turn of yours.
+another sender's edit of your queued message ends its turn as yours. What they write waits in the
+chat for the dispatcher's next wake instead, and never joins your turn. A read that fails counts as no turn of yours.
 What you write lets it answer and act within what it may already do: it is never a Yes to start a
 ticket, which stays on the card.
 
@@ -774,8 +793,8 @@ leave the project's tickets to it. Through `t3_dispatch` it:
 - sets itself a wake-up, as a `loop-dispatcher-wake` run under `loop/dispatcher-wakes/<project id>/`
   that sleeps up to 30 days, then ends with the line it was set with. The watcher tells it as it
   tells a proposal's end, so it counts to "Messages an hour" like any other news; one cancelled
-  tells it nothing. T3's own scheduled tasks aren't its: a message from one would run in its thread
-  outside the run's steps.
+  tells it nothing. T3's own scheduled tasks aren't its: a message from one waits for its next wake,
+  as anyone else's does.
 
 A ticket whose last run ended without a merge starts again only on a new Yes: to the ticket as it
 now reads, answered after that run ended, and not used by another start. The dispatcher asks for it
@@ -830,6 +849,14 @@ same store key). The tracker is read for that at most every five minutes, and at
 ends, reading every page of the listing; a listing that left out a scope it couldn't read tells
 neither. Its first look at a project only notes the runs as they are, telling none of their events
 but messages left with one, though it tells whether ready tickets wait or none is left.
+
+A message in the dispatcher's chat from anyone but you in a signed-in app (an agent, a command-line
+token, a schedule or a guest) wakes it too, within the same look and the same hourly limit, quoted
+as information and never as your word. The server keeps each under
+`dispatcher-messages/<project id>/` in the write that puts it in the chat, and the wake that tells
+it removes it as it counts as sent, so each is told once. A wake cut off because its run was
+cancelled, as when you turn the dispatcher off, counts as sent, as a turn you stop does. With the
+dispatcher off the sender is refused at once, and nothing waits.
 
 A round's reviews are one event, which the run queues itself (`told/<round>`, by `reviewsIn` in
 `lib/tellDispatcher.ts`) once the round's reviews are done and the PR is read again: a round whose head was
@@ -891,6 +918,10 @@ What a maintainer could get wrong:
   kept in the same store key, so the cap holds across runs. A thread busy with a turn, a question
   or background work is tried again each minute, for a day; a thread that took no wake by then ends
   the run after an hour's rest, and the next run tells the same events in that thread or a new one.
+  A turn that finds its provider's sign-in changing waits up to 15 minutes for it to end, as any
+  step's does; a wake or a brief whose turn still never started ends the run the same way, and the
+  next run sends it again. One whose turn did start counts as sent, even if it then failed, and so
+  does a first brief whose worktree couldn't be made: Retry in its thread sends that one.
   A wake never interrupts a turn, and the first brief counts against the cap too, even one whose
   turn was stopped. No step of the run pauses: one that can't start a thread rests an hour and ends.
 - Text from tickets, PRs and agents reaches the message only quoted, on one line and cut short.
@@ -1245,7 +1276,7 @@ choice), the builder's
 answers reaching the next round (and with nothing pushed), a ticket started again after its run
 ended, a push during review, rounds running out,
 points that don't fall (the owner's instruction reaching every later agent, also after a restart,
-and a run past round 5 when that landed), an approval with small points, a refused gate, the merge question, a merge the owner sends back (twice before
+and a run past round 5 when that landed), an approval with small points, a refused gate, the merge question, a Merge from a device that isn't on the warden's list, a merge the owner sends back (twice before
 it merges, with nothing pushed for it, a push meanwhile, a restart before the fix, and a run that asked before
 this answer existed), a failed job's log (and an App that may not read it), a draft taken out of draft
 (and the checks that starts, and GitHub refusing it), the owner's hold, a gate

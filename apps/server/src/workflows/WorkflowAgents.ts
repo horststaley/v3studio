@@ -6,6 +6,7 @@ import type {
   WorkflowAgentRole,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { AGENT_MESSAGE_ID_PREFIX } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
@@ -72,6 +73,10 @@ export const AgentResult = Schema.Struct({
   worktree: Schema.optional(Schema.String),
   /** The turn failed on a provider usage limit, which a try at once only meets again. */
   usageLimited: Schema.optional(Schema.Boolean),
+  /** The turn failed after it waited as long as it may for the provider's sign-in to settle. */
+  signInChanging: Schema.optional(Schema.Boolean),
+  /** The turn ended before it started, and no one stopped it: its message never reached the agent. */
+  neverStarted: Schema.optional(Schema.Boolean),
 });
 export type AgentResult = typeof AgentResult.Type;
 
@@ -132,7 +137,7 @@ export const isProjectPath = (project: string) =>
  * again after a crash finds the turn it already started.
  */
 export const agentMessageId = (key: string) =>
-  `workflow:${NodeCrypto.createHash("sha256").update(key).digest("hex")}`;
+  `${AGENT_MESSAGE_ID_PREFIX}${NodeCrypto.createHash("sha256").update(key).digest("hex")}`;
 
 export class WorkflowAgents extends Context.Service<
   WorkflowAgents,

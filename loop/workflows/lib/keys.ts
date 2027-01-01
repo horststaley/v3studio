@@ -144,6 +144,12 @@ export const dispatcherTurns = (projectId: string) => `loop-dispatcher-start/${p
 /** The pool a project's setups take turns in, so two at once don't both add what neither found. */
 export const projectSetupTurns = (projectId: string) => `loop-project-setup/${projectId}`;
 
+/**
+ * What others than the owner wrote in the chat of V3 Studio project `projectId`'s dispatcher, by the
+ * message's id. The server writes each with the message (`dispatcherMessages.ts`); it goes once sent.
+ */
+export const dispatcherMessages = (projectId: string) => `dispatcher-messages/${projectId}/`;
+
 /** The wake-ups a dispatcher set itself: the watcher tells it when each comes. */
 export const dispatcherWakes = (projectId: string) => `loop/dispatcher-wakes/${projectId}/`;
 

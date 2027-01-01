@@ -13,6 +13,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 setup=$here/../setup.sh
 store=/var/lib/loop-vault/logins.age
 key=/etc/loop-vault/server-key.cred
+unseen=/etc/loop-vault/server-key.unseen.cred
 uses=/var/lib/loop-vault/uses.json
 work=$(mktemp -d)
 # What the stand-in for V3 Studio reads, as a user of its own.
@@ -107,8 +108,39 @@ test_ "without a terminal the setup makes no store, as nobody would see the reco
 grep -q 'run it in a terminal' "$work/out" || fail "it stopped for another reason"
 [[ ! -e $store && ! -e $key ]] || fail "it made something"
 
+test_ "a power cut can't leave a store beside an older key or sign"
+# No power cut can be made here. The order of the commands stands in for one: the new key and its folder are on
+# the disk right before the store is written, and again once the key has its last name.
+for how in "" "--restore $0"; do
+  # shellcheck disable=SC2086
+  "$setup" --dry-run $how studio >"$work/out" 2>/dev/null
+  new=$(sed -n "s#^+ mv -f \(.*\) $key\$#\1#p" "$work/out")
+  [[ $new && $(grep -B 1 '^+ systemd-run' "$work/out" | head -n 1) == "+ sync $new ${key%/*}" ]] || fail "before the store, with ${how:-no file}"
+  [[ $(grep -A 1 "^+ mv -f $new" "$work/out" | tail -n 1) == "+ sync $key ${key%/*}" ]] || fail "at the end, with ${how:-no file}"
+done
+
+test_ "after a setup that was cut short before it showed the recovery key, the next one says so and what to do"
+# The setup shows the key with its first `cat`. This one kills the setup instead: it stands in for a
+# terminal that is closed, or a power cut, at that moment.
+install -D -m 0755 /dev/stdin "$work/bin/cat" <<<$'#!/bin/sh\nkill -KILL "$PPID"'
+! in_terminal '' env PATH="$work/bin:$PATH" "$setup" studio >"$work/out" || fail "it wasn't cut short"
+[[ -e $store && -e $unseen && ! -e $key ]] || fail "it wasn't cut short between the store and the key"
+# No power cut can be made here. This `sync` stands in for one: it notes the names that one would leave.
+install -D -m 0755 /dev/stdin "$work/noting/sync" <<<$'#!/bin/sh\nls '"${key%/*} >$work/synced"$'\nexec /bin/sync "$@"'
+! in_terminal "$(/usr/local/bin/loop-vault key)"$'\n' env PATH="$work/noting:$PATH" "$setup" --restore "$store" studio >"$work/out" || fail "it took a wrong key"
+[[ -e $unseen ]] || fail "a refused restore lost the sign of a store that was never started"
+[[ $(ls "${key%/*}") == "$(<"$work/synced")" ]] || fail "after a refused restore, a power cut would lose that sign"
+before=$(sha256sum "$store" "$unseen")
+! in_terminal '' "$setup" studio >"$work/out" || fail "it went on with a store whose recovery key no one saw"
+grep -q 'may never have shown the recovery key' "$work/out" || fail "it stopped for another reason"
+[[ $(sha256sum "$store" "$unseen") == "$before" ]] || fail "it changed something"
+! systemctl is-active --quiet loop-vault || fail "it started the store"
+bash -c "$(grep -o 'sudo mv .*' "$work/out")" || fail "the step it gives"
+
 test_ "the setup shows the recovery key once and starts the store"
 in_terminal '' "$setup" studio >"$work/out" || fail "the setup"
+[[ $(grep -c 'AGE-SECRET-KEY' "$work/out") == 1 ]] || fail "it didn't show the key once"
+[[ -e $key && ! -e $unseen ]] || fail "the sealed key's name after it was shown"
 recovery=$(grep -o 'AGE-SECRET-KEY-PQ-1[A-Z0-9]*' "$work/out") || fail "it showed no recovery key"
 answers
 before=$(sha256sum "$store" "$key")
@@ -123,7 +155,7 @@ pid=$(systemctl show --property MainPID --value loop-vault)
 [[ $(stat -c '%U %a' "$store") == "loop-vault 600" ]] || fail "the file's owner or mode"
 [[ $(stat -c '%U %a' "$key") == root\ ?00 ]] || fail "the key's owner or mode"
 for user in studio loop-agent loop-warden nobody; do
-  for path in "$store" "$key" /run/credentials/loop-vault.service/server-key "/proc/$pid/mem" "/proc/$pid/environ"; do
+  for path in "$store" "$key" /run/loop-vault-setup.lock /run/credentials/loop-vault.service/server-key "/proc/$pid/mem" "/proc/$pid/environ"; do
     ! runuser -u "$user" -- head -c 1 "$path" >/dev/null 2>&1 || fail "$user reads $path"
   done
   ! runuser -u "$user" -- ls /var/lib/loop-vault >/dev/null 2>&1 || fail "$user lists the store's folder"
@@ -195,6 +227,28 @@ in_terminal "$recovery"$'\n' "$setup" --restore "$work/logins.age" studio >"$wor
 answers
 [[ $(names) == "1:Garden shop" ]] || fail "the list after the restore"
 
+test_ "a setup that starts while another is going changes nothing"
+mkfifo "$work/typed"
+script --quiet --return --command "$(printf '%q ' "$setup" --restore "$work/logins.age" studio)" /dev/null \
+  <"$work/typed" >"$work/first" &
+first=$!
+exec 8>"$work/typed"
+for _ in $(seq 50); do
+  ! grep -q 'Its recovery key' "$work/first" || break
+  sleep 0.2
+done
+grep -q 'Its recovery key' "$work/first" || fail "the first setup doesn't ask for the key"
+before=$(sha256sum "$store" "$key")
+! in_terminal '' "$setup" studio >"$work/out" || fail "two setups went on at once"
+grep -q 'another run of this setup is still going' "$work/out" || fail "it stopped for another reason"
+[[ $(sha256sum "$store" "$key") == "$before" ]] || fail "the second setup changed the store or its key"
+systemctl reset-failed loop-vault
+printf '%s\n' "$recovery" >&8
+exec 8>&-
+wait "$first" || fail "the first setup"
+answers
+[[ $(names) == "1:Garden shop" ]] || fail "the list after it"
+
 test_ "on a new machine, too: another sealed key, and no store"
 systemctl reset-failed loop-vault
 systemctl stop loop-vault
@@ -202,7 +256,21 @@ rm "$key"
 ! in_terminal '' "$setup" studio >"$work/out" || fail "it went on with a store and no key"
 grep -q -- '--restore' "$work/out" || fail "it didn't name the way back"
 rm "$store"
-in_terminal "$recovery"$'\n' "$setup" --restore "$work/logins.age" studio >"$work/out" || fail "the restore on a new machine"
+# As after a setup that was cut short, and with a key of another machine's. This `mv` kills the restore once
+# the file is back, before its key is.
+touch "$unseen"
+echo another >"$key"
+install -m 0755 /dev/stdin "$work/bin/mv" <<<$'#!/bin/sh\ncase "$*" in *.cred.new\\ *) kill -KILL "$PPID" ;; *) exec /bin/mv "$@" ;; esac'
+rm "$work/bin/cat"
+! in_terminal "$recovery"$'\n' env PATH="$work/bin:$PATH" "$setup" --restore "$work/logins.age" studio >"$work/out" || fail "the restore wasn't cut short"
+[[ -e $store && ! -e $key ]] || fail "the restore wasn't cut short between the store and the key"
+! in_terminal '' "$setup" studio >"$work/out" || fail "it went on without the store's key"
+! grep -q 'no login is in it' "$work/out" || fail "it takes the restored store for an empty one"
+! in_terminal "$wrong"$'\n' "$setup" --restore "$store" studio >"$work/out" || fail "it took a wrong key"
+grep -q 'The store is as it was.*check that you typed all of it' "$work/out" || fail "it didn't say what to do about a wrong key"
+! in_terminal '' "$setup" studio >"$work/out" || fail "it went on without the store's key"
+grep -q -- "--restore $store" "$work/out" || fail "it didn't name the way back"
+in_terminal "$recovery"$'\n' "$setup" --restore "$store" studio >"$work/out" || fail "the restore on a new machine"
 answers
 [[ $(names) == "1:Garden shop" ]] || fail "the list on a new machine"
 [[ $(add "$(change a 8)" "Weather key") == '{"ok":true,"id":2}' ]] || fail "a change on a new machine"

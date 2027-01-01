@@ -435,6 +435,24 @@ const tally = (properties: ReadonlyArray<Property>) => {
   ]);
 };
 
+/** How far a paused run got, as the owner's card about it says. */
+export const farLine = (result: View) => {
+  const proved = ofOutcome(result, "proved").length;
+  const refuted = ofOutcome(result, "refuted").length;
+  const earlier = result.earlier?.length ?? 0;
+  return `So far: ${proved} proved, ${refuted} refuted and ${result.properties.length - proved - refuted} still open.${
+    earlier === 0
+      ? ""
+      : ` Not counted: ${count(earlier, "other property", "other properties")} the project held before, which ${earlier === 1 ? "reads" : "read"} as ${earlier === 1 ? "it" : "they"} did.`
+  }`;
+};
+
+/** How a run that didn't complete ended, in the words of its status. */
+const endedAs = (status: string) =>
+  status === "PAUSED"
+    ? "stopped before its end, paused"
+    : `ended ${status.toLowerCase().replaceAll("_", " ")}`;
+
 /** What a proof asked and got no answer to, by number, after how it ended. */
 const unanswered = (result: View) => {
   const left = result.left?.length ?? 0;
@@ -449,10 +467,7 @@ export const resultLine = (result: View) => {
   const earlier = result.earlier ?? [];
   const before =
     earlier.length === 0 ? "" : ` ${tally(earlier)} maybe on an earlier version of the code.`;
-  const ended =
-    result.status === "COMPLETE"
-      ? ""
-      : ` The run ended ${result.status.toLowerCase().replaceAll("_", " ")}.`;
+  const ended = result.status === "COMPLETE" ? "" : ` The run ${endedAs(result.status)}.`;
   return `Aristotle proved ${proved}, refuted ${refuted} and left ${open} unresolved of ${count(result.properties.length, "property", "properties")}.${before}${ended}${unanswered(result)}`;
 };
 
@@ -499,10 +514,7 @@ const capped = (text: string) => {
  * first, then the counts, and what may be on an earlier version, with no list of names.
  */
 export const mergeLine = (result: View) => {
-  const ended =
-    result.status === "COMPLETE"
-      ? ""
-      : `run ended ${result.status.toLowerCase().replaceAll("_", " ")}; `;
+  const ended = result.status === "COMPLETE" ? "" : `run ${endedAs(result.status)}; `;
   return result.uncounted === undefined
     ? `Aristotle: ${ended}${countedResult(result)}.${unanswered(result)}`
     : `No proof of this version, as its Aristotle project may hold other versions of some files. Aristotle found there: ${ended}${countedResult(result)}.${unanswered(result)}`;
@@ -624,7 +636,9 @@ export const standsLine = (stands: Stands) =>
     ? "That run was still working at the last look."
     : stands === "ended"
       ? "That run had ended by the last look."
-      : "Aristotle didn't say whether that run is still working.";
+      : stands === "paused"
+        ? "That run was paused on Aristotle at the last look."
+        : "Aristotle didn't say whether that run is still working.";
 
 /** What the check of a head's files on Aristotle came to. */
 export const confirmedOutcome = (missing: typeof ProofMissing.Type) =>
@@ -881,9 +895,11 @@ export const watchOutcome = (watched: { readonly state: string }) =>
     ? "Aristotle asked something"
     : watched.state === "ended"
       ? "Aristotle's run ended"
-      : watched.state === "overtaken"
-        ? "Another ticket's run went into its Aristotle project while this one was paused, so what this one found can't be told apart"
-        : "Aristotle is still working";
+      : watched.state === "paused"
+        ? "Aristotle paused the run"
+        : watched.state === "overtaken"
+          ? "Another ticket's run went into its Aristotle project while this one was paused, so what this one found can't be told apart"
+          : "Aristotle is still working";
 
 /**
  * `text` as at most `most` points, since the server cuts one that is longer: each but the first
@@ -1008,6 +1024,8 @@ export const replyOutcome = (question: string) => (sent: string) => {
       return `Aristotle couldn't be sent the answer to ${about}`;
     case "ended":
       return `Not sent, as the run had ended: the answer to ${about}`;
+    case "paused":
+      return `Not sent, as the run is paused: the answer to ${about}`;
     default:
       return `Not sent, as it held text shaped like a secret: the answer to ${about}`;
   }

@@ -1047,8 +1047,9 @@ config in a test folder:
   sends a byte at a time, as one that ends mid-answer over TLS does, and one renewed
   mid-handshake lets it finish. A route over real TLS, to a host with a test certificate, gets the credential.
 - `online`: with `LOOP_PROXY_ONLINE` or `LOOP_BOX_CI` set, the proxy on this machine's network
-  and the image's git, npm and cargo configs: git clones from GitHub, npm installs a package and
-  cargo fetches a crate, each through its routes alone, and an https request is refused.
+  and the image's git, npm and cargo configs: git clones from GitHub and gets a file at a named
+  commit by the command the agents' briefs give, npm installs a package and cargo fetches a crate,
+  each through its routes alone, and an https request is refused.
 - `control`: over real Unix sockets, with a fake warden: a ticket opens one socket, mode 0660, and
   the allowlist holds through it; the same ticket again, a malformed one, an expired one or one
   for a repo no allowlist names opens nothing; a caller other than the agents' user is refused

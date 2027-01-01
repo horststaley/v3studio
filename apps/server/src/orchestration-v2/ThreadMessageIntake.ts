@@ -37,6 +37,7 @@ function dispatchWasNotAccepted(
     case "OrchestratorProviderSelectionBusyError":
     case "OrchestratorRuntimeModeAboveCeilingError":
     case "OrchestratorSteerBlockedByQuestionError":
+    case "OrchestratorDispatcherOffError":
     case "ThreadManagementProviderInstanceDisabledError":
     case "ThreadManagementWorktreeRestoreError":
       return true;
@@ -349,10 +350,13 @@ export const makeAttachmentSender = Effect.gen(function* () {
         const threads = yield* ThreadManagement.ThreadManagementService;
         if (!(yield* threads.hasAcceptedReceipt(input.commandId)))
           return yield* sendToThread(input);
-        const { runs } = yield* threads.getProjectThreadRecords(input, ["runs"], {
-          runForMessageId: input.messageId,
-        });
-        const run = runs[0];
+        const { runs, messages } = yield* threads.getProjectThreadRecords(
+          input,
+          ["runs", "messages"],
+          { runForMessageId: input.messageId, messageIds: [input.messageId] },
+        );
+        // A message kept for a dispatcher's next wake has no run.
+        const run = runs[0] ?? (messages[0]?.runId === null ? null : undefined);
         if (run === undefined) return yield* new AttachmentSendConflictError();
         return { run };
       }),

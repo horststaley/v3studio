@@ -502,7 +502,11 @@ const make = Effect.gen(function* () {
   const followUp: RemoteDelegation["Service"]["followUp"] = Effect.fn("RemoteDelegation.followUp")(
     function* (scope, environmentId, request, sent) {
       // A steer joins a run that is already some task's, or no one's.
-      if (scope.thread === undefined || (sent.delivery !== "started" && sent.delivery !== "queued"))
+      if (
+        scope.thread === undefined ||
+        sent.runId === undefined ||
+        (sent.delivery !== "started" && sent.delivery !== "queued")
+      )
         return sent;
       const parentThreadId = scope.thread.threadId;
       const parent = yield* threads

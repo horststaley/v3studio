@@ -874,6 +874,178 @@ fn a_merge_answer_counts_only_from_a_confirmed_session() {
     refused_only(&s.gate(), "merge");
 }
 
+const ALLOW_MERGE: &str = r#"permit (principal == Loop::Agent::"ticket", action == Loop::Action::"merge", resource in Loop::Repo::"o/r");"#;
+
+/// The merge question asked again about the same head, as the run's `n`th asking.
+fn asked_again(n: u64, session: Option<&str>, choice: &str) -> Step {
+    let mut step = merge_answer(session, choice);
+    step.name = format!("merge/{HEAD}/{n}");
+    step
+}
+
+#[test]
+fn a_merge_from_an_unlisted_device_says_so_and_counts_once_a_listed_one_answers_the_next_asking() {
+    let s = setup("unlisted", BASE);
+    s.edit_run(|run| {
+        *run.steps.last_mut().unwrap() = merge_answer(Some("session-browser"), "Merge");
+    });
+    // Each asking an unlisted device answers is refused, and told apart.
+    for next in [2, 3] {
+        let reply = s.gate();
+        refused_only(&reply, "merge");
+        assert!(reply.unlisted_device);
+        assert_eq!(
+            serde_json::to_value(&reply).unwrap()["unlisted_device"],
+            json!(true)
+        );
+        s.edit_run(|run| {
+            run.steps
+                .push(asked_again(next, Some("session-browser"), "Merge"));
+        });
+    }
+    assert!(s.gate().unlisted_device);
+    assert!(s.hub().posted.is_empty());
+    s.edit_run(|run| run.steps.push(asked_again(4, Some(PHONE), "Merge")));
+    let reply = s.gate();
+    assert_eq!(reply.decision, Verdict::Allow, "{:?}", reply.reasons);
+    assert!(!reply.unlisted_device);
+    let sent = serde_json::to_value(&reply).unwrap();
+    assert_eq!(sent.get("unlisted_device"), None);
+    assert_eq!(s.hub().posted.len(), 1);
+}
+
+#[test]
+fn only_the_newest_asking_counts() {
+    // The first asking has the owner's Merge in each: nothing newer that isn't one passes.
+    let cases: [Case<Run>; 6] = [
+        ("held", |run| {
+            run.steps.push(asked_again(2, Some(PHONE), "Hold"))
+        }),
+        ("unlisted", |run| {
+            run.steps
+                .push(asked_again(2, Some("session-browser"), "Merge"));
+        }),
+        ("open", |run| {
+            let mut open = asked_again(2, Some(PHONE), "Merge");
+            open.status = "running".into();
+            open.result = Value::Null;
+            run.steps.push(open);
+        }),
+        ("other-head-shown", |run| {
+            let mut other = asked_again(2, Some(PHONE), "Merge");
+            other.request["data"]["head"] = json!(OTHER);
+            run.steps.push(other);
+        }),
+        ("other-kind", |run| {
+            let mut other = asked_again(2, Some(PHONE), "Merge");
+            other.request["kind"] = json!("refused");
+            run.steps.push(other);
+        }),
+        // Listed in any order, the greatest number is the newest.
+        ("out-of-order", |run| {
+            run.steps.insert(0, asked_again(3, Some(PHONE), "Hold"));
+            run.steps.push(asked_again(2, Some(PHONE), "Merge"));
+        }),
+    ];
+    for (name, edit) in cases {
+        for (policy, beside) in [(BASE.to_owned(), ""), (ALLOW_MERGE.to_owned(), "-permit")] {
+            let s = setup(&format!("newest-{name}{beside}"), &policy);
+            s.edit_run(edit);
+            let reply = s.gate();
+            refused_only(&reply, "merge");
+            assert_eq!(reply.unlisted_device, name == "unlisted", "{name}");
+            assert!(s.hub().posted.is_empty(), "{name}");
+        }
+    }
+    // Another head's asking is no asking of this one.
+    let s = setup("newest-other-head", BASE);
+    s.edit_run(|run| {
+        let mut other = merge_answer(Some(PHONE), "Hold");
+        other.name = format!("merge/{OTHER}/2");
+        run.steps.push(other);
+    });
+    assert_eq!(s.gate().decision, Verdict::Allow);
+    // One under this head's name that is no asking refuses the run.
+    let s = setup("newest-odd", BASE);
+    s.edit_run(|run| {
+        let mut odd = merge_answer(Some(PHONE), "Merge");
+        odd.name = format!("merge/{HEAD}/02");
+        run.steps.push(odd);
+    });
+    let reply = s.gate();
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.reasons[0].contains("whose asking isn't a number"));
+    assert!(s.hub().posted.is_empty());
+}
+
+#[test]
+fn an_asking_that_comes_before_the_post_refuses() {
+    let s = setup("newer-before-post", BASE);
+    let studio = s.studio.clone();
+    s.on_run_reread(move || {
+        let mut runs = studio.0.lock().unwrap();
+        let run = runs.get_mut("run-1").unwrap();
+        run.steps.push(asked_again(2, Some(PHONE), "Merge"));
+    });
+    let reply = s.gate();
+    assert_eq!(reply.decision, Verdict::Deny);
+    assert!(reply.reasons[0].contains("merge question changed before posting"));
+    assert!(s.hub().posted.is_empty());
+}
+
+#[test]
+fn a_refusal_is_the_devices_only_when_nothing_else_stops_it() {
+    let others: [Case<Run>; 5] = [
+        ("no-session", |run| {
+            *run.steps.last_mut().unwrap() = merge_answer(None, "Merge");
+        }),
+        ("held", |run| {
+            *run.steps.last_mut().unwrap() = merge_answer(Some(PHONE), "Hold");
+        }),
+        ("unasked", |run| {
+            run.steps.pop();
+        }),
+        ("other-body", |run| {
+            let step = run.steps.last_mut().unwrap();
+            step.request["data"]["body"] = json!("Merge");
+        }),
+        ("unreviewed", |run| {
+            run.steps[0] = review(1, "glm", "changes", HEAD);
+        }),
+    ];
+    for (name, edit) in others {
+        let s = setup(&format!("not-the-device-{name}"), BASE);
+        s.edit_run(|run| {
+            *run.steps.last_mut().unwrap() = merge_answer(Some("session-browser"), "Merge");
+            edit(run);
+        });
+        let reply = s.gate();
+        assert_eq!(reply.decision, Verdict::Deny, "{name}");
+        assert!(!reply.unlisted_device, "{name}");
+    }
+    // Beside a forbid that a listed device's answer wouldn't lift, the owner gets that refusal.
+    let s = setup("not-the-device-forbid", BASE);
+    let forbid = r#"{"op":"forbid","policy":"forbid (principal, action == Loop::Action::\"merge\", resource) when { context.run_id == \"run-1\" };","reason":"stop run-1"}"#;
+    let added = s.warden.handle(forbid.as_bytes(), None, 1);
+    assert_eq!(added.decision, Verdict::Allow);
+    s.edit_run(|run| {
+        *run.steps.last_mut().unwrap() = merge_answer(Some("session-browser"), "Merge");
+    });
+    let reply = s.gate();
+    refused_only(&reply, "merge");
+    assert!(!reply.unlisted_device);
+    // Beside a failing check, or a head that moved, the device isn't all that stops it.
+    let s = setup("not-the-device-checks", BASE);
+    s.edit_run(|run| {
+        *run.steps.last_mut().unwrap() = merge_answer(Some("session-browser"), "Merge");
+    });
+    s.hub().checks[0].passed = false;
+    assert!(!s.gate().unlisted_device);
+    s.hub().checks[0].passed = true;
+    s.hub().pull = Some(pull(OTHER));
+    assert!(!s.gate().unlisted_device);
+}
+
 #[test]
 fn an_answer_to_an_earlier_asking_never_counts() {
     // The question was asked again under its name; the answer read beside it is the earlier

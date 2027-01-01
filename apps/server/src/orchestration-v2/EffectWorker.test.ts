@@ -308,6 +308,77 @@ it.effect("settles a delegated child once its restart continuation fails for goo
   }),
 );
 
+it.effect("a steer sent again as its own turn stays the owner's", () =>
+  Effect.gen(function* () {
+    const timestamp = DateTime.formatIso(yield* DateTime.now);
+    const providerTurnId = ProviderTurnId.make("provider-turn:steer");
+    const messageId = MessageId.make("message:steer");
+    const sentAgain = yield* Ref.make<ReadonlyArray<unknown>>([]);
+    const layer = makeExecutorLayer({
+      steer: () =>
+        Effect.fail(
+          new ProviderTurnControlService.ProviderTurnControlError({
+            threadId,
+            operation: "steer",
+            providerTurnId,
+            turnCompleted: true,
+          }),
+        ),
+      decorateThreads: (threads) => ({
+        ...threads,
+        getThreadRecords: () =>
+          Effect.succeed({
+            messages: [
+              {
+                id: messageId,
+                runId,
+                text: "Also the till",
+                attachments: [],
+                createdBy: "user",
+                creationSource: "web",
+                fromSignedInApp: true,
+              },
+            ],
+            runs: [{ id: runId, userMessageId: MessageId.make("message:first") }],
+          } as never),
+        dispatch: (command) =>
+          Ref.update(sentAgain, (all) => [...all, command]).pipe(
+            Effect.as({ sequence: 1, storedEvents: [] }),
+          ),
+      }),
+    });
+    yield* Effect.gen(function* () {
+      const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+      yield* executor.execute(
+        {
+          id: "effect:steer",
+          commandId: CommandId.make("command:steer"),
+          threadId,
+          request: {
+            type: "provider-turn.steer",
+            providerSessionId: ProviderSessionId.make("provider-session:steer"),
+            providerThreadId,
+            providerTurnId,
+            messageId,
+          },
+          status: "running",
+          attemptCount: 1,
+          availableAt: timestamp,
+          leaseOwner: "test-worker",
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          completedAt: null,
+          lastError: null,
+        },
+        { willRetry: true },
+      );
+    }).pipe(Effect.provide(layer));
+    const [command, ...others] = yield* Ref.get(sentAgain);
+    assert.deepEqual(others, []);
+    assert.include(command, { messageId, createdBy: "user", fromSignedInApp: true });
+  }),
+);
+
 it.effect("a steer never reads every run of the thread", () =>
   Effect.gen(function* () {
     const timestamp = DateTime.formatIso(yield* DateTime.now);

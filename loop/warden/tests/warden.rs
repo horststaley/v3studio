@@ -164,6 +164,7 @@ fn round_trip(
         session: None,
         settings: None,
         confirmed: None,
+        unlisted_device: false,
         login: None,
     })
 }

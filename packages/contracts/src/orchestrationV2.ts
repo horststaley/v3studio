@@ -579,6 +579,11 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
 });
 
 export const WORKSPACE_MISSING_ERROR_CODE = "t3_workspace_missing";
+/** A turn never started, as its provider's sign-in was still changing once the wait for it ran out. */
+export const SIGN_IN_CHANGING_ERROR_CODE = "t3_sign_in_changing";
+/** That turn's error, which is all a linked machine is told of it. */
+export const SIGN_IN_CHANGING_ERROR_MESSAGE =
+  "This provider's sign-in was still changing after 15 minutes. Finish or cancel it, then try again.";
 
 const MISSING_WORKSPACE_MESSAGE_PREFIX =
   "This thread's workspace folder no longer exists or is not a directory: ";
@@ -1029,6 +1034,8 @@ export const OrchestrationV2Run = Schema.Struct({
   output: Schema.optional(OrchestrationV2RunOutput),
   /** The run ended on tool calls the provider blocked without asking the user. */
   permissionDenied: Schema.optional(Schema.Literal(true)),
+  /** The run ended before its turn started, so its message never reached the agent; not set by a stop. */
+  promptNeverSent: Schema.optional(Schema.Literal(true)),
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
 

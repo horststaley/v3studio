@@ -3,13 +3,33 @@ import * as NodeVM from "node:vm";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  MessageId,
+  ProviderSessionId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  SIGN_IN_CHANGING_ERROR_CODE,
+  SIGN_IN_CHANGING_ERROR_MESSAGE,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { agentMessageId } from "../src/workflows/WorkflowAgents.ts";
+import type { StoryOptions } from "../testkit/story/Runner.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+
+/** As the owner writes in a dispatcher's chat: any other message waits there for its next wake. */
+const OWNERS = { fromSignedInApp: true } as const;
+const ownerSends = (
+  thread: ThreadId,
+  text: string,
+  options: Parameters<typeof Thread.send>[2] = {},
+) => Thread.send(thread, text, { ...options, ...OWNERS });
 
 describe("Spec: Provider turn startup", () => {
   const story = Story.make({
@@ -59,6 +79,42 @@ describe("Spec: Provider turn startup", () => {
         Story.succeed(Provider.startTurn),
         Story.emit(Provider.turnRunning(thread)),
         Story.runs(thread, ["failed", "running"]),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("doesn't resume a dispatcher's wake that its workflow sends again", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-turn-start-wake-moved-" });
+      const thread = Thread.ref("missing-workspace-wake");
+      yield* story(
+        Story.when(
+          Thread.create(thread, {
+            worktreePath: `${cwd}/removed`,
+            workflowRun: {
+              environmentId: EnvironmentId.make("story"),
+              runId: "run",
+              workflow: "loop-dispatcher",
+              step: "wake/1",
+              role: "dispatcher",
+            },
+          }),
+        ),
+        Story.when(
+          Thread.send(thread, "2 runs ended", {
+            messageId: MessageId.make(agentMessageId("wake/1")),
+            createdBy: "system",
+            creationSource: "server",
+          }),
+        ),
+        Story.runs(thread, ["failed"]),
+
+        Story.when(Thread.updateMetadata(thread, { worktreePath: cwd })),
+        Story.when(Thread.continue(thread, OWNERS)),
+        Story.rejected("OrchestratorDispatchError", /can no longer be resumed/),
+        Story.when(ownerSends(thread, "How is it going?")),
+        Story.turnStarts(thread, /^(?![\s\S]*2 runs ended)[\s\S]*How is it going\?$/),
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
@@ -264,6 +320,349 @@ describe("Spec: Provider turn startup", () => {
       );
     },
   );
+
+  describe("while the provider's sign-in changes", () => {
+    /** Every provider instance's sign-in changes from the minute `from` until `until`. */
+    const changing = (from: number, until: number) =>
+      ({
+        providerInstances: {
+          getInstance: () =>
+            Effect.succeed({
+              auth: {
+                isChangingCredentials: Effect.map(
+                  Clock.currentTimeMillis,
+                  (now) =>
+                    now >= Duration.toMillis(Duration.minutes(from)) &&
+                    now < Duration.toMillis(Duration.minutes(until)),
+                ),
+              },
+            } as never),
+        },
+      }) satisfies StoryOptions;
+    const signIn = (
+      minutes: number,
+      { from = 0, ...options }: Pick<StoryOptions, "wrapProjectionStore"> & { from?: number } = {},
+    ) => Story.make({ name: "sign-in-changing", ...options, ...changing(from, minutes) });
+    const stepThread = (
+      thread: ThreadId,
+      role: "builder" | "reviewer" | "dispatcher",
+      workflow = role === "dispatcher" ? "loop-dispatcher" : "loop",
+    ) =>
+      Thread.create(thread, {
+        workflowRun: {
+          environmentId: EnvironmentId.make("story"),
+          runId: "run",
+          workflow,
+          step: "step",
+          role,
+        },
+      });
+    const sentByStep = (key: string) => ({
+      messageId: MessageId.make(agentMessageId(key)),
+      createdBy: "system" as const,
+      creationSource: "server" as const,
+    });
+
+    it.effect.each(["builder", "reviewer", "dispatcher"] as const)(
+      "a %s's turn waits for it to end, then starts once",
+      (role) => {
+        const thread = Thread.ref("waits");
+        return signIn(14)(
+          Story.when(stepThread(thread, role)),
+          Story.when(Thread.send(thread, "Go on", sentByStep("step"))),
+          Story.runs(thread, ["starting"]),
+          Story.advance("13 minutes"),
+          Story.runs(thread, ["starting"]),
+          Story.advance("1 minute"),
+          Story.turnStarts(thread, "Go on"),
+          Story.emit(Provider.turnCompleted(thread)),
+          Story.runs(thread, ["completed"]),
+        );
+      },
+    );
+
+    it.effect("fails a wake in plain words after 15 minutes, and tells its news once after", () => {
+      const thread = Thread.ref("gives-up");
+      return signIn(20)(
+        Story.when(stepThread(thread, "dispatcher")),
+        Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/1"))),
+        Story.advance("14 minutes"),
+        Story.runs(thread, ["starting"]),
+        Story.advance("1 minute"),
+        Story.runs(thread, ["failed"]),
+        Story.projection(thread, ({ runs, turnItems }) => {
+          assert.isNull(runs[0]?.startedAt);
+          const error = turnItems.findLast((item) => item.type === "error");
+          assert.equal(error?.failure.code, SIGN_IN_CHANGING_ERROR_CODE);
+          assert.equal(error?.failure.message, SIGN_IN_CHANGING_ERROR_MESSAGE);
+        }),
+
+        // The owner writes first: the wake they see unread is not told here, as it is sent again.
+        Story.advance("5 minutes"),
+        Story.when(ownerSends(thread, "How is it going?")),
+        Story.turnStarts(thread, /^(?![\s\S]*2 runs ended)[\s\S]*How is it going\?$/),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/2"))),
+        Story.turnStarts(thread, "2 runs ended"),
+      );
+    });
+
+    describe("with a second provider", () => {
+      const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+      const claudeModel = {
+        instanceId: ProviderInstanceId.make("claude"),
+        model: "claude-sonnet-4-6",
+      };
+      const twoProviders = (until: number) =>
+        Story.make({
+          name: "sign-in-changing-switch",
+          defaultModel: codexModel,
+          providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
+          ...changing(1, until),
+        });
+      const untold = (text: string) => new RegExp(`^(?![\\s\\S]*2 runs ended)[\\s\\S]*${text}$`);
+
+      it.effect("doesn't carry a wake that gave up to the provider the owner switches to", () => {
+        const thread = Thread.ref("gives-up-then-switch");
+        const switchStory = twoProviders(20);
+        const { codex, claude } = switchStory.providers;
+        return switchStory(
+          Story.when(stepThread(thread, "dispatcher")),
+          Story.when(ownerSends(thread, "Ship the parser first")),
+          Story.turnStarts(thread, "Ship the parser first", { provider: codex }),
+          Story.emit(Provider.turnCompleted(thread)),
+          Story.advance("1 minute"),
+          Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/1"))),
+          Story.advance("15 minutes"),
+          Story.runs(thread, ["completed", "failed"]),
+          Story.advance("4 minutes"),
+          Story.when(Thread.switchProvider(thread, claudeModel)),
+          Story.when(ownerSends(thread, "How is it going?")),
+          Story.turnStarts(thread, untold("Ship the parser first[\\s\\S]*How is it going\\?"), {
+            provider: claude,
+            model: claudeModel.model,
+          }),
+        );
+      });
+
+      it.effect("doesn't carry it to a message that waited behind it for another provider", () => {
+        const thread = Thread.ref("gives-up-before-queued");
+        const switchStory = twoProviders(17);
+        const { codex, claude } = switchStory.providers;
+        return switchStory(
+          Story.when(stepThread(thread, "dispatcher")),
+          Story.when(ownerSends(thread, "Ship the parser first")),
+          Story.turnStarts(thread, "Ship the parser first", { provider: codex }),
+          Story.emit(Provider.turnCompleted(thread)),
+          Story.advance("1 minute"),
+          Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/1"))),
+          Story.advance("1 minute"),
+          Story.when(ownerSends(thread, "How is it going?", { modelSelection: claudeModel })),
+          Story.runs(thread, ["completed", "starting", "queued"]),
+          Story.advance("15 minutes"),
+          Story.turnStarts(thread, untold("Ship the parser first[\\s\\S]*How is it going\\?"), {
+            provider: claude,
+            model: claudeModel.model,
+          }),
+        );
+      });
+
+      it.effect("doesn't carry it when the owner restarts a later turn on another provider", () => {
+        const thread = Thread.ref("gives-up-then-restart");
+        const switchStory = twoProviders(17);
+        const { codex, claude } = switchStory.providers;
+        return switchStory(
+          Story.when(stepThread(thread, "dispatcher")),
+          Story.when(ownerSends(thread, "Ship the parser first")),
+          Story.turnStarts(thread, "Ship the parser first", { provider: codex }),
+          Story.emit(Provider.turnCompleted(thread)),
+          Story.advance("1 minute"),
+          Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/1"))),
+          Story.advance("15 minutes"),
+          Story.runs(thread, ["completed", "failed"]),
+          Story.advance("1 minute"),
+          Story.when(ownerSends(thread, "How is it going?")),
+          Story.turnStarts(thread, untold("How is it going\\?"), { provider: codex }),
+          Story.when(
+            Thread.restart(thread, "Go on here", { modelSelection: claudeModel, ...OWNERS }),
+          ),
+          Story.turnInterrupts(thread),
+          Story.call(codex.unloadThread, { threadId: thread }),
+          Story.succeed(codex.unloadThread),
+          Story.turnStarts(thread, untold("Ship the parser first[\\s\\S]*Go on here"), {
+            provider: claude,
+            model: claudeModel.model,
+          }),
+        );
+      });
+
+      it.effect(
+        "still carries the earlier talk when the wake that gave up was the first after a switch",
+        () => {
+          const thread = Thread.ref("switch-then-gives-up");
+          const switchStory = twoProviders(20);
+          const { codex, claude } = switchStory.providers;
+          return switchStory(
+            Story.when(stepThread(thread, "dispatcher")),
+            Story.when(ownerSends(thread, "Ship the parser first")),
+            Story.turnStarts(thread, "Ship the parser first", { provider: codex }),
+            Story.emit(Provider.turnCompleted(thread)),
+            Story.advance("1 minute"),
+            Story.when(Thread.switchProvider(thread, claudeModel)),
+            Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/1"))),
+            // After a switch the start, and so its wait, begins only once the clock moves.
+            Story.advance("1 minute"),
+            Story.runs(thread, ["completed", "starting"]),
+            Story.advance("15 minutes"),
+            Story.runs(thread, ["completed", "failed"]),
+            Story.advance("3 minutes"),
+            Story.when(ownerSends(thread, "How is it going?")),
+            Story.turnStarts(thread, untold("Ship the parser first[\\s\\S]*How is it going\\?"), {
+              provider: claude,
+              model: claudeModel.model,
+            }),
+          );
+        },
+      );
+    });
+
+    it.effect("still carries a wake that failed before runs said it is sent again", () => {
+      const thread = Thread.ref("failed-before");
+      return signIn(20, {
+        wrapProjectionStore: (store) => ({
+          ...store,
+          getTurnStartContext: (...input) =>
+            Effect.map(store.getTurnStartContext(...input), (context) => ({
+              ...context,
+              runs: context.runs.map(({ promptNeverSent: _, ...run }) => run),
+            })),
+        }),
+      })(
+        Story.when(stepThread(thread, "dispatcher")),
+        Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/1"))),
+        Story.advance("20 minutes"),
+        Story.runs(thread, ["failed"]),
+        Story.when(ownerSends(thread, "How is it going?")),
+        Story.turnStarts(thread, /2 runs ended[\s\S]*How is it going\?$/),
+      );
+    });
+
+    it.effect(
+      "still carries a message of another workflow's step with the dispatcher's role",
+      () => {
+        const thread = Thread.ref("other-workflow");
+        return signIn(20)(
+          Story.when(stepThread(thread, "dispatcher", "weekly-notes")),
+          Story.when(Thread.send(thread, "Sum up the week", sentByStep("sum-up"))),
+          Story.advance("15 minutes"),
+          Story.runs(thread, ["failed"]),
+          Story.advance("5 minutes"),
+          Story.when(Thread.send(thread, "How is it going?")),
+          Story.turnStarts(thread, /Sum up the week[\s\S]*How is it going\?$/),
+        );
+      },
+    );
+
+    it.effect("marks a wake a server restart cut while it waited, and doesn't carry it", () => {
+      const thread = Thread.ref("restart-waiting");
+      return signIn(5)(
+        Story.when(stepThread(thread, "dispatcher")),
+        Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/1"))),
+        Story.advance("1 minute"),
+        Story.reconcile("startup", { abortInFlightCalls: true }),
+        Story.runs(thread, ["cancelled"]),
+        Story.projection(thread, ({ runs }) => assert.isTrue(runs[0]?.promptNeverSent)),
+        Story.advance("5 minutes"),
+        Story.when(ownerSends(thread, "How is it going?")),
+        Story.turnStarts(thread, /^(?![\s\S]*2 runs ended)[\s\S]*How is it going\?$/),
+      );
+    });
+
+    it.effect("gives up once on a turn that a server restart continues into the wait", () => {
+      const thread = Thread.ref("continued-into-wait");
+      return Story.make({
+        name: "sign-in-changing-continued",
+        continueThreadsAfterServerUpdate: true,
+        ...changing(1, 120),
+      })(
+        Story.when(stepThread(thread, "builder")),
+        Story.when(Thread.send(thread, "Build it", sentByStep("build"))),
+        Story.turnStarts(thread, "Build it"),
+        Story.advance("1 minute"),
+        Story.reconcile("startup"),
+        Story.runs(thread, ["cancelled", "starting"]),
+        Story.advance("15 minutes"),
+        Story.runs(thread, ["cancelled", "failed"]),
+        // A continuation that failed to start is otherwise tried again after a minute.
+        Story.advance("2 minutes"),
+        Story.runs(thread, ["cancelled", "failed"]),
+      );
+    });
+
+    it.effect("still carries an owner's message whose own turn gave up into their next", () => {
+      const thread = Thread.ref("owner-gives-up");
+      return signIn(20)(
+        Story.when(stepThread(thread, "dispatcher")),
+        Story.when(ownerSends(thread, "Ship the parser first")),
+        Story.advance("15 minutes"),
+        Story.runs(thread, ["failed"]),
+        Story.advance("5 minutes"),
+        Story.when(ownerSends(thread, "Did you see that?")),
+        Story.turnStarts(thread, /Ship the parser first[\s\S]*Did you see that\?$/),
+      );
+    });
+
+    it.effect("keeps the owner's message behind a wake that waits, and starts both", () => {
+      const thread = Thread.ref("owner-writes-meanwhile");
+      return signIn(5)(
+        Story.when(stepThread(thread, "dispatcher")),
+        Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/1"))),
+        Story.advance("1 minute"),
+        Story.when(ownerSends(thread, "How is it going?")),
+        Story.runs(thread, ["starting", "queued"]),
+        Story.advance("4 minutes"),
+        Story.turnStarts(thread, "2 runs ended"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(thread, "How is it going?"),
+      );
+    });
+
+    it.effect("doesn't call a wake unsent whose turn the owner restarted into the wait", () => {
+      const thread = Thread.ref("restarted-into-wait");
+      return signIn(30, { from: 1 })(
+        Story.when(stepThread(thread, "dispatcher")),
+        Story.when(Thread.send(thread, "2 runs ended", sentByStep("wake/1"))),
+        Story.turnStarts(thread, "2 runs ended"),
+        Story.advance("1 minute"),
+        Story.when(Thread.restart(thread, "Look at the parser first", OWNERS)),
+        Story.turnInterrupts(thread),
+        Story.advance("15 minutes"),
+        Story.runs(thread, ["failed"]),
+        Story.projection(thread, ({ runs }) => {
+          assert.isNotNull(runs[0]?.startedAt);
+          assert.isUndefined(runs[0]?.promptNeverSent);
+        }),
+      );
+    });
+
+    it.effect("a turn stopped while it waits never starts", () => {
+      const thread = Thread.ref("stopped-waiting");
+      return signIn(40)(
+        Story.when(stepThread(thread, "reviewer")),
+        Story.when(Thread.send(thread, "Review it", sentByStep("review"))),
+        Story.advance("10 minutes"),
+        Story.when(Thread.interrupt(thread)),
+        Story.runs(thread, ["interrupted"]),
+        Story.projection(thread, ({ runs }) => assert.isUndefined(runs[0]?.promptNeverSent)),
+        // The stop ended the wait too: a turn sent now waits its own 15 minutes at once, not after
+        // the 5 the stopped one had left. A call to the provider would fail the story.
+        Story.when(Thread.send(thread, "Review it again", sentByStep("review/again"))),
+        Story.advance("5 minutes"),
+        Story.advance("10 minutes"),
+        Story.runs(thread, ["interrupted", "failed"]),
+      );
+    });
+  });
 
   it.effect("retries session-open failures across backoff delays before failing the run", () => {
     const scripted = Story.make({

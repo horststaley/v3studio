@@ -43,7 +43,10 @@ import {
 import { noteReference } from "./runReferences.ts";
 import { type IssueAddress, linkedPullRequestReferences, WorkflowForge } from "./WorkflowForge.ts";
 import { withoutRoutineSpans } from "@t3tools/shared/observability";
-import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
+import {
+  isProviderNativeSubagentThread,
+  SIGN_IN_CHANGING_ERROR_CODE,
+} from "@t3tools/contracts/orchestrationV2";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { outputRequestProblem } from "../orchestration-v2/runOutput.ts";
 
@@ -271,11 +274,22 @@ const make = Effect.gen(function* () {
                 createdBy: "system",
                 creationSource: "server",
               })
-              .pipe(Effect.mapError(failed("Could not send to the thread")));
+              .pipe(
+                Effect.mapError(failed("Could not send to the thread")),
+                Effect.flatMap(({ run }) =>
+                  run === null
+                    ? Effect.fail(
+                        new WorkflowAgentError({
+                          reason: `Thread ${input.thread} started no turn for the step's message.`,
+                        }),
+                      )
+                    : Effect.succeed(run),
+                ),
+              );
           }),
         );
         yield* showIssue(input.issue, threadId);
-        return { threadId, turnId: sent.run.id };
+        return { threadId, turnId: sent.id };
       }
 
       if (input.project === undefined) {
@@ -409,6 +423,9 @@ const make = Effect.gen(function* () {
         if (run.status !== "completed") {
           // Interrupted or cancelled is someone stopping it; the rest is the turn dying.
           const ending = run.status === "failed" ? ("failed" as const) : ("stopped" as const);
+          // The wait follows a continuation of the step's turn, whose own message says nothing of it.
+          const unread =
+            run.promptNeverSent === true && run.id === turn.turnId ? { neverStarted: true } : {};
           const records = yield* threads
             .getThreadRecords(threadId, ["turnItems"], {
               turnItemRunId: run.id,
@@ -418,17 +435,24 @@ const make = Effect.gen(function* () {
           if (Result.isFailure(records)) {
             // A stopped turn only needs the detail for display. A failed turn needs it to decide
             // whether to start another turn.
-            if (ending === "stopped") return { ending, detail: run.status, reply: "" };
-            return { ending: "unreadable" as const, detail: records.failure.reason, reply: "" };
+            if (ending === "stopped") return { ending, detail: run.status, reply: "", ...unread };
+            return {
+              ending: "unreadable" as const,
+              detail: records.failure.reason,
+              reply: "",
+              ...unread,
+            };
           }
           const items = records.success.turnItems;
-          const error = items.findLast((item) => item.type === "error")?.failure.message;
+          const failure = items.findLast((item) => item.type === "error")?.failure;
           const limited = latestRootProviderFailure(run, items)?.class === "usage_limit";
           return {
             ending,
-            detail: error ? `${run.status}: ${error}` : run.status,
+            detail: failure?.message ? `${run.status}: ${failure.message}` : run.status,
             reply: "",
             ...(limited ? { usageLimited: true } : {}),
+            ...(failure?.code === SIGN_IN_CHANGING_ERROR_CODE ? { signInChanging: true } : {}),
+            ...unread,
           };
         }
         const records = yield* threads

@@ -67,8 +67,10 @@ const AttachmentSendTool = Tool.make("t3_thread_send_attachments", {
   success: Schema.Struct({
     threadId: ThreadId,
     messageId: MessageId,
-    runId: RunId,
+    /** Absent for a message a project's dispatcher reads when it next wakes: `next` says so. */
+    runId: Schema.optional(RunId),
     status: OrchestrationV2RunStatus,
+    next: Schema.optional(Schema.String),
   }),
 })
   .annotate(Tool.Destructive, true)

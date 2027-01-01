@@ -11,6 +11,7 @@ import {
   knownLimits,
   lasting,
   picturesOutcome,
+  unlistedDevice,
 } from "../lib/words.ts";
 
 const BEFORE = "a".repeat(40);
@@ -235,6 +236,27 @@ describe("the gate's outcome", () => {
       points: ["The rule says: merging needs the owner"],
     });
     expect(JSON.stringify(outcome)).not.toContain("acme.cedar");
+  });
+
+  it("says so when all that stops it is the device the owner answered on, and names no session", () => {
+    const unlisted = {
+      ...gate([
+        holds.head,
+        holds.checks,
+        holds.reviews,
+        'merge: refused, question "merge/x" was answered from session "new-browser"',
+      ]),
+      unlisted: true as const,
+    };
+    const why = "your answer came from a device V3 Studio doesn't take merges from";
+    expect(gateOutcome(true, 2)(unlisted)).toBe(`Not merged: ${why}`);
+    expect(gateRefusal(unlisted)).toBe(why);
+    expect(unlistedDevice(undefined)).toBe(
+      "Your answer came from a device V3 Studio doesn't take merges from. Answer on one it knows, such as your iPhone.",
+    );
+    expect(unlistedDevice("Chrome on a Mac")).toBe(
+      "Your answer came from “Chrome on a Mac”, a device V3 Studio doesn't take merges from. Answer on one it knows, such as your iPhone.",
+    );
   });
 
   it("says why it refused for the question to gate again, with no policy name or commit", () => {

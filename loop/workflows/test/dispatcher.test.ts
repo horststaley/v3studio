@@ -6,6 +6,7 @@ import { issueReference } from "../../../apps/server/src/workflows/runReferences
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import * as server from "../../../apps/server/src/orchestration-v2/dispatcherReply.ts";
 import "./globals.ts";
+import { BOX_RULES } from "../lib/briefs.ts";
 import { dispatcherWatched } from "../lib/keys.ts";
 import { NOTHING_TO_DO, queueOnce, WHEN_TO_WRITE, type Watched } from "../lib/wakes.ts";
 import { wakes, world } from "./dispatcher-harness.ts";
@@ -396,6 +397,7 @@ describe("a project's dispatcher", () => {
     expect(w.turns).toHaveLength(2);
     for (const { prompt } of w.turns) expect(prompt).toContain(WHEN_TO_WRITE);
     expect(w.turns[0]?.prompt).toContain("Set yourself no wake-up to look whether");
+    expect(w.turns[0]?.prompt.split(BOX_RULES)).toHaveLength(2);
     // The thread shows the owner one line of each, none of it those words.
     expect(w.turns.map((turn) => turn.headline)).toEqual([
       "The dispatcher's instructions",
@@ -812,6 +814,75 @@ describe("a project's dispatcher", () => {
     const told = w.turns.filter((turn) => turn.prompt.includes("GEN-1720"));
     expect(told.map((turn) => [turn.step, turn.thread])).toEqual([["wake/1/0", "thread-1"]]);
     expect(told[0]?.runId).not.toBe(w.turns[0]?.runId);
+  });
+
+  it("tells the news of a wake whose turn never started at the next try, once", async () => {
+    const neverStarted = new Set(["wake/2/0"]);
+    const w = world({ runs: 1, wakes: 6 }, { neverStarted });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+            yield* w.ticket("end", "GEN-1730 Round the totals");
+            yield* w.watch;
+            const resting = yield* w.restsAt("sleep wake/2/rest");
+            yield* workflows.cancel(resting.runId, "Stands in for the hour's rest ending");
+          }),
+        );
+        yield* w.serve(
+          Effect.gen(function* () {
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+            yield* w.ticket("end", "GEN-1731 Sort the totals");
+            neverStarted.clear();
+            yield* w.watch;
+            yield* w.restsAt("events/3");
+          }),
+        );
+      }),
+    );
+    // The turn that never started, then the next run's first wake in the same thread, and no more.
+    const told = w.turns.filter((turn) => turn.prompt.includes("GEN-1730"));
+    expect(told.map((turn) => [turn.step, turn.thread])).toEqual([
+      ["wake/2/0", "thread-1"],
+      ["wake/1/0", "thread-1"],
+    ]);
+    // The engine tried it once: the turn had waited as long as it may.
+    expect(w.starts.filter((step) => step === "wake/2/0")).toHaveLength(2);
+  });
+
+  it("keeps a thread whose brief's turn never started, and briefs it in the next run", async () => {
+    const neverStarted = new Set(["thread"]);
+    const w = world({ runs: 1, wakes: 6 }, { neverStarted });
+    await w.run(
+      Effect.gen(function* () {
+        yield* w.migrate;
+        yield* w.serve(
+          Effect.gen(function* () {
+            const workflows = yield* Workflows.Workflows;
+            yield* w.watch;
+            const resting = yield* w.restsAt("sleep thread/rest");
+            yield* workflows.cancel(resting.runId, "Stands in for the hour's rest ending");
+          }),
+        );
+        neverStarted.clear();
+        yield* w.serve(
+          Effect.gen(function* () {
+            yield* w.watch;
+            yield* w.restsAt("events/2");
+          }),
+        );
+      }),
+    );
+    expect(w.turns.map((turn) => [turn.step, turn.thread])).toEqual([
+      ["thread", undefined],
+      ["thread", "thread-1"],
+      ["wake/1/0", "thread-1"],
+    ]);
   });
 
   it("starts again a run cancelled by hand once the settings are saved, in the same thread", async () => {

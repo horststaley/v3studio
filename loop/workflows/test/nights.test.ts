@@ -810,6 +810,8 @@ describe("reading Aristotle's nights", () => {
               const broke = { budget_failure_reason_name: "OUT_OF_CREDITS" };
               yield* s.night(2, { how: 3, found: [], ended: "OUT_OF_BUDGET", task: broke });
               yield* s.night(9, { how: 3, found: [], ended: "PAUSED" });
+              const spent = { output_summary: "Aristotle paused: monthly credit budget reached." };
+              yield* s.night(11, { how: 3, found: [], ended: "PAUSED", task: spent });
               const busy = { budget_failure_reason_name: "TRIAL_CREDIT_CONCURRENCY_LIMIT" };
               yield* s.night(10, { how: 3, found: [], ended: "OUT_OF_BUDGET", task: busy });
               yield* s.night(3, { how: 6 });
@@ -832,6 +834,7 @@ describe("reading Aristotle's nights", () => {
                   "Changed code: not checked, as it didn't finish (exit code 6)",
                   "Changed code: not checked, as it ran out of time",
                   "Changed code: not checked, as its run is paused on Aristotle until you resume or cancel it",
+                  "Changed code: not checked, as its run on Aristotle used up what it may use",
                 ]
                   .map((why) => `stopped: The night didn't finish. ${why}`)
                   .toSpliced(

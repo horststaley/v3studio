@@ -120,6 +120,8 @@ const KEPT: ReadonlyArray<readonly [RegExp, string]> = [
   [/^events\/\d+$/, "Waiting for news"],
   [/^batch\/\d+$/, "Gathering the news"],
   [/\/news$/, "Leaving out questions it has advised on"],
+  [/\/sends$/, "Noting that its message goes out"],
+  [/\/unsent$/, "Noting that its message didn't go out"],
   [/(^|\/)sent(\/\d+)?$/, "Counting the message sent"],
   [/(^|\/)still(\/\d+)?$/, "Checking that it is still on"],
   [/\/clock$/, "Counting the last hour's messages"],

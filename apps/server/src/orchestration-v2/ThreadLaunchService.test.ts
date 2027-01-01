@@ -488,8 +488,8 @@ it.live("a run asked for a result stores what its agent submits once it fits the
         creationSource: "mcp",
       });
       assert.equal(next.delivery, "queued");
-      assert.deepStrictEqual(next.run.outputSchema, outputSchema);
-      assert.isUndefined(next.run.output);
+      assert.deepStrictEqual(next.run!.outputSchema, outputSchema);
+      assert.isUndefined(next.run!.output);
 
       const unusable = yield* threads
         .sendToThread({

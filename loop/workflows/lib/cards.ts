@@ -3,6 +3,7 @@
 // its exact format, so explanations go in the title and the choices, never the body. An answer
 // counts only with the asking it answers, which the server stamps on it.
 
+import type { Pause } from "./aristotle.ts";
 import { spelled, written } from "./briefs.ts";
 import { type Differs, type Purpose, startOf } from "./proof.ts";
 
@@ -16,11 +17,13 @@ export const ASKS = {
   prove: "Prove part of a pull request",
   proofQuestion: "Answer Aristotle",
   proofLate: "Proof still running",
+  proofPaused: "Proof paused",
   proofLost: "Proof not found",
 } as const;
 
-/** The name the warden reads a run's merge question for `head` under. */
-export const mergeQuestion = (head: string) => `merge/${head}`;
+/** The name of the run's `asking`th merge question for `head`: the warden reads the newest. */
+export const mergeQuestion = (head: string, asking = 1) =>
+  asking === 1 ? `merge/${head}` : `merge/${head}/${asking}`;
 
 // The web app renders a body as Markdown and an older phone app drops `**`, `__` and backticks, so
 // the warden takes a merge body only of these, with `_` only between two letters or digits.
@@ -54,6 +57,7 @@ type Given = Option.Option<{
   readonly choice: string;
   readonly reason?: string;
   readonly asking?: string;
+  readonly answeredBy?: string;
   readonly answeredBySession?: string;
   readonly answeredAt?: string;
 }>;
@@ -74,6 +78,12 @@ const ownWords = (answer: Given): OwnWords | undefined => {
   return typeof session === "string" && session !== "" && reason !== undefined
     ? { text: reason.trim(), at }
     : undefined;
+};
+
+/** What V3 Studio calls the device an answer came from, cut short, if it says. */
+const deviceOf = (answer: Given) => {
+  const label = Option.isNone(answer) ? undefined : answer.value.answeredBy?.trim();
+  return label === undefined || label === "" ? undefined : cut(label, 60);
 };
 
 /** The answer's choice, or undefined when no one answered or the answer names no asking. */
@@ -201,7 +211,8 @@ const SEND_BACK = "Send it back";
 
 /** What the owner said to a merge question. */
 export type MergeSaid =
-  | "merge"
+  /** `device` is what V3 Studio calls the one it was answered on. */
+  | { readonly merge: true; readonly device: string | undefined }
   | "hold"
   /** Sent back, but from no app the owner signed in to: it doesn't count. */
   | "unsigned"
@@ -220,6 +231,8 @@ export const merge = (
     readonly pr: string;
     readonly base: string;
     readonly head: string;
+    /** Which asking about `head` this is, from 1. */
+    readonly asking: number;
     readonly ticket: string;
     readonly why: string;
     /** More on what was approved, which the title, cut short, could lose. */
@@ -234,7 +247,7 @@ export const merge = (
   if (body === undefined) return Effect.succeed<MergeSaid>("unaskable");
   const words = mergeWords(asked);
   return Effect.map(
-    T3.ask(mergeQuestion(asked.head), {
+    T3.ask(mergeQuestion(asked.head, asked.asking), {
       kind: "merge",
       ...(label === undefined ? {} : { label }),
       title: words.title,
@@ -260,7 +273,7 @@ export const merge = (
     }),
     (answer): MergeSaid => {
       const choice = chosen(answer);
-      if (choice === "Merge") return "merge";
+      if (choice === "Merge") return { merge: true, device: deviceOf(answer) };
       if (choice !== SEND_BACK) return "hold";
       const sentBack = ownWords(answer);
       return sentBack === undefined ? "unsigned" : { sentBack };
@@ -425,6 +438,8 @@ export const prove = (
     /** For a project the settings name: what it holds that differs, and its page. */
     readonly differs?: Unsure | undefined;
     readonly url?: string | null | undefined;
+    /** Aristotle says there are no credits left. */
+    readonly broke?: boolean | undefined;
     readonly timeout: Duration.Input;
   },
   label?: AskLabel,
@@ -457,6 +472,12 @@ export const prove = (
         ...(asked.pr === undefined ? {} : { pr: asked.pr }),
         head: asked.head,
         body: [
+          ...(asked.broke === true
+            ? [
+                "Your organization has no Aristotle credits left, so Aristotle may refuse this or pause it until you add some.",
+                "",
+              ]
+            : []),
           `To ${spec ? "check" : "prove"}, in ${paths(asked.files)}:`,
           written(bullets(asked.properties)),
           ...(asked.context.length === 0
@@ -641,6 +662,96 @@ export const proofLate = (
     }),
     (answer) => chosen(answer) === "Wait on",
   );
+
+/** Why a proof is paused, as its card's title says it, and then its body. */
+const PAUSED: Readonly<Record<NonNullable<Pause>, readonly [string, string]>> = {
+  credits: [": the credits were used up", "Your organization's Aristotle credits were used up."],
+  budget: [
+    ": your monthly credits are used up",
+    "You reached your monthly budget of Aristotle credits. An admin of your organization can raise it, or you get a new budget next month.",
+  ],
+  "check-in": [
+    " at a credit check-in",
+    "It stopped at a credit check-in, where Aristotle asks you before it uses more credits.",
+  ],
+};
+const WAIT = "Go on waiting";
+
+/**
+ * Aristotle paused the proof, which only the owner can continue, on its page: `wait` for that, or go
+ * on `without` what is still open. Undefined when no one answered, or the card was taken back.
+ */
+export const proofPaused = (
+  name: string,
+  asked: {
+    readonly purpose: Purpose;
+    readonly ticket: string;
+    readonly why: Pause;
+    /** Whether there are credits now, if Aristotle said and they can be what it waits for. */
+    readonly credits: "some" | "none" | null;
+    /** How far it got, or null when that couldn't be read. */
+    readonly far: string | null;
+    readonly url: string | null;
+    readonly timeout: Duration.Input;
+  },
+  label?: AskLabel,
+) => {
+  const noun = NOUN[asked.purpose];
+  const [short, why] =
+    asked.why === null ? ["", "Aristotle doesn't say why it paused."] : PAUSED[asked.why];
+  const said = (answer: Given) => {
+    const choice = chosen(answer);
+    return choice === undefined ? undefined : choice === WAIT ? "wait" : "without";
+  };
+  const how =
+    asked.why === "budget"
+      ? "continue it on Aristotle's page once you have budget again"
+      : asked.credits === "some"
+        ? "continue it on Aristotle's page: there are credits now"
+        : "add credits if needed, then continue it on Aristotle's page";
+  return Effect.map(
+    T3.ask(name, {
+      kind: "proofPaused",
+      label: {
+        ...label,
+        outcome: (answer) => {
+          const choice = said(answer);
+          return choice === undefined
+            ? undefined
+            : choice === "wait"
+              ? `Waiting for the ${noun}, which goes on once you continue it on Aristotle`
+              : `Went on without the rest of the ${noun}`;
+        },
+      },
+      title: cut(`Aristotle paused ${asked.ticket}'s ${noun}${short}. Go on waiting for it?`, 200),
+      choices: [
+        {
+          value: WAIT,
+          description:
+            "Wait for as long as it stays paused. To give up later, cancel the run on Aristotle's page.",
+        },
+        {
+          value: "Go on without the rest",
+          // The apps cut it after two lines, some 110 characters.
+          description: `Go on to the ${NEXT[asked.purpose]} ${asked.far === null ? "without" : "with"} what it found. Continuing the run later uses credits, but its result isn't read.`,
+        },
+      ],
+      data: {
+        ticket: asked.ticket,
+        body: [
+          `${why} Aristotle keeps what it did.`,
+          "",
+          asked.far ?? "How far it got couldn't be read.",
+          "",
+          `To let it finish, ${how}. This card goes away once it works again.`,
+        ].join("\n"),
+      },
+      ...(asked.url === null ? {} : { links: [{ label: "The run on Aristotle", url: asked.url }] }),
+      timeout: asked.timeout,
+    }),
+    said,
+  );
+};
 
 /** A proof's start may have gone through, but Aristotle doesn't show it: true to send it again. */
 export const proofLost = (
