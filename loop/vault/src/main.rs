@@ -1,7 +1,9 @@
 //! `loop-vault`: the service, and the three commands its setup.sh runs.
 
+use std::fs::File;
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::fd::AsFd;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -25,7 +27,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let done = match args.as_slice() {
-        ["key"] => print(&Identity::generate().to_string()),
+        ["key"] => output().and_then(|out| print(out, &Identity::generate().to_string())),
         ["make", "--store", path] => make(Path::new(path)),
         ["restore", "--store", path] => restore(Path::new(path)),
         [
@@ -45,7 +47,7 @@ fn main() -> ExitCode {
     match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
-            eprintln!("loop-vault: {why}");
+            say(&why);
             ExitCode::FAILURE
         }
     }
@@ -59,22 +61,39 @@ fn server_key() -> Result<Identity, String> {
     key.map_err(|_| format!("{} holds no key", path.display()))
 }
 
-fn print(key: &SecretString) -> Result<(), String> {
-    let mut out = io::stdout();
-    writeln!(out, "{}", key.expose_secret())
-        .and_then(|()| out.flush())
+/// Standard output, if a key written there can be seen. Rust opens /dev/null in place of a closed one,
+/// and its own `stdout` takes a write to one that can't be written to for done.
+fn output() -> Result<File, String> {
+    // Device 1:3, on every Linux.
+    const DEV_NULL: u64 = 0x103;
+    let open = || {
+        let mut out = File::from(io::stdout().as_fd().try_clone_to_owned()?);
+        let _ = out.write(&[])?;
+        let meta = out.metadata()?;
+        if meta.file_type().is_char_device() && meta.rdev() == DEV_NULL {
+            return Err(io::Error::other("it is closed, or /dev/null"));
+        }
+        Ok(out)
+    };
+    open().map_err(|e| format!("no one would see the key on standard output: {e}"))
+}
+
+fn print(mut out: File, key: &SecretString) -> Result<(), String> {
+    out.write_all(format!("{}\n", key.expose_secret()).as_bytes())
         .map_err(|e| format!("printing the key: {e}"))
 }
 
 fn make(path: &Path) -> Result<(), String> {
+    let out = output()?;
     let (recovery, saved) = store::make(path, &server_key()?.to_public())?;
-    warn(saved);
-    print(&recovery).map_err(|why| {
+    print(out, &recovery).map_err(|why| {
         format!(
             "{why}: no one saw the new store's recovery key. Remove {} and make it again",
             path.display()
         )
-    })
+    })?;
+    warn(saved);
+    Ok(())
 }
 
 fn restore(path: &Path) -> Result<(), String> {
@@ -97,8 +116,13 @@ fn restore(path: &Path) -> Result<(), String> {
 
 fn warn(saved: Saved) {
     if saved == Saved::Unsure {
-        eprintln!("loop-vault: unsure: the store is in place, but the disk didn't confirm it");
+        say("unsure: the store is in place, but the disk didn't confirm it");
     }
+}
+
+/// Unlike eprintln, no panic if standard error can't be written to: what was done is done.
+fn say(line: &str) {
+    let _ = writeln!(io::stderr(), "loop-vault: {line}");
 }
 
 fn run(socket: &Path, store: PathBuf, warden: PathBuf) -> Result<(), String> {
@@ -119,6 +143,6 @@ fn run(socket: &Path, store: PathBuf, warden: PathBuf) -> Result<(), String> {
     let listener = UnixListener::bind(socket).map_err(at)?;
     // Its folder lets in the store's group alone.
     fs::set_permissions(socket, fs::Permissions::from_mode(0o660)).map_err(at)?;
-    serve(&listener, vault);
+    serve(listener.incoming(), vault);
     Ok(())
 }

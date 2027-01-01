@@ -525,6 +525,41 @@ describe("taking turns in one Aristotle project", () => {
     },
   );
 
+  it("keeps a proof's turn while Aristotle has it paused", async () => {
+    const ended = await runTicket(
+      scenario({
+        beside: second,
+        script: [
+          {
+            ...proved("first_in_bounds"),
+            pauses: [
+              {
+                looks: 8,
+                summary: "Aristotle paused at a credit check-in after using 500 credits.",
+                properties: [],
+              },
+            ],
+          },
+          proved("second_in_bounds"),
+        ],
+        agent: ofSecond,
+        answer: (name) => (/\/paused\/\d+$/.test(name) ? "Go on waiting" : undefined),
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.second?.run.status).toBe("completed");
+    expect(ended.world.answered.filter(({ name }) => /\/paused\//.test(name))).toHaveLength(1);
+    // The second send came only after the looks that found the first paused, and its end.
+    const calls = ended.world.aristotle()!.calls;
+    const [one, two] = calls.flatMap(([command], at) =>
+      command === "continue" && !calls[at]!.includes("--dry-run") ? [at] : [],
+    );
+    const looks = calls.slice(one! + 1, two).filter(([command]) => command === "show");
+    expect(looks.length).toBeGreaterThan(8);
+    expect(comments(ended.world, 7)).toHaveLength(1);
+    expect(comments(ended.world, 8)).toHaveLength(1);
+  });
+
   describe("when the one whose turn it is pauses, and the other takes it", () => {
     const overtaking = async (over: Parameters<typeof scenario>[0]) => {
       const ended = await runTicket(scenario({ beside: second, agent: ofSecond, ...over }));

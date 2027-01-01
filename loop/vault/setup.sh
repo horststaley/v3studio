@@ -15,7 +15,10 @@ WARDEN=loop-warden
 BIN=/usr/local/bin/loop-vault
 KEYS=/etc/loop-vault
 KEY=$KEYS/server-key.cred
+# The key of a store that was made here, until its recovery key has been shown.
+UNSEEN=$KEYS/server-key.unseen.cred
 STORE=/var/lib/loop-vault/logins.age
+LOCK=/run/loop-vault-setup.lock
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 built=$here/target/release/loop-vault
@@ -78,6 +81,23 @@ new_key() {
   run chmod 0600 "$1"
 }
 
+# Before a file goes back, sets aside what would be wrong beside it: the sign that the store was never
+# started, and a key that doesn't open here. That and the key in $1 are on the disk before the store is,
+# so that neither a kill nor a power cut leaves the wrong one there.
+set_aside() {
+  run rm -f "$UNSEEN.old" "$KEY.old"
+  [[ ! -e $UNSEEN ]] || run mv -f "$UNSEEN" "$UNSEEN.old"
+  [[ $1 == "$KEY" || ! -e $KEY ]] || run mv -f "$KEY" "$KEY.old"
+  run sync "$1" "$KEYS"
+}
+# The file was refused, so the store is as it was. That is on the disk too, so that a power cut doesn't
+# bring the names from before back. A disk that fails here doesn't keep the service from its start.
+put_back() {
+  [[ ! -e $UNSEEN.old ]] || mv -f "$UNSEEN.old" "$UNSEEN"
+  [[ ! -e $KEY.old ]] || mv -f "$KEY.old" "$KEY"
+  sync "$KEYS" || true
+}
+
 if ((!dry)); then
   [[ $EUID -eq 0 ]] || die "run it with sudo (or --dry-run to see the commands)"
   id -u "$owner" >/dev/null 2>&1 || die "no user $owner"
@@ -85,6 +105,12 @@ if ((!dry)); then
   command -v systemd-creds >/dev/null || die "this needs systemd 250 or newer, for systemd-creds"
   [[ -x $built ]] || die "build $built first (README.md, \"Setup\")"
   [[ -z $backup || -f $backup ]] || die "no file $backup"
+  # Two runs at once would seal two keys, and a store opens with one of them. Only root may read the
+  # file, as whoever reads it can hold its lock.
+  (umask 077 && : >>"$LOCK")
+  exec 9<"$LOCK"
+  flock --nonblock 9 ||
+    die "another run of this setup is still going. This one changed nothing. Wait until that one ends, then run this again."
 fi
 
 make=0
@@ -92,8 +118,30 @@ if [[ -n $backup ]]; then
   :
 elif ((dry)) || [[ ! -e $STORE ]]; then
   make=1
+elif [[ ! -e $KEY && -e $UNSEEN ]]; then
+  die "stopped. This run changed nothing.
+
+An earlier run made the store, but was cut short. It may never have shown the recovery key, and
+nothing can show that key again. The store was never started, so no login is in it. Make a new one:
+
+  1. Move the old store away:
+     sudo mv $STORE $STORE.unseen
+  2. Run this setup again. Write down the recovery key it shows: no earlier one opens the new store.
+"
 elif [[ ! -e $KEY ]]; then
-  die "$STORE is there, but not the key that opens it, $KEY: put a downloaded file back with --restore"
+  die "stopped. This run changed nothing.
+
+The store is there, $STORE,
+but not this machine's key to it, $KEY.
+
+If you have the recovery key, open the store with it. If it's refused, check the key and try again:
+     sudo $0 --restore $STORE $owner
+
+Only if you don't have the key, make a new store. No one can read the old one's logins without it:
+  1. Move the old store away. Keep it, in case you find the key:
+     sudo mv $STORE $STORE.unopened
+  2. Run this setup again, and write down the recovery key it shows.
+"
 fi
 # The recovery key goes to and from the terminal alone, never through a pipe or a log.
 if ((!dry && make)) || [[ $dry == 0 && -n $backup ]]; then
@@ -127,6 +175,7 @@ if [[ -n $backup ]]; then
   fi
   if ((dry)); then
     run systemctl stop loop-vault
+    set_aside "$key"
     vault "$key" restore --store "$STORE"
   else
     printf '%s takes the place of every login the store holds now.\nIts recovery key: ' "$backup" >&3
@@ -135,34 +184,44 @@ if [[ -n $backup ]]; then
     # Stopped, so no change of its own is written over the file that goes back.
     active=$(systemctl is-active loop-vault || true)
     systemctl stop loop-vault
+    set_aside "$key"
     if ! { printf '%s\n' "$recovery" && cat -- "$backup"; } | vault "$key" restore --store "$STORE"; then
+      put_back
       [[ $active != active ]] || systemctl start loop-vault
-      die "$backup wasn't put back"
+      die "$backup wasn't put back: the line above says why. The store is as it was. Put that right and run this again. If the key doesn't open the file, check that you typed all of it."
     fi
     unset recovery
   fi
   [[ $key == "$KEY" ]] || run mv -f "$key" "$KEY"
+  run sync "$KEY" "$KEYS"
+  run rm -f "$UNSEEN.old" "$KEY.old"
 elif ((make)); then
-  # A key without a store opens nothing yet, so a setup cut short here starts over.
-  run rm -f "$KEY.new"
-  new_key "$KEY.new"
-  run mv -f "$KEY.new" "$KEY"
+  # A key without a store opens nothing yet, so a setup cut short here starts over. Cut short once the
+  # store is there, the key still has its first name, and the next run says what to do.
+  run rm -f "$KEY" "$KEY.new" "$KEY.old" "$UNSEEN" "$UNSEEN.old"
+  new_key "$UNSEEN"
+  # On the disk before the store is, so that a power cut doesn't leave the store with an older key.
+  run sync "$UNSEEN" "$KEYS"
   if ((dry)); then
-    vault "$KEY" make --store "$STORE"
+    vault "$UNSEEN" make --store "$STORE"
   else
-    recovery=$(vault "$KEY" make --store "$STORE" </dev/null) || die "the store wasn't made"
+    recovery=$(vault "$UNSEEN" make --store "$STORE" </dev/null) ||
+      die "there is no new store that can be used. The line above says why. Once that is put right, run this again."
     cat >&3 <<END
 
 The store's recovery key, shown this once:
 
   $recovery
 
-Keep it somewhere other than this machine. With it and a file downloaded from the Logins page,
-the logins can be put back if this machine is lost. Without it they can't.
+Write it down now, somewhere other than this machine: the setup isn't done until you have. With it
+and a file downloaded from the Logins page, the logins can be put back if this machine is lost.
+Without it they can't.
 
 END
     unset recovery
   fi
+  run mv -f "$UNSEEN" "$KEY"
+  run sync "$KEY" "$KEYS"
 fi
 
 run systemctl enable loop-vault

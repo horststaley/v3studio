@@ -1,0 +1,12 @@
+[
+  {
+    "name": "proof-paused",
+    "press": ["control:Workflows", "Aristotle paused DEMO-31"],
+    "shows": "12 still open"
+  },
+  {
+    "name": "proof-no-credits",
+    "press": ["control:Workflows", "Use Aristotle credits to check"],
+    "shows": "no Aristotle credits left"
+  }
+]

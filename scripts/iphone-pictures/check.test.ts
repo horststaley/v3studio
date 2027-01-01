@@ -348,6 +348,39 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("looks back up for a row that scrolling down jumped over, up to the top", () =>
+    Effect.gen(function* () {
+      const pages = [
+        { name: "card", press: ["control:Workflows", "a row"] as const, shows: "a card" },
+      ];
+      const ups = (calls: ReadonlyArray<string>) =>
+        calls.filter((call) => call === "scroll up 0.5").length;
+      // The list stands at its end, and `top` scrolls up is all there is of it.
+      const list = (row: number, top: number) => {
+        let up = 0;
+        return walk(
+          (call) => {
+            if (call.includes("scroll up")) up = Math.min(up + 1, top);
+            return call.includes("expect a row") && up !== row;
+          },
+          { pages, screen: () => ` at ${up}` },
+        );
+      };
+      const found = yield* list(3, 5);
+      assert.deepEqual([found.missed, ups(found.calls)], [[], 3]);
+      assert.isAbove(
+        found.calls.indexOf("ax-action activate a row"),
+        found.calls.lastIndexOf("scroll up 0.5"),
+      );
+      assert.isBelow(found.calls.indexOf("scroll down 0.3"), found.calls.indexOf("scroll up 0.5"));
+      // Both tries of the step: the second starts at the top, where the first ended.
+      const never = yield* list(99, 5);
+      assert.deepEqual([never.missed.length, ups(never.calls)], [1, 6 + 1]);
+      const long = yield* list(99, 99);
+      assert.deepEqual([long.missed.length, ups(long.calls)], [1, 10 + 10]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("touches what it pressed last when the page doesn't come, and names the step", () =>
     Effect.gen(function* () {
       const steps = ["duo-open card"];
@@ -377,6 +410,33 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
         assert.include(never.missed[0]?.why, page);
         assert.deepEqual(never.touched, []);
       }
+      // A row at the screen's edge is moved before it is touched again, and up again if it is gone then.
+      for (const gone of [false, true]) {
+        let at = 0;
+        const edge = yield* walk(
+          (call) => {
+            if (call.includes("scroll-to")) at = 0;
+            if (call.includes("scroll down")) at = gone ? 2 : 1;
+            if (call.includes("scroll up")) at = 1;
+            const opens = call.includes(touch) && at === 1;
+            if (opens) at = 9;
+            if (call.includes("expect Merge DEMO-12")) return at === 2;
+            return call.includes(page) && at !== 9;
+          },
+          { steps, screen: () => ` at ${at}` },
+        );
+        assert.deepEqual([edge.missed, edge.touched], [[], steps]);
+        assert.deepEqual(taps(edge.calls), [touch, touch]);
+      }
+      // A miss says where the row stood before each touch.
+      const row = '@e7 button "Merge DEMO-12?" (0,780 400x44) [covered]';
+      const told = yield* walk((call) => call.includes(page), {
+        steps,
+        screen: (call: string) => (call.includes("snapshot") ? `\n  ${row}\n@e8 text "More"` : ""),
+      });
+      assert.lengthOf(told.missed, 1);
+      assert.include(told.missed[0]?.why, `Merge DEMO-12 was: ${row}; then: ${row}`);
+      assert.notInclude(told.missed[0]?.why, "More");
       // A tab has its own way to be pressed again.
       const tab = yield* walk((call) => call.includes("expect DEMO-15"));
       assert.deepEqual([tab.missed.length, taps(tab.calls), tab.touched], [1, [], []]);

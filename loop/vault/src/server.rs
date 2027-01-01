@@ -1,10 +1,9 @@
 //! The Unix socket: one thread a connection, one request each.
 
 use std::io::{self, ErrorKind, Read, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use crate::request::{Code, MAX_LINE};
@@ -72,44 +71,55 @@ fn ask(warden: &Path, line: &str) -> io::Result<Option<Vec<u8>>> {
     })
 }
 
-pub fn serve<O: Outside + Send + Sync + 'static>(listener: &UnixListener, vault: Vault<O>) {
+/// Answers each connection of `incoming`, a listener's, whose next one waits there for a free place.
+pub fn serve<O: Outside + Send + Sync + 'static>(
+    mut incoming: impl Iterator<Item = io::Result<UnixStream>>,
+    vault: Vault<O>,
+) {
     let vault = Arc::new(vault);
-    let active = Arc::new(AtomicUsize::new(0));
-    for stream in listener.incoming() {
-        let Ok(stream) = stream else {
-            std::thread::sleep(Duration::from_millis(100));
-            continue;
+    let places = Arc::new(Places::default());
+    loop {
+        let place = Place::wait_for(&places);
+        let stream = match incoming.next() {
+            Some(Ok(stream)) => stream,
+            Some(Err(_)) => {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            None => return,
         };
-        let guard = Active::one_more(&active);
-        if guard.before >= MAX_CONNECTIONS {
-            continue;
-        }
         let vault = Arc::clone(&vault);
         // A thread that can't start drops the connection.
         let _ = std::thread::Builder::new().spawn(move || {
-            let _guard = guard;
+            let _place = place;
             let _ = connection(stream, &vault);
         });
     }
 }
 
-struct Active {
-    count: Arc<AtomicUsize>,
-    before: usize,
+/// How many connections are open, and the word that one closed.
+#[derive(Default)]
+struct Places {
+    taken: Mutex<usize>,
+    freed: Condvar,
 }
 
-impl Active {
-    fn one_more(count: &Arc<AtomicUsize>) -> Self {
-        Active {
-            count: Arc::clone(count),
-            before: count.fetch_add(1, Ordering::SeqCst),
-        }
+/// One of the `MAX_CONNECTIONS`, free again when dropped.
+struct Place(Arc<Places>);
+
+impl Place {
+    fn wait_for(places: &Arc<Places>) -> Self {
+        let taken = places.taken.lock().unwrap();
+        let full = |taken: &mut usize| *taken >= MAX_CONNECTIONS;
+        *places.freed.wait_while(taken, full).unwrap() += 1;
+        Place(Arc::clone(places))
     }
 }
 
-impl Drop for Active {
+impl Drop for Place {
     fn drop(&mut self) {
-        self.count.fetch_sub(1, Ordering::SeqCst);
+        *self.0.taken.lock().unwrap() -= 1;
+        self.0.freed.notify_one();
     }
 }
 
