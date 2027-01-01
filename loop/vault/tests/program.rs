@@ -211,6 +211,62 @@ fn a_store_is_made_once_and_its_recovery_key_shown_once() {
 }
 
 #[test]
+fn no_store_is_made_when_no_one_would_see_its_recovery_key() {
+    let folder = Folder::new("unseen");
+    // Closed, thrown away, and open for reading alone.
+    for to in [">&-", ">/dev/null", "1<server-key"] {
+        let made = Command::new("sh")
+            .arg("-c")
+            .arg(format!("exec \"$0\" make --store logins.age {to}"))
+            .arg(env!("CARGO_BIN_EXE_loop-vault"))
+            .current_dir(&folder.0)
+            .env("CREDENTIALS_DIRECTORY", &folder.0)
+            .output()
+            .unwrap();
+        assert!(!made.status.success(), "{to}");
+        let said = String::from_utf8(made.stderr).unwrap();
+        assert!(said.contains("no one would see the key"), "{to}: {said}");
+        assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 1, "{to}");
+    }
+    folder.make();
+}
+
+/// No disk here fails on demand. A library loaded before the system's stands in for one: its `fsync`
+/// fails for a folder, as a disk does that can't confirm the new name in it. /dev/full stands in for a
+/// standard error that can't be written to.
+#[test]
+fn the_recovery_key_is_shown_when_neither_the_disk_nor_the_warning_works() {
+    let folder = Folder::new("unsure");
+    let source = "#include <errno.h>\n#include <sys/stat.h>\n#include <sys/syscall.h>\n#include <unistd.h>\n\
+        int fsync(int fd) { struct stat s; if (!fstat(fd, &s) && S_ISDIR(s.st_mode)) { errno = EIO; return -1; }\n\
+        return syscall(SYS_fsync, fd); }\n";
+    fs::write(folder.0.join("disk.c"), source).unwrap();
+    let built = Command::new("cc")
+        .args(["-shared", "-fPIC", "-o", "disk.so", "disk.c"])
+        .current_dir(&folder.0)
+        .status();
+    assert!(built.unwrap().success());
+    let make = |store: &str, stderr: Stdio| {
+        folder
+            .command(&["make", "--store", store])
+            .env("LD_PRELOAD", folder.0.join("disk.so"))
+            .stderr(stderr)
+            .output()
+            .unwrap()
+    };
+    let warned = make("first.age", Stdio::piped());
+    assert!(warned.status.success());
+    assert!(String::from_utf8(warned.stderr).unwrap().contains("unsure"));
+
+    let full = fs::File::options().write(true).open("/dev/full").unwrap();
+    let made = make("logins.age", full.into());
+    assert!(made.status.success());
+    let recovery = String::from_utf8(made.stdout).unwrap();
+    let file = folder.file().unwrap();
+    assert!(folder.restore(recovery.trim_end(), &file));
+}
+
+#[test]
 fn a_file_goes_back_with_the_recovery_key_and_with_no_other() {
     let folder = Folder::new("restore");
     let recovery = folder.make();
