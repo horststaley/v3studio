@@ -163,6 +163,13 @@ const shown = Effect.fn("shown")(function* (
   const unread = seen !== null && (followed || seen.unread);
   const result =
     seen === null ? record.result : unread ? { ...seen.result, properties: [] } : seen.result;
+  // Also of a look that doesn't show how it stands, but never an earlier proof's time in its task.
+  const now = live?.result.updated ?? null;
+  const before = on?.before?.updated;
+  const updated =
+    now !== null && (before === undefined || aristotle.newer(now, before))
+      ? now
+      : (record.result?.updated ?? null);
   const stated =
     config === undefined || on === undefined || result === undefined || !whole
       ? null
@@ -202,7 +209,7 @@ const shown = Effect.fn("shown")(function* (
     state: stands.state,
     ...(why === "" ? {} : { why }),
     ...(record.state === "never" || record.sent === undefined ? {} : { sent: record.sent.at }),
-    ...(result === undefined || result.updated === null ? {} : { updated: result.updated }),
+    ...(updated === null ? {} : { updated }),
     ...(stands.state === "ended" && result !== undefined ? { ended: result.status } : {}),
     ...(page === null ? {} : { page }),
     ...(found === "" ? {} : { found }),

@@ -524,6 +524,44 @@ describe("a dispatcher's look at its project's proofs", () => {
     ]);
   });
 
+  it("says when Aristotle last changed one it can't place, but no earlier proof's time", async () => {
+    const script: ReadonlyArray<FakeTask> = [
+      {
+        result: RESULT,
+        questions: [{ id: "q-1", content: "May head start at 8?" }],
+        endsAsking: 0,
+      },
+    ];
+    const before = { properties: [], questions: [] };
+    for (const [earlier, time] of [
+      [undefined, expect.any(String)],
+      ["2026-12-19T10:00:00.000Z", expect.any(String)],
+      // Its task last changed before this proof was sent.
+      ["2099-01-01T00:00:00.000Z", undefined],
+    ] as const) {
+      const [run] = await look(
+        ([on]) => ({
+          "project-1": {
+            "run-1": {
+              "proof/1": record({
+                on: {
+                  ...on!,
+                  ...(earlier === undefined ? {} : { before: { ...before, updated: earlier } }),
+                },
+              }),
+            },
+          },
+        }),
+        [{ runId: "run-1" }],
+        script,
+        { conversation: "new", looks: "unread" },
+      );
+      const [proof] = given(run).proofs;
+      expect(proof).toMatchObject({ state: "not known" });
+      expect(proof!["updated"]).toEqual(time);
+    }
+  });
+
   it("gives the latest ten in brief, and all of one run's", async () => {
     const many = Object.fromEntries(
       Array.from({ length: 12 }, (_, round) => [`proof/${round + 1}`, record({ state: "never" })]),
