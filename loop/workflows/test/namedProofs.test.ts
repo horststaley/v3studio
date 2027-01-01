@@ -792,13 +792,15 @@ describe("a run the ticket asks for before the build", () => {
       scenario({
         agent: (turn) =>
           turn.step === "dispatch"
-            ? { ...dispatches(), spec: { ...SPEC, files: [`src/${secret}.c`] } }
+            ? { ...dispatches(), spec: { ...SPEC, files: [`src/${secret}.c`, "docs/spec.md"] } }
             : nothingWorth(turn, undefined as never),
       }),
     );
     expect(ended.run.status).toBe("completed");
     expect(sends(ended.world)).toEqual([]);
     expect(prompt(ended, "build")).toContain("some files couldn't go to Aristotle: ");
+    // All the ticket asked for, as before documents were left out.
+    expect(prompt(ended, "build")).toMatch(/properties of [^\n]*docs\/spec\.md ?` as they are/);
     expect(prompt(ended, "build")).toContain("[removed]");
     expect(prompt(ended, "build")).not.toContain(secret);
   });

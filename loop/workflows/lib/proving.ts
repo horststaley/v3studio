@@ -1756,9 +1756,13 @@ export const beforeBuild = Effect.fn("beforeBuild")(function* (proofs: Proofs, a
   const job: Job = { purpose: "spec", at: "spec", head };
   const proven = yield* through(ctx, job, { ...asked, why: "" }, null, undefined, new Map());
   keepLast(proofs, proven, false);
-  // Only a refused run's can hold what `scrub` takes out.
-  const files = proof.toldFiles(asked.files);
-  const none = (why: string): Spec => ({ kind: "none", head, files, why });
+  const none = (why: string): Spec => ({
+    kind: "none",
+    head,
+    // All the ticket asked for: only a refused run's can hold what `scrub` takes out.
+    files: asked.files.map(proof.scrub),
+    why,
+  });
   switch (proven.kind) {
     case "ended": {
       const { result, results } = proven;
@@ -1767,7 +1771,7 @@ export const beforeBuild = Effect.fn("beforeBuild")(function* (proofs: Proofs, a
       return {
         kind: "found",
         head,
-        files,
+        files: proof.toldFiles(asked.files),
         results,
         ...(result.earlier === undefined
           ? {}
