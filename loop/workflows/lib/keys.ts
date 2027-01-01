@@ -187,6 +187,13 @@ export const dispatcherApproval = (
   issue: { readonly scope: string; readonly key: string },
 ) => `loop/dispatcher/${project}/approved/${issue.scope}/${issue.key}`;
 
+/** The runs that each read one of Aristotle's nights of a project entry. */
+export const nights = (project: string) => `loop/night/${project}/`;
+/** Which of its nights were read, and when the next one is late. */
+export const nightWatch = (project: string) => `loop/night-watch/${project}/`;
+/** The faults its nights found since one passed, each told to the dispatcher once. */
+export const nightFaults = (project: string) => `loop/night-faults/${project}/`;
+
 /** What a project's last setup was given its Yes for, until all of it is done. */
 export const projectSetup = (project: string) => `loop/project-setup/${project}/`;
 

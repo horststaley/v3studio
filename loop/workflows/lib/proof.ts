@@ -419,7 +419,7 @@ export const since = (
 };
 
 /** "a, b and c". */
-const listing = (parts: ReadonlyArray<string>) =>
+export const listing = (parts: ReadonlyArray<string>) =>
   parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
 
 /** "3 proved, 1 refuted and 1 unresolved", leaving out what's none. */

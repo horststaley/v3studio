@@ -43,7 +43,7 @@ const PERMISSIONS = {
   statuses: "read",
 } as const;
 // Asked for in a token of its own, as GitHub refuses a whole token over one permission the App
-// lacks, and only a fix step's brief needs it.
+// lacks, and only a fix step's brief and Aristotle's nights need it.
 const LOG_PERMISSIONS = { actions: "read" } as const;
 
 const base64url = (data: Buffer | string) => Buffer.from(data).toString("base64url");
@@ -189,13 +189,17 @@ const withRepo = <A>(
       path: string,
       body?: object,
     ) => Promise<{ status: number; json: unknown }>,
+    token: string,
   ) => Promise<A>,
+  permissions?: Readonly<Record<string, string>>,
 ) =>
   Effect.tryPromise({
     try: async () => {
-      const token = await repoToken(config, repo);
-      return use((method, path, body) =>
-        send(config, `Bearer ${token}`, method, `/repos/${repo}${path}`, body),
+      const token = await repoToken(config, repo, permissions);
+      return use(
+        (method, path, body) =>
+          send(config, `Bearer ${token}`, method, `/repos/${repo}${path}`, body),
+        token,
       );
     },
     catch: (error) => (error instanceof Error ? error : new Error(String(error))),
@@ -422,6 +426,121 @@ const logsOf = Effect.fn("logsOf")(function* (
     { concurrency: 5 },
   );
 });
+
+interface ActionsRun {
+  readonly id: number;
+  readonly run_attempt?: number;
+  readonly event: string;
+  readonly status: string;
+  readonly head_branch: string | null;
+  readonly head_sha: string;
+  readonly html_url: string;
+  readonly created_at: string;
+  readonly run_started_at?: string;
+  readonly updated_at: string;
+  readonly display_title: string;
+  readonly repository: { readonly full_name: string };
+}
+
+/** One run of a workflow on a branch, as GitHub lists it. */
+export interface ListedRun {
+  readonly id: number;
+  readonly attempt: number;
+  readonly done: boolean;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+/** Whether GitHub still starts a workflow: `absent` without its file, `off` once turned off. */
+export type WorkflowState = "on" | "off" | "absent";
+
+/**
+ * The newest runs of the workflow file `file` on `branch` that one of `events` started.
+ */
+export const runsOf = (
+  config: GitHubConfig,
+  repo: string,
+  branch: string,
+  file: string,
+  events: ReadonlyArray<string>,
+) =>
+  withRepo(
+    config,
+    repo,
+    async (
+      call,
+    ): Promise<{
+      readonly state: WorkflowState;
+      readonly runs: ReadonlyArray<ListedRun>;
+    }> => {
+      const at = `/actions/workflows/${file}`;
+      const found = await call("GET", at);
+      if (found.status === 404) return { state: "absent", runs: [] };
+      if (found.status !== 200) throw failed("GET", at, found);
+      const listed = (await ok(
+        call,
+        `${at}/runs?branch=${encodeURIComponent(branch)}&per_page=30`,
+      )) as { readonly workflow_runs: ReadonlyArray<ActionsRun> };
+      return {
+        state: (found.json as { readonly state?: string }).state === "active" ? "on" : "off",
+        runs: listed.workflow_runs
+          .filter((run) => run.head_branch === branch && events.includes(run.event))
+          .map((run) => ({
+            id: run.id,
+            attempt: run.run_attempt ?? 1,
+            done: run.status === "completed",
+            createdAt: Date.parse(run.created_at),
+            updatedAt: Date.parse(run.updated_at),
+          })),
+      };
+    },
+    LOG_PERMISSIONS,
+  );
+
+/** One try of a workflow's run, with each of its jobs and the end of that job's log. */
+export const runWithJobs = (config: GitHubConfig, repo: string, id: number, attempt: number) =>
+  withRepo(
+    config,
+    repo,
+    async (call, token) => {
+      const at = `/actions/runs/${id}/attempts/${attempt}`;
+      const run = (await ok(call, at)) as ActionsRun;
+      const { jobs } = (await ok(call, `${at}/jobs?per_page=100`)) as {
+        readonly jobs: ReadonlyArray<{
+          readonly id: number;
+          readonly name: string;
+          readonly conclusion: string | null;
+          readonly steps?: ReadonlyArray<{
+            readonly name: string;
+            readonly conclusion: string | null;
+          }>;
+        }>;
+      };
+      const signal = AbortSignal.timeout(LOGS_MS);
+      const read = [];
+      for (const { id: job, name, conclusion, steps = [] } of jobs) {
+        // A job that never ran has no log.
+        const log =
+          conclusion === "skipped"
+            ? { why: "it didn't run" }
+            : await jobLog(config, token, repo, job, logShare(jobs.length), signal);
+        read.push({ name, conclusion, steps, ...("why" in log ? {} : { log: log.end }) });
+      }
+      return {
+        branch: run.head_branch,
+        event: run.event,
+        head: run.head_sha,
+        url: run.html_url,
+        title: run.display_title,
+        createdAt: run.created_at,
+        // A run started again keeps when it was made.
+        startedAt: run.run_started_at ?? run.created_at,
+        repository: run.repository.full_name,
+        jobs: read,
+      };
+    },
+    LOG_PERMISSIONS,
+  );
 
 /**
  * The paths the PR changes, as GitHub has them at `head`; `moved` when the PR's head is no longer

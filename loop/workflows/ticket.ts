@@ -44,6 +44,7 @@ import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
 import { loginWorkflow } from "./lib/loginUse.ts";
 import * as messages from "./lib/messages.ts";
+import { nightWorkflows } from "./lib/nights.ts";
 import { paidExperiments } from "./lib/paidExperiment.ts";
 import { packageSearch } from "./lib/projectPackages.ts";
 import { projectProposal } from "./lib/projectProposal.ts";
@@ -632,6 +633,7 @@ export const ticket = workflow(
       screens: p.pictures?.paths,
       spec,
       proves: proofs === undefined ? undefined : asksProof && proof.toldFiles(asksProof.files),
+      nightly: p.prove?.each === "night",
     };
     const built = yield* agent("build", {
       ...builderOf(p),
@@ -1340,7 +1342,7 @@ export const ticket = workflow(
           }),
         );
       }
-      if (proofs !== undefined) {
+      if (proofs !== undefined && proving.provesHead(proofs)) {
         // Before a proof is asked for, which uses credits on a head that is about to change.
         if (yield* heldByMessages(`messages/${round}`, round, head, false)) continue;
         if (yield* ticketChanged(`ticket/${round}/proof`, round, { approved: false })) {
@@ -1612,6 +1614,8 @@ paidExperiments();
 // it proposes and starts.
 dispatcherWorkflow(loop, WORKFLOW);
 dispatcherActions(loop, ticket);
+// Reads Aristotle's nightly checks of the projects that have them, for their dispatchers.
+nightWorkflows(loop);
 
 // Sets a project up for all of the above, on one Yes.
 projectProposal(loop);

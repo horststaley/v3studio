@@ -644,9 +644,17 @@ const fieldsOf = (where: string, fields: SettingsInput["fields"]) => {
   const made = Object.entries(fields).map(([key, input]) => fieldOf(where, key, input));
   for (const [at, field] of made.entries()) {
     // Only ones above it, so no two fields can hide each other.
-    const switches = made.slice(0, at).filter((other) => other.kind === "switch");
+    const switches = made
+      .slice(0, at)
+      .filter(
+        (other) =>
+          other.kind === "switch" ||
+          (other.kind === "choice" && other.options?.some(({ value }) => value === "off")),
+      );
     if (field.when?.some((key) => !switches.some((other) => other.key === key)) === true) {
-      throw new Error(`${where} field "${field.key}": \`when\` names switches declared above it.`);
+      throw new Error(
+        `${where} field "${field.key}": \`when\` names switches, or choices with an "off", declared above it.`,
+      );
     }
     if (
       field.zone !== undefined &&

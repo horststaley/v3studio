@@ -75,6 +75,7 @@ export const WakeEvent = Schema.Struct({
     "edited",
     "again",
     "reviewed",
+    "night",
   ]),
   runId: Schema.NullOr(Schema.String),
   /** The run's title, which holds the ticket's key and title: quoted, never followed. */
@@ -106,6 +107,23 @@ export const WakeEvent = Schema.Struct({
       ),
       /** Who wasn't asked, since a finding ended the round before their turn. */
       unasked: Schema.optional(Schema.Array(Schema.String)),
+    }),
+  ),
+  /** For `night`: the faults Aristotle's nightly review found that no earlier message told of. */
+  night: Schema.optional(
+    Schema.Struct({
+      faults: Schema.Array(
+        Schema.Struct({
+          name: Schema.String,
+          at: Schema.NullOr(Schema.String),
+          states: Schema.String,
+          why: Schema.String,
+          /** Faults found before in the same function, which may be this one in other words. */
+          before: Schema.Array(Schema.String),
+        }),
+      ),
+      /** How many more there are. */
+      more: Schema.Number,
     }),
   ),
 });
@@ -571,6 +589,17 @@ const reported = (lines: ReadonlyArray<string>) =>
     ? ""
     : ` Its report, as the project's own program wrote it: ${lines.map(quote).join(", ")}.`;
 
+const nightly = ({ faults, more }: NonNullable<WakeEvent["night"]>) =>
+  [
+    ` refuted ${faults.length + more === 1 ? "a property" : `${faults.length + more} properties`} of the code on the base branch that you weren't told of.`,
+    ...faults.map(
+      ({ name, at, states, why, before }, index) =>
+        ` (${index + 1}) ${quote(name)}${at === null ? "" : `, at ${quote(at)}`}${states === "" ? "" : `, says: ${quote(states)}`}.${why === "" ? "" : ` It doesn't hold: ${quote(why)}.`}${before.length === 0 ? "" : ` Found in that function before: ${before.map(quote).join(", ")}.`}`,
+    ),
+    ...(more > 0 ? [` And ${more} more, on the run's page.`] : []),
+    " Until a night passes, each one reviews the same code again and words what it finds anew, so first look at the project's open tickets and your own open proposals: where one covers a fault, or it is one found before in other words, propose nothing for it. Then read the code; the run's steps have every word. For each other fault that is real, propose a ticket, one for each cause. The card only the owner sees, but a ticket and its pull request may be public: in the ticket say what is wrong and where, and that it is a fault Aristotle's nightly review found, but not how to set it off, and put there no link to Aristotle, no id of its projects and no account's name. Once its run is going, send its builder how to set the fault off as a message, which stays here.",
+  ].join("");
+
 const line = (event: WakeEvent) => {
   const link = event.runId === null ? "" : ` [Open the run](/workflows?run=${event.runId})`;
   const said = (lead: string) => (event.detail === null ? "" : ` ${lead} ${quote(event.detail)}.`);
@@ -596,6 +625,10 @@ const line = (event: WakeEvent) => {
       return `The owner said to merge the pull request of the run ${quote(event.title)}, but had changed its ticket meanwhile, so it isn't merged yet. The same version is reviewed once more, against the new text, and merges if every reviewer approves it.${link}`;
     case "reviewed":
       return event.reviews === undefined ? "" : `${run}${found(event.reviews)}${link}`;
+    case "night":
+      return event.night === undefined
+        ? ""
+        : `The nightly review ${quote(event.title)}${nightly(event.night)}${link}`;
     case "report":
       return "";
     case "idle":
@@ -610,6 +643,7 @@ const COUNTED: Record<WakeEvent["kind"], (count: number) => string> = {
   unsettled: (count) =>
     `${count} ${count === 1 ? "review isn't settling" : "reviews aren't settling"}`,
   reviewed: (count) => `${count} ${count === 1 ? "review" : "reviews"} came in`,
+  night: () => "Aristotle's nightly review found something",
   answered: (count) => `you answered ${count} ${count === 1 ? "question" : "questions"}`,
   edited: (count) =>
     `${count} ${count === 1 ? "ticket was" : "tickets were"} edited without your Yes`,

@@ -252,6 +252,8 @@ const STATUSES: Readonly<Record<number, Property["outcome"]>> = {
 };
 /** A property Aristotle withdrew, which `show` leaves out. */
 const REMOVED = 4;
+/** What `properties` calls a definition, which it may list beside them. */
+const DEFINITION = 2;
 
 /** A property's id, and what a re-check of it would change, as `show` and `properties` give it. */
 const marked = (declaration: unknown) => ({
@@ -862,6 +864,102 @@ export const inFull = (config: AristotleConfig, project: string, task: string | 
       };
     },
   );
+
+/** One property of a run started elsewhere, as it ended. */
+export interface Found {
+  readonly id: string;
+  readonly name: string;
+  readonly outcome: Property["outcome"];
+  readonly states: string;
+  /** Why it came out so: for a refuted one, what shows that it doesn't hold. */
+  readonly why: string;
+  readonly file: string | null;
+  readonly line: number | null;
+}
+
+/** A run started elsewhere, looked up by its project's name. */
+export type Elsewhere =
+  | {
+      readonly state: "ended";
+      readonly url: string | null;
+      readonly properties: ReadonlyArray<Found>;
+      readonly summary: string;
+      /** When its project was made, as an ISO time. */
+      readonly made: string | null;
+    }
+  /** It stopped short of checked results, `why` as far as Aristotle says. */
+  | {
+      readonly state: "short";
+      readonly why: "credits" | "budget" | "failed" | "cancelled" | null;
+      readonly url: string | null;
+      readonly made: string | null;
+    }
+  /** No project has the name, or more than one has. */
+  | { readonly state: "none" }
+  | { readonly state: "several" }
+  | { readonly state: "unread"; readonly why: string };
+
+/** Why a run stopped short, by the status it ended at. */
+const SHORT: Readonly<Record<string, "budget" | "failed" | "cancelled">> = {
+  OUT_OF_BUDGET: "budget",
+  FAILED: "failed",
+  CANCELED: "cancelled",
+};
+
+/** What the run in the project named `name` came to, which something else started. It only reads. */
+export const endedNamed = (config: AristotleConfig, name: string) =>
+  attempt(async (signal): Promise<Elsewhere> => {
+    const exit = await exec(config, ["show", "--json", "--", name], LOOK_MS, signal);
+    if (exit.code === 2) return { state: "several" };
+    if (exit.code === 4 && !PROXY.test(exit.stderr)) return { state: "none" };
+    const reply = json(exit);
+    const unread = (why: string) => ({ state: "unread" as const, why });
+    const project = reply === undefined ? "" : projectOf(reply);
+    if (exit.code !== 0 || reply === undefined || project === "") {
+      return unread(said(exit) || `Aristotle's CLI exited ${exit.code ?? "early"}`);
+    }
+    const status = text(field(field(reply, "task"), "status"));
+    const url = pageOf(reply);
+    const made = text(field(field(reply, "project"), "created_at")) || null;
+    if (!ENDED.has(status)) return unread("Aristotle still shows it at work");
+    if (!["COMPLETE", "COMPLETE_WITH_ERRORS"].includes(status)) {
+      const task = field(reply, "task");
+      const credits =
+        field(task, "budget_failure_reason_name") === "OUT_OF_CREDITS" ||
+        text(field(task, "out_of_credits_scope")) !== "";
+      return { state: "short", why: credits ? "credits" : (SHORT[status] ?? null), url, made };
+    }
+    const listed = await declarationsOf(config, project, CALL_MS, signal);
+    if (listed === null) return unread("Aristotle didn't list its properties");
+    return {
+      state: "ended",
+      url,
+      made,
+      summary: cut(scrub(text(field(field(reply, "task"), "output_summary"))), SUMMARY_MAX),
+      properties: listed
+        .filter(
+          (each) =>
+            field(each, "status") !== REMOVED && field(each, "declaration_type") !== DEFINITION,
+        )
+        .map((each) => {
+          const line = field(each, "source_line");
+          return {
+            id: marked(each).id,
+            name: cut(scrub(text(field(each, "name"))), 200),
+            outcome: STATUSES[Number(field(each, "status"))] ?? "unknown",
+            states: cut(scrub(text(field(each, "description"))), 2000),
+            why: cut(
+              scrub(
+                text(field(each, "evidence_message")) || text(field(each, "failure_reason_name")),
+              ),
+              2000,
+            ),
+            file: scrub(text(field(each, "source_file"))) || null,
+            line: typeof line === "number" ? line : null,
+          };
+        }),
+    };
+  });
 
 /** Whether `updated` is surely later than `than`: a missing time never shows it moved. */
 export const newer = (updated: string | null, than: string | null) =>

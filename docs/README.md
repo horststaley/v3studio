@@ -73,3 +73,4 @@ anything.
 - [07 · Upstream sync](./operations/07_upstream-sync.md)
 - [08 · Release signing](./operations/08_release-signing.md)
 - [09 · Pictures of the iPhone app](./operations/09_iphone-pictures.md)
+- [10 · Aristotle's nightly review](./operations/10_aristotle-nightly.md)

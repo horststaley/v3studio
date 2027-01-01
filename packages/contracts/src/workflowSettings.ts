@@ -63,8 +63,8 @@ export const WorkflowSettingsField = Schema.Struct({
   /** Shown folded under "More", apart from the settings people change first. */
   more: Schema.optionalKey(Schema.Boolean),
   /**
-   * The keys of switches beside it: with all of them off, or not shown themselves, the field does
-   * nothing, so a client leaves it out. Its value stays.
+   * The keys of switches beside it, or of choices that have an `off`: with all of them off, or not
+   * shown themselves, the field does nothing, so a client leaves it out. Its value stays.
    */
   when: Schema.optionalKey(Schema.Array(Schema.String)),
   /** For a time of day: the key of the field naming the time zone it is in. */

@@ -356,8 +356,23 @@ if (command === "tasks") {
 if (command === "show" && args[1] === "--json" && args[2] === "--") {
   // Rate limited, with nothing on stdout.
   if (state.lookupLimited === true) process.exit(6);
-  const project = state.projects.find((each) => each.name === args[3]);
+  const named = state.projects.filter((each) => each.name === args[3]);
+  if (named.length > 1) {
+    process.stderr.write(`'${args[3]}' matches ${named.length} projects.\n`);
+    process.exit(2);
+  }
+  const [project] = named;
   if (project === undefined) process.exit(4);
+  if (project.ended !== undefined) {
+    // Started elsewhere, as GitHub's nightly jobs do.
+    print({
+      project_id: project.id,
+      project: { project_id: project.id },
+      task: { agent_task_id: project.id, status: project.ended, ...project.task },
+      web_url: page(project.id),
+    });
+    process.exit(0);
+  }
   print({
     project_id: project.id,
     project: { project_id: project.id },
@@ -408,7 +423,22 @@ if (command === "properties") {
   }
   const project = state.projects.find((each) => each.id === args[1]);
   // A declaration has its status as a number, and no `outcome`, which only `show` gives.
-  const declarations = (project.properties ?? []).map(({ outcome: _, ...held }) => held);
+  const declarations = (project.properties ?? []).map(({ outcome, states, at, ...held }) =>
+    project.ended === undefined
+      ? {
+          ...(states === undefined ? {} : { states }),
+          ...(at === undefined ? {} : { at }),
+          ...held,
+        }
+      : // One a test gives a run started elsewhere, as the CLI lists it.
+        {
+          status: STATUS[outcome] ?? 0,
+          description: states ?? "",
+          source_file: at ?? null,
+          source_line: 12,
+          ...held,
+        },
+  );
   print({ project_id: project.id, declarations, pagination_key: null });
   process.exit(0);
 }

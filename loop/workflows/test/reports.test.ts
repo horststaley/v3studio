@@ -170,7 +170,26 @@ describe("a digest's facts", () => {
       expect(factsOf({ ...held, warden })).not.toContain("Spent");
     }
     // Ready tickets and spending alone aren't news; an end told before isn't either.
-    expect(factsOf({ ...held, runs: held.runs.slice(1, 2), cards: [] })).toBeUndefined();
+    const quiet = { ...held, runs: held.runs.slice(1, 2), cards: [] };
+    expect(factsOf(quiet)).toBeUndefined();
+    // Nor is a night of Aristotle's without a fault; one with a fault, or that didn't finish, is.
+    const night = (status: string, detail: string) =>
+      run("9", status, {
+        title: "shop: Aristotle's night",
+        detail,
+        endedAt: "2026-12-26T12:00:00.000Z",
+      });
+    const calm = [night("completed", "Nothing refuted. Changed code: 3 of 3 properties proved")];
+    expect(factsOf({ ...quiet, nights: calm })).toBeUndefined();
+    expect(factsOf({ ...held, nights: calm })).toContain(
+      '**Reviewed by Aristotle**\n- "shop: Aristotle\'s night": "Nothing refuted. Changed code: 3 of 3 properties proved" [Open the run]',
+    );
+    for (const one of [
+      night("completed", "1 new fault. Changed code: …"),
+      night("stopped", "The night didn't finish. …"),
+    ]) {
+      expect(factsOf({ ...quiet, nights: [one] })).toContain("**Reviewed by Aristotle**");
+    }
   });
 });
 

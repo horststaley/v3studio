@@ -3,6 +3,7 @@
 import { dispatcherWorkflow } from "../lib/dispatcher.ts";
 import { dispatcherActions } from "../lib/dispatcherActions.ts";
 import * as messages from "../lib/messages.ts";
+import { nightWorkflows, TIMES as NIGHT_TIMES } from "../lib/nights.ts";
 import { paidExperiments, TIMES } from "../lib/paidExperiment.ts";
 import { LOOP } from "../lib/projects.ts";
 import { reviewsIn } from "../lib/tellDispatcher.ts";
@@ -171,6 +172,11 @@ T3.workflow(
     return yield* Effect.succeed("ran");
   }),
 );
+// Aristotle's nights, which wait as long as the test says before they read again.
+nightWorkflows(loop, {
+  ...NIGHT_TIMES,
+  again: Number(process.env["LOOP_TEST_NIGHT_AGAIN"] ?? "10"),
+});
 // The paid experiments themselves, their waits as short as the test says.
 paidExperiments({
   ...TIMES,

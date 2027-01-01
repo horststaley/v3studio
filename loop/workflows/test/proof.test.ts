@@ -170,6 +170,17 @@ describe("proving a PR with Aristotle", () => {
     expect(offer?.outcome).toMatch(/found nothing worth proving: Only a rename\.$/);
   });
 
+  it("asks for no proof and merges where Aristotle reviews the base each night, and says so to the builder", async () => {
+    const ended = await runTicket(proving({ prove: { each: "night" } }));
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.answered).toEqual([]);
+    expect(steps(ended).filter((name) => name.startsWith("proof/"))).toEqual([]);
+    expect(commands(ended.world)).toEqual([]);
+    expect(ended.world.github.merges).toEqual([{ number: 7, sha: H1, method: "squash" }]);
+    const build = ended.world.turns.find((turn) => turn.step === "build");
+    expect(build?.prompt).toContain("keep how to set it off out of the pull request");
+  });
+
   it("doesn't ask the builder when the PR changes no C, C++, Rust or Verilog", async () => {
     const ended = await runTicket(
       proving({

@@ -101,6 +101,24 @@ interface StatusState {
   readonly creator: { readonly login: string };
 }
 
+/** One run of a workflow on GitHub Actions; its jobs' logs are in `GitHubState.logs`, by their ids. */
+export interface ActionsRun {
+  readonly id: number;
+  readonly attempt?: number;
+  readonly event: string;
+  readonly branch: string;
+  readonly head: string;
+  readonly done?: boolean;
+  readonly at: number;
+  readonly title?: string;
+  readonly jobs: ReadonlyArray<{
+    readonly id: number;
+    readonly name: string;
+    readonly conclusion: string;
+    readonly steps: ReadonlyArray<{ readonly name: string; readonly conclusion: string | null }>;
+  }>;
+}
+
 /** GitHub as the stand-in holds it. */
 export class GitHubState {
   readonly pulls = new Map<number, PullState>();
@@ -154,6 +172,8 @@ export class GitHubState {
   readonly refs: Array<string> = [];
   /** Whether GitHub fails (502) a read of a file's text at a commit. */
   failsFile: ((ref: string) => boolean) | undefined;
+  /** Each workflow file's runs on GitHub Actions, newest first, and whether GitHub still starts it. */
+  readonly workflows = new Map<string, { state: string; runs: Array<ActionsRun> }>();
 
   /** The builder's push: the PR's branch moves to `head`. */
   push(number: number, head: string) {
@@ -334,6 +354,10 @@ export interface Scenario {
 export interface FakeProject {
   readonly id: string;
   readonly name: string;
+  /** The status its one run ended at, for a run started elsewhere. */
+  readonly ended?: string;
+  /** What else the CLI gives of that run. */
+  readonly task?: Readonly<Record<string, unknown>>;
   readonly files: Readonly<Record<string, string>>;
   readonly conversation?: boolean;
   readonly readOnly?: boolean;
@@ -595,6 +619,39 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
       if (!state.logs.has(Number(job[1]))) return send(404, { message: "Not Found" });
       response.writeHead(302, { location: `http://${request.headers.host}/storage/${job[1]}` });
       return response.end();
+    }
+    const actions = /^\/repos\/owner\/repo\/actions\/(.+)$/.exec(url.pathname)?.[1];
+    if (actions !== undefined) {
+      if (auth !== "Bearer ghs_logs") return send(403, { message: "Resource not accessible" });
+      const shown = (run: ActionsRun) => ({
+        id: run.id,
+        run_attempt: run.attempt ?? 1,
+        event: run.event,
+        status: run.done === false ? "in_progress" : "completed",
+        head_branch: run.branch,
+        head_sha: run.head,
+        display_title: run.title ?? "Aristotle nightly",
+        html_url: `https://github.test/${REPO}/actions/runs/${run.id}`,
+        created_at: new Date(run.at).toISOString(),
+        updated_at: new Date(run.at + 60_000).toISOString(),
+        repository: { full_name: REPO },
+      });
+      const file = /^workflows\/([^/]+)(\/runs)?$/.exec(actions);
+      const found = state.workflows.get(file?.[1] ?? "");
+      if (found !== undefined) {
+        return send(
+          200,
+          file?.[2] === undefined
+            ? { state: found.state }
+            : { workflow_runs: found.runs.map(shown) },
+        );
+      }
+      const at = /^runs\/(\d+)\/attempts\/(\d+)(\/jobs)?$/.exec(actions);
+      const run = [...state.workflows.values()]
+        .flatMap(({ runs }) => runs)
+        .find((one) => one.id === Number(at?.[1]) && (one.attempt ?? 1) === Number(at?.[2]));
+      if (run === undefined) return send(404, { message: "Not Found" });
+      return send(200, at?.[3] === undefined ? shown(run) : { jobs: run.jobs });
     }
     if (auth !== "Bearer ghs_test") return send(401, { message: "Bad credentials" });
     if (route === "POST /graphql") {
