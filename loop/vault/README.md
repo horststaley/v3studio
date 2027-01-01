@@ -15,12 +15,17 @@ sudo ./loop/vault/setup.sh $USER
 ```
 
 Run it over SSH or at the machine, **not in V3 Studio's own terminal**: it shows the **recovery key**, once.
-Keep that key somewhere else, in your password manager for one. Then restart V3 Studio, so its server is in
-the group that may ask the store.
+Keep that key somewhere else, in your password manager for one. **The install is done only once you have seen
+the recovery key and written it down.** Then restart V3 Studio, so its server is in the group that may ask the
+store.
+
+If the setup stops before it's done, run it again. If a store was made whose key may never have been shown, it
+says so, starts nothing, and gives the two steps to a new one. If it showed the key and you didn't write it down,
+make a new store too, as under "If you lose the recovery key" below, before you type any login.
 
 The setup makes the user `loop-vault`, seals a key for this machine, makes an empty store, and installs and
 starts the service. `--dry-run` prints its commands. Run it again to install a newer version: the store
-stays as it is.
+stays as it is. Only one setup runs at a time: a second one stops and changes nothing.
 
 ## Putting a file back
 
@@ -103,6 +108,11 @@ naming the run. The store:
 
 - The end is set as the Yes is taken and only ever moves nearer. A restart keeps it.
 - A run gives one Yes. It is kept for 2 hours after its first use even once it's over, so it can't be taken again.
+  The one exception: a request finds its Yes not used yet, and then stands still. Meanwhile another request uses
+  that Yes. Once the Yes is over and more than 2 hours have passed since that use, the first use of a different Yes
+  clears it from the record. The request that stood still can then take it anew, for the same login and the same
+  place: a Yes for once for 5 minutes or one key more, and a Yes for a thread that has ended since until 24 hours
+  after you signed it. It can't unless it was signed after the last "End them all".
 - "End them all" on the Logins page ends every Yes, with any signed until then that no use has taken yet.
   It goes by the signed time, which only the phone could make later. So a phone whose clock is some minutes behind
   has its Yeses refused for those minutes after "End them all", and the agent has to ask again.
@@ -127,13 +137,14 @@ Each use is in the service's log: the login's number and name, the site, the thr
 and the recovery key. Its text is JSON. A change writes a new file beside it, puts it on the disk, and
 renames it over the old one: a kill or a power cut leaves the old store or the new one, whole.
 
-The service never makes a store. If the file is missing or can't be read, it answers `damaged` to
+The setup makes the first file, and only where there is none: of two made at once, one is put in place and the
+other is refused. The service never makes a store. If the file is missing or can't be read, it answers `damaged` to
 everything until you put one back.
 
 ## Requests
 
 One line of JSON on `/run/loop-vault/sock`, one line back, then it closes. Unknown and repeated fields are
-refused.
+refused. It serves 16 connections at once, and the next ones wait their turn.
 
 | Request                                                                                                                                       | Answer                                                                                      |
 | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
@@ -173,6 +184,11 @@ it can make codes from it.
 
 `age` 0.13.0 (MIT or Apache-2.0) for all encryption, with its post-quantum keys, and `totp-rs` 6.0.0 (MIT) for
 the codes, both pinned. Then `serde` and `serde_json`, as the warden has.
+
+## What is proved
+
+[src/aristotle-proof.md](src/aristotle-proof.md) says what a formal proof showed about this code, at which commit,
+and what it left open.
 
 ## Checks
 
