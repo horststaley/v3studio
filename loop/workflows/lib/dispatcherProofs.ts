@@ -81,8 +81,8 @@ const UNLISTED = "its open questions can't be told";
 const OVERTAKEN = "a later proof went into its Aristotle project since";
 const PASSED = `it was paused, and ${OVERTAKEN}`;
 const MIXED = `${OVERTAKEN}, so its own properties can't be told`;
-const NOW = "what its properties state is as they read now";
-const RESTATED = `${OVERTAKEN}, so ${NOW}`;
+const RESTATED = "what its properties state is as they read now";
+const WITHHELD = "what its properties state can't be told";
 const REWORDED = "a property given without its words reads otherwise on Aristotle by now";
 
 type Kept = ProofRecord & { readonly runId: string };
@@ -144,12 +144,15 @@ const shown = Effect.fn("shown")(function* (
   config: aristotle.AristotleConfig | undefined,
   record: Kept,
   whole: boolean,
-  sends: ReadonlyArray<{ readonly into: string; readonly at: string }>,
+  sends: ReadonlyArray<{ readonly into: string; readonly at: string; readonly own: boolean }>,
 ) {
   const { on } = record;
-  const followed = sends.some(
+  const after = sends.filter(
     ({ into, at }) => into === on?.project && (record.sent === undefined || at > record.sent.at),
   );
+  const followed = after.length > 0;
+  // Another V3 Studio project's proof may have put the words there now.
+  const theirs = after.some(({ own }) => !own);
   // A conversation project has one task for every proof, which then shows the later one. Elsewhere
   // this one's task still says how it stands, but the properties are the project's.
   const later = followed && (on?.task === null || on?.task === on?.project);
@@ -178,24 +181,35 @@ const shown = Effect.fn("shown")(function* (
       ? now
       : (record.result?.updated ?? null);
   const stated =
-    config === undefined || on === undefined || result === undefined || !whole
+    config === undefined || on === undefined || result === undefined || !whole || theirs
       ? null
       : yield* aristotle.statedNow(config, on.project);
   const states = new Map(stated?.map((each) => [`${each.id} ${each.mark}`, each.states]));
   // Only while a property reads as it did are the words there now surely its own.
   const worded = result?.properties.map(({ id, mark }) => states.has(`${id} ${mark}`)) ?? [];
+  const words = theirs
+    ? whole && worded.length > 0
+      ? WITHHELD
+      : undefined
+    : worded.includes(true)
+      ? RESTATED
+      : undefined;
   const why = [
     stands.why,
     open && seen === null && record.state === "ended" && record.result?.status !== "PAUSED"
       ? REOPENED
       : undefined,
     unread ? (followed ? MIXED : UNREAD) : undefined,
-    followed && seen === null && worded.includes(true)
+    followed && seen === null && words !== undefined
       ? stands.why === PASSED
-        ? NOW
-        : RESTATED
+        ? words
+        : `${OVERTAKEN}, so ${words}`
       : undefined,
-    whole && worded.includes(false) ? (stated === null ? UNWORDED : REWORDED) : undefined,
+    whole && !theirs && worded.includes(false)
+      ? stated === null
+        ? UNWORDED
+        : REWORDED
+      : undefined,
     result !== undefined && result.left === undefined ? UNLISTED : undefined,
   ]
     .filter((each) => each !== undefined)
@@ -286,7 +300,7 @@ export const dispatcherProofs = (
         },
         Effect.gen(function* () {
           const config = loadMachine()?.aristotle;
-          const sends = yield* allSends;
+          const sends = yield* allSends(who.project);
           const records = (yield* allRecords(who.project)).filter(
             ({ runId }) => asked.runId === undefined || runId === asked.runId,
           );

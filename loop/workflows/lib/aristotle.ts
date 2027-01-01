@@ -242,7 +242,9 @@ const firstSaid = (exit: Exit, reply: Record<string, unknown> | undefined) => {
   const lines = exit.stderr.split("\n").filter((line) => line.trim() !== "");
   const line =
     text(field(reply, "error")).trim().split("\n")[0] ||
-    (lines.find((each) => /^(?:Error:|ERROR - )/.test(each)) ?? lines[0] ?? "");
+    (lines.find((each) => /^(?:Error:|ERROR - |aristotle [a-z]+: error: )/.test(each)) ??
+      lines[0] ??
+      "");
   return cut(scrub(line.replace(/^ERROR - /, "")), 300);
 };
 
@@ -250,12 +252,10 @@ const firstSaid = (exit: Exit, reply: Record<string, unknown> | undefined) => {
 export const shortIn = (words: string): Short | undefined =>
   NO_BUDGET.test(words) ? "member" : NO_CREDITS.test(words) ? "organization" : undefined;
 
-const failure = (what: string, exit: Exit) => {
-  const last = said(exit);
-  return new Error(
-    `Aristotle's CLI ${what} exited ${exit.code ?? "on a signal"}${last === "" ? "" : `: ${last}`}`,
+const failure = (what: string, exit: Exit, words = said(exit)) =>
+  new Error(
+    `Aristotle's CLI ${what} exited ${exit.code ?? "on a signal"}${words === "" ? "" : `: ${words}`}`,
   );
-};
 
 const attempt = <A>(use: (signal: AbortSignal) => Promise<A>) =>
   Effect.tryPromise({
@@ -467,8 +467,12 @@ const notStarted = (
   reply: Record<string, unknown> | undefined,
   what: string,
 ): Started => {
-  const error = text(field(reply, "error"));
-  if (text(field(reply, "outcome")) === "not_processed") {
+  // Of a send the CLI repeated, the first try may have gone in, whatever came of the last. Once it
+  // says that one went in, the exit is of a read after it.
+  const open = SENT_AGAIN.test(exit.stderr) || WENT_IN.test(exit.stderr);
+  const words = firstSaid(exit, reply);
+  if (!open && text(field(reply, "outcome")) === "not_processed") {
+    const error = text(field(reply, "error"));
     const short = shortIn(error);
     return {
       state: "refused",
@@ -476,9 +480,6 @@ const notStarted = (
       ...(short === undefined ? {} : { short }),
     };
   }
-  // Of a send the CLI repeated, the first try may have gone in, whatever came of the last. Once it
-  // says that one went in, the exit is of a read after it.
-  const open = SENT_AGAIN.test(exit.stderr) || WENT_IN.test(exit.stderr);
   // A refusal for credits starts nothing, but exits as a rate limit does (6), and on an account of
   // conversation projects says so on stderr alone.
   const short = exit.code === 6 ? shortIn(exit.stderr) : undefined;
@@ -487,11 +488,10 @@ const notStarted = (
   if (!open && (short !== undefined || [2, 4, 5].includes(exit.code ?? 0))) {
     return {
       state: "refused",
-      why: failure(what, exit).message,
+      why: failure(what, exit, words).message,
       ...(short === undefined ? {} : { short }),
     };
   }
-  const words = firstSaid(exit, reply);
   return { state: "unknown", ...(words === "" ? {} : { said: words }) };
 };
 

@@ -470,36 +470,47 @@ describe("a dispatcher's look at its project's proofs", () => {
   });
 
   it("says that an ended proof's properties may have been restated by a later one", async () => {
-    const [run] = await look(
-      ([first, second], [marks]) => ({
-        "project-1": {
-          "run-1": {
-            "proof/1": record({
-              state: "ended",
-              on: first!,
-              result: {
-                status: "COMPLETE",
-                updated: null,
-                summary: "",
-                url: null,
-                left: [],
-                properties: [{ ...marks![0]!, name: "push_in_bounds", outcome: "proved", why: "" }],
-              },
-            }),
-            "proof/2": record({ on: second!, at: "2026-12-20T11:00:00.000Z" }),
-          },
+    const after =
+      "a later proof went into its Aristotle project since, so what its properties state";
+    const proved = { name: "push_in_bounds", result: "proved" };
+    for (const [project, why, property] of [
+      [
+        "project-1",
+        `${after} is as they read now`,
+        { ...proved, states: "push never writes past data." },
+      ],
+      // Those words may be another V3 Studio project's, so they aren't given.
+      ["project-2", `${after} can't be told`, proved],
+    ] as const) {
+      const [run] = await look(
+        ([first, second], [marks]) => {
+          const ended = record({
+            state: "ended",
+            on: first!,
+            result: {
+              status: "COMPLETE",
+              updated: null,
+              summary: "",
+              url: null,
+              left: [],
+              properties: [{ ...marks![0]!, name: "push_in_bounds", outcome: "proved", why: "" }],
+            },
+          });
+          const later = record({ on: second!, at: "2026-12-20T11:00:00.000Z" });
+          return project === "project-1"
+            ? { "project-1": { "run-1": { "proof/1": ended }, "run-2": { "proof/1": later } } }
+            : {
+                "project-1": { "run-1": { "proof/1": ended } },
+                "project-2": { "run-2": { "proof/1": later } },
+              };
         },
-      }),
-      [{ runId: "run-1" }],
-      [{ result: RESULT }, { result: RESULT }],
-      { continues: true },
-    );
-    expect(given(run).proofs[1]).toMatchObject({
-      state: "ended",
-      why: "a later proof went into its Aristotle project since, so what its properties state is as they read now",
-      found: "1 proved",
-      properties: [{ name: "push_in_bounds", states: "push never writes past data." }],
-    });
+        [{ runId: "run-1" }],
+        [{ result: RESULT }, { result: RESULT }],
+        { continues: true },
+      );
+      expect(given(run).proofs).toMatchObject([{ state: "ended", why, found: "1 proved" }]);
+      expect(given(run).proofs[0]!["properties"]).toEqual([property]);
+    }
   });
 
   it("says what it couldn't read again of an ended proof", async () => {

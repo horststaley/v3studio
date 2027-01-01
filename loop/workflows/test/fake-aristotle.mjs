@@ -321,16 +321,18 @@ if (
     wanting.scope === "member"
       ? "You reached your monthly credit budget. An organization admin can raise it, or you can try again once the month ends in UTC."
       : "Your organization needs credits to start a run. An admin of Acme Orchard can buy credits at https://aristotle.test/settings/billing?organization=1.";
+  if (wanting.again !== undefined) {
+    process.stderr.write(`Retrying in 1.2 s after ${wanting.again}\n`);
+  }
   if (state.conversation === undefined) {
     print({
       outcome: "not_processed",
       error: `${why} No run was started, so it is safe to submit it again.`,
     });
   } else {
-    if (wanting.again !== undefined) {
-      process.stderr.write(`Retrying in 1.2 s after ${wanting.again}\n`);
-    }
     process.stderr.write(`ERROR - ${why}\n`);
+    // Its notice of a newer version comes last.
+    process.stderr.write("A newer version of aristotlelib is out.\n");
   }
   process.exit(6);
 }

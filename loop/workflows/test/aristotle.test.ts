@@ -390,7 +390,12 @@ describe("Aristotle's CLI, as the client reads it", () => {
             outOfCredits: { sends: 1, ...(scope === undefined ? {} : { scope }) },
             ...(conversation === undefined ? {} : { conversation }),
           });
-          expect(sent).toMatchObject({ state: "refused", short: scope ?? "organization" });
+          expect(sent).toMatchObject({
+            state: "refused",
+            short: scope ?? "organization",
+            // The CLI's own words, and not what it says after them.
+            why: expect.stringMatching(/credit/),
+          });
           expect(read()!.projects).toEqual([]);
         }
       }
@@ -404,10 +409,16 @@ describe("Aristotle's CLI, as the client reads it", () => {
           sending([], { outOfCredits: { sends: 1, again }, conversation: "new" }),
           ({ sent }) => sent,
         );
-      expect(yield* refusedAfter("ReadTimeout on POST /projects")).toMatchObject({
-        state: "unknown",
-        said: expect.stringContaining("credits"),
-      });
+      const ordinary = yield* Effect.map(
+        sending([], { outOfCredits: { sends: 1, again: "429 on POST /projects" } }),
+        ({ sent }) => sent,
+      );
+      for (const sent of [yield* refusedAfter("ReadTimeout on POST /projects"), ordinary]) {
+        expect(sent).toMatchObject({
+          state: "unknown",
+          said: expect.stringContaining("credits"),
+        });
+      }
       // Nor from any other refusal of the last try.
       const blocked = (proxiedAfter: string) =>
         Effect.map(sending([], { proxiedAfter, conversation: "new" }), ({ sent }) => sent);
