@@ -86,11 +86,12 @@ const taskJson = (task, status) => ({
         : ""
       : (task.script.result?.summary ?? ""),
 });
-/** The task's questions with no answer, less those it went on without. */
+/** The task's questions with no answer, less those it went on without or asks only later. */
 const openOf = (task) =>
   (task.script.questions ?? []).filter(
     (question) =>
       !(question.id in task.answers) &&
+      (task.looks ?? 0) >= (task.script.asksAtLook ?? 0) &&
       !(task.script.goesOnAfter !== undefined && task.watches > task.script.goesOnAfter),
   );
 /** Whether it has ended with its questions open, which its next watch or look then finds. */
@@ -432,9 +433,20 @@ if (command === "show" && !args.includes("--non-interactive")) {
   if (state.looks === "limited") process.exit(6);
   const task = taskById(state, option("--task"));
   const project = state.projects.find((each) => each.id === task.project);
+  task.looks = (task.looks ?? 0) + 1;
+  const unread = task.script.lookExits?.[task.looks];
+  if (unread !== undefined) {
+    write(state);
+    process.stderr.write(unread === 5 ? "Not signed in\n" : "The server didn't answer\n");
+    process.exit(unread);
+  }
   const pause = pausedNow(state, task, task.watches);
-  if (endedAsking(task)) end(state, task);
+  if (endedAsking(task) || task.looks >= task.script.endsAtLook) end(state, task);
   write(state);
+  if (task.script.lookTakes !== undefined) {
+    release();
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, task.script.lookTakes);
+  }
   const limit = Number(option("--limit") ?? 0);
   print({
     project_id: project.id,
@@ -530,7 +542,7 @@ if (command === "show") {
   }
   const holding =
     late ||
-    ((task.script.hold === true || task.again === true) &&
+    (((task.script.hold === true && !task.ended) || task.again === true) &&
       (task.script.endOnWatch === undefined || task.watches < task.script.endOnWatch));
   if (holding) {
     release();

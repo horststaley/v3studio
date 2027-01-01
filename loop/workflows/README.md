@@ -257,6 +257,14 @@ maintainer could get wrong:
   project is told by what it changed itself: the properties it stated or reopened, and the questions
   it asked, compared with what the run stored before it sent. A status that is neither
   one under way nor one ended sends nothing: the run looks again.
+- While the card that asks whether to wait on is open (`…/late/<n>`), the `…/late/<n>/look` step beside
+  it goes on looking, as beside the card about a pause. It takes the card back once the proof ended,
+  paused or asked something new, with that as the reason, and the next watch takes that up. A proof
+  that paused or asked gets no new "Wait for a proof" for it, as the owner gave it none. However long
+  Aristotle can't be read, the card stays. An answer that comes first counts, and the time the card
+  was open doesn't count against the wait. The card says how far the proof was at the last look: how
+  many properties were proved, refuted and still open, when that last changed, and that such numbers
+  can stand still for hours and then jump.
 - When the wait runs out just as a question was handled, the run looks once more before it asks the
   owner whether to wait on: once a wait, so a proof that keeps asking still reaches them. How many
   questions got no answer is said on the merge question and in the pull request's comment.
@@ -287,7 +295,8 @@ of the run's own. With none named, nothing changes.
   itself.
 - **One at a time.** Tickets take turns in a project, from the look at it to the run's end. The next
   one waits, and its run's page names the ticket it takes turns with. A run the owner started there themselves is
-  waited for too, and after "Wait for a proof" the owner is asked whether to wait on.
+  waited for too, and after "Wait for a proof" the owner is asked whether to wait on. That card goes
+  away by itself once nothing runs in the project any more.
 - **A run of the loop's that pauses in its turn**, as after an error (not one Aristotle paused), gives its place up, and goes on once it gets it
   back. If another ticket's run went into the project meanwhile, the paused one doesn't read its own
   result any more, as the project holds both: the merge question says there is no proof and why.

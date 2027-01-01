@@ -8,6 +8,7 @@ import {
   checkedOutcome,
   contentProblems,
   differing,
+  farNow,
   folderOf,
   mergeLine,
   nameless,
@@ -533,6 +534,26 @@ describe("how a proof reads in the Workflows tab", () => {
     expect(waitingTask(["src/a.c"], progressOf([], [], AT), undefined).points).toEqual([
       "At 14:10 UTC, Aristotle listed no property of this run yet.",
     ]);
+  });
+
+  it("says on a card how far it is, with the day, and nothing where Aristotle gave no numbers", () => {
+    const listed = [
+      standing("0", "proved"),
+      standing("1", "refuted"),
+      standing("2", "unresolved"),
+      standing("3", "unknown"),
+    ];
+    const day = AT.slice(0, 10);
+    expect(farNow(progressOf(listed, [], AT))).toBe(
+      `By ${day}, 14:10 UTC: 1 proved, 1 refuted and 2 still open. The numbers last changed at 13:05 UTC.`,
+    );
+    expect(farNow(progressOf(listed, [{ id: "0", mark: "proved" }], AT))).toBe(
+      `By ${day}, 14:10 UTC: 0 proved, 1 refuted and 2 still open. Not counted: 1 other property the project held before, which reads as it did. The numbers last changed at 13:05 UTC.`,
+    );
+    expect(farNow(progressOf([], [], AT))).toBe(
+      `By ${day}, 14:10 UTC, Aristotle listed no property of this run yet.`,
+    );
+    expect(farNow(undefined)).toBeUndefined();
   });
 
   it("says who answered each question, or that no one did", () => {

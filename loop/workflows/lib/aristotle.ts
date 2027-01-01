@@ -1160,6 +1160,31 @@ export const wentOn = (
   }).pipe(Effect.orElseSucceed(() => null));
 
 /**
+ * What the next `watch` of a run under way would find, waiting for nothing: that it `ended` or
+ * `paused`, or `asked` something not `handled` yet; null while it works on, or Aristotle doesn't say.
+ * It only reads.
+ */
+export const newsOf = (
+  config: AristotleConfig,
+  project: string,
+  task: string | null,
+  before: Before | undefined,
+  handled: ReadonlyArray<string>,
+) =>
+  attempt(async (signal): Promise<"ended" | "paused" | "asked" | null> => {
+    const reply = await look(config, project, task, signal, before === undefined ? 0 : EVENTS);
+    const open = await openQuestions(config, project, task, signal);
+    const asked = open?.filter(
+      ({ id, pending }) => pending && before?.questions?.includes(id) !== true,
+    );
+    const stands = standOf(reply, before, asked === undefined || asked.length > 0);
+    if (stands === "paused") return "paused";
+    if (stands === "ended") return Array.isArray(field(reply, "properties")) ? "ended" : null;
+    const fresh = asked?.some(({ id }) => !handled.includes(id)) === true;
+    return stands === "working" && fresh ? "asked" : null;
+  }).pipe(Effect.orElseSucceed(() => null));
+
+/**
  * Whether the login's organization has credits left: `none` at a balance of 0, or where the CLI may
  * only say that it is out of them; null when it doesn't tell. It starts and bills nothing.
  */

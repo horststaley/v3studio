@@ -435,16 +435,20 @@ const tally = (properties: ReadonlyArray<Property>) => {
   ]);
 };
 
-/** How far a paused run got, as the owner's card about it says. */
-export const farLine = (result: View) => {
-  const proved = ofOutcome(result, "proved").length;
-  const refuted = ofOutcome(result, "refuted").length;
-  const earlier = result.earlier?.length ?? 0;
-  return `So far: ${proved} proved, ${refuted} refuted and ${result.properties.length - proved - refuted} still open.${
+/** How far a run got, as the owner's cards say it, less the `earlier` properties. */
+const farAs = (when: string, proved: number, refuted: number, open: number, earlier: number) =>
+  `${when}: ${proved} proved, ${refuted} refuted and ${open} still open.${
     earlier === 0
       ? ""
       : ` Not counted: ${count(earlier, "other property", "other properties")} the project held before, which ${earlier === 1 ? "reads" : "read"} as ${earlier === 1 ? "it" : "they"} did.`
   }`;
+
+/** How far a paused run got, as the owner's card about it says. */
+export const farLine = (result: View) => {
+  const proved = ofOutcome(result, "proved").length;
+  const refuted = ofOutcome(result, "refuted").length;
+  const open = result.properties.length - proved - refuted;
+  return farAs("So far", proved, refuted, open, result.earlier?.length ?? 0);
 };
 
 /** How a run that didn't complete ended, in the words of its status. */
@@ -848,6 +852,20 @@ const lasting = (ms: number) => {
         .slice(first, first + 2)
         .flatMap(([number, one, many]) => (number === 0 ? [] : [count(number, one, many)]))
         .join(" ");
+};
+
+/**
+ * How far a run under way was when the loop last looked, as the card that asks whether to wait on
+ * says it: undefined where Aristotle gave no numbers.
+ */
+export const farNow = (progress: ProofProgress | undefined) => {
+  if (progress === undefined) return undefined;
+  const { proved, refuted, unresolved, open, earlier, changed, at } = progress;
+  // With its day: the card can stay open for days.
+  const when = clock(at, "");
+  return proved + refuted + unresolved + open === 0
+    ? `By ${when}, Aristotle listed no property of this run yet.`
+    : `${farAs(`By ${when}`, proved, refuted, unresolved + open, earlier)}${changed === null ? "" : ` The numbers last changed at ${clock(changed, at)}.`}`;
 };
 
 /** The wait's row while it runs: how far the proof was when the run last looked. */
