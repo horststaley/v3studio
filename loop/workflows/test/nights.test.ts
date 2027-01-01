@@ -149,7 +149,7 @@ while [ $# -gt 0 ]; do
   case "$1" in --status) status=$2; shift ;; --jq) jq=$2; shift ;; esac
   shift
 done
-/usr/bin/jq -c --arg s "$status" 'map(select($s == "completed" or .conclusion == $s))' runs.json | /usr/bin/jq -r "$jq"
+/usr/bin/jq -c --arg s "$status" 'map(select(if $s == "completed" then .conclusion != "" else .conclusion == $s end))' runs.json | /usr/bin/jq -r "$jq"
 `,
     );
     const ran = runs(FINDS, folder, {
@@ -165,6 +165,8 @@ done
   };
   const passed = (at: Past["at"]): Past => ({ at, conclusion: "success" });
   const failed = (at: Past["at"]): Past => ({ at, conclusion: "failure" });
+  /** As `gh` lists one that hasn't ended. */
+  const going = (at: Past["at"]): Past => ({ at, conclusion: "" });
   const chosen: Past = {
     at: "second",
     conclusion: "success",
@@ -173,6 +175,11 @@ done
 
   it.each([
     ["the last night that passed", [passed("second")], "base=second"],
+    [
+      "it too while this night is listed, still going",
+      [going("third"), passed("second")],
+      "base=second",
+    ],
     [
       "the last that passed, past later ones that failed",
       [failed("second"), passed("first")],
@@ -380,6 +387,8 @@ interface Past {
   readonly title?: string;
   /** What its log says of the end, where not as its exit code alone. */
   readonly words?: string;
+  /** What its log counts, where not by what Aristotle holds. */
+  readonly counts?: string;
   /** How its run ended on Aristotle; COMPLETE by default. */
   readonly ended?: string;
   readonly task?: FakeProject["task"];
@@ -407,7 +416,7 @@ const studio = async () => {
   /** A night that ended on GitHub just now. */
   const night = Effect.fn("test.night")(function* (id: number, past: Past) {
     const { how, found, named = 1, title, words = "", ended = "COMPLETE", task } = past;
-    const { mute } = past;
+    const { mute, counts } = past;
     const all = github.state.workflows.get(FILE) ?? { state: "active", runs: [] };
     github.state.workflows.set(FILE, all);
     const refuted = found?.filter(({ outcome }) => outcome === "refuted").length ?? 0;
@@ -421,7 +430,10 @@ const studio = async () => {
             ? ["##[error]No new commits since https://github.test/runs/1 failed. Run it by hand."]
             : []),
           ...(ran && how < 2
-            ? [`Properties: ${found?.length ?? 0}. Refuted: ${refuted}. Errors: 0. No result: 0.`]
+            ? [
+                counts ??
+                  `Properties: ${found?.length ?? 0}. Refuted: ${refuted}. Errors: 0. No result: 0.`,
+              ]
             : []),
           ...(words === "" ? [] : [words]),
           ...(green ? [] : [`##[error]Process completed with exit code ${ran ? how : 1}.`]),
@@ -640,8 +652,9 @@ describe("reading Aristotle's nights", () => {
               yield* s.night(4, { how: 8 });
               yield* s.night(5, { how: 0, found: PROVED, named: 2 });
               yield* s.night(6, { how: 1 });
-              // With a question alone, and nothing refuted.
-              yield* s.night(7, { how: 1, found: PROVED });
+              // With a question alone, and nothing refuted: the count leaves out what it reached.
+              const counts = "Properties: 0. Refuted: 0. Errors: 1. No result: 0.";
+              yield* s.night(7, { how: 1, found: PROVED, counts });
               expect(ends(yield* s.w.nights).toSorted()).toEqual(
                 [
                   "Changed code: 1 of 2 properties proved and 1 without a result. Aristotle stopped with questions only you can answer",
