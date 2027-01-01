@@ -2,9 +2,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { functionAt } from "../lib/functionAt.ts";
 
-/** The function of the one line of `text` that has `HERE`. */
+/** The function of the one line of `text` that has `HERE`, in braces or in code whose braces it closes. */
 const at = (file: string, text: string) =>
-  functionAt(file, text, text.split("\n").findIndex((line) => line.includes("HERE")) + 1);
+  functionAt(
+    file,
+    `${text}}}}}\n`,
+    text.split("\n").findIndex((line) => line.includes("HERE")) + 1,
+  );
 
 describe("the function a line is in", () => {
   it.each([
@@ -20,6 +24,7 @@ describe("the function a line is in", () => {
     ["the other, after it", "fn a() {\n  fn b() {\n  }\n  HERE\n}\n", "a"],
     ["a method", "impl<'a> Ring<'a> {\n  fn push(&'a self) {\n    HERE\n  }\n}\n", "push"],
     ["no function, after one", "fn a() {\n  '}';\n}\nconst A: u8 = 1; // HERE\n", null],
+    ["a name that is a word of Rust", "fn r#type() {\n  HERE\n}\n", "type"],
     ["a comment's words", 'fn a() {\n  /* }\n fn b() {\n */ let s = r#"}"}"#;\n HERE\n', "a"],
   ])("in Rust is that of %s", (_, text, name) => {
     expect(at("src/ring.rs", text)).toBe(name);
@@ -57,6 +62,14 @@ describe("the function a line is in", () => {
     ["~Ring() {", "~Ring"],
     ["bool operator==(const Ring &o) const {", "operator=="],
     ["int operator()(int v) {", "operator()"],
+    ["Ring &operator<<(std::vector<int> v) {", "operator<<"],
+    ["explicit operator bool() const {", "operator bool"],
+    ["void lock() EXCLUSIVE_LOCKS_REQUIRED(mu_) {", "lock"],
+    ["void f() noexcept(noexcept(g(std::declval<T>()))) {", "f"],
+    // What it returns is around it, or a macro that could be it is beside it.
+    ["int (*rows(void))[3] {", null],
+    ["void (*signal(int n, void (*cb)(int)))(int) {", null],
+    ["void lock() requires_lock(mu_) {", null],
     ["auto make() -> std::function<void()> {", "make"],
     ["template <class T> std::vector<T> all(T v,\n    int n) {", "all"],
     // It sets a member with braces, which this doesn't read.
@@ -75,6 +88,8 @@ describe("the function a line is in", () => {
     ["module m;\nfunction automatic logic [3:0] next(input a);\n  HERE\nendfunction\n", "next"],
     ["module m;\ntask run;\nendtask\n  // endmodule\n  HERE\nendmodule\n", "m"],
     ['import "DPI-C" function int f(int a);\nmodule m;\nendmodule\n// HERE\n', null],
+    ["module m;\ncovergroup c with function sample(int x);\nendgroup\n  HERE\nendmodule\n", "m"],
+    ['module m;\nendmodule\nexport "DPI-C" function f;\n// HERE\nmodule n;\nendmodule\n', null],
   ])("in Verilog is its module, task or function: %#", (text, name) => {
     expect(at("rtl/fifo.sv", text)).toBe(name);
   });
