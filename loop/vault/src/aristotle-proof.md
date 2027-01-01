@@ -15,8 +15,10 @@ GEN-290 changed `store.rs`, `server.rs` and `main.rs`. For what changed, the tes
   every other login alone; at most 500 logins; a list shows only the public fields.
 - **Requests and setup keys:** each is read by exactly the stated rules, and a stored setup key can't make the
   service fail. A warden's answer is taken for an allow only where the rules say so.
-- **Replacing the file:** at every moment, a kill or a power cut leaves the whole old file or the whole new one, and
-  "saved", "not saved" and "unsure" mean what they say. No other file in the folder is touched.
+- **Replacing the file:** at every moment, a kill leaves the whole old file or the whole new one. So does a power cut,
+  if the old file was safely on the disk. If the change before ended "unsure", the file from before that change may
+  come back instead, or none after an "unsure" make. With the same condition, "saved", "not saved" and "unsure" mean
+  what they say. Of the other files in the folder only the second one, the store's name with `.new`, is touched.
 - **Making and restoring:** one make at a time refuses where a file is, and gives the recovery key back exactly when its store is in
   place, and writes it nowhere. A restore with a wrong key or a broken file changes nothing.
 - **Answers:** nothing is saved without the warden's allow. No reply and no log line held a password or a setup key,
