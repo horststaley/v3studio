@@ -583,6 +583,10 @@ describe("Aristotle's CLI, as the client reads it", () => {
       expect(yield* find({ ...lost, lookupBlocked: true })).toEqual({ state: "unknown" });
       // Made, but cut off before it got its name.
       expect(yield* find({ loseSubmit: true, unnamed: true })).toEqual({ state: "unknown" });
+      // It comes first in the list, before one from long ago.
+      expect(yield* find({ loseSubmit: true, unnamed: true, projects: [other] })).toEqual({
+        state: "unknown",
+      });
       // Made, and archived since, which the lookup by name leaves out.
       for (const unnamed of [false, true]) {
         const archived = { loseSubmit: true, archivesNew: true, unnamed };
@@ -692,9 +696,9 @@ describe("the projects a login has", () => {
       });
       const listed = yield* aristotle.listProjects(config);
       expect(listed?.cut).toBe(false);
-      // The last is the one `started` made.
-      expect(listed?.projects.map(({ id }) => id).slice(0, 4)).toEqual(["a", "c", "d", "e"]);
-      expect(listed?.projects[0]?.name).toBe("Project a");
+      // The first is the one `started` made, as the newest.
+      expect(listed?.projects.map(({ id }) => id).slice(1)).toEqual(["a", "c", "d", "e"]);
+      expect(listed?.projects[1]?.name).toBe("Project a");
     }),
   );
 

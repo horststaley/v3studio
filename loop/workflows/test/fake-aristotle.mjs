@@ -259,14 +259,15 @@ if (command === "list") {
   const from = Number(option("--pagination-key") ?? 0);
   const size = state.pageSize ?? Number(option("--limit"));
   const shows = (state.lookups ?? 0) >= (state.showsAtLookup ?? 0);
-  const listed = state.projects.filter(
-    (project) => shows && (project.archived === true) === args.includes("--archived"),
-  );
+  const created = (project) => project.created ?? "2026-01-01T00:00:00+00:00";
+  const listed = state.projects
+    .filter((project) => shows && (project.archived === true) === args.includes("--archived"))
+    .toSorted((a, b) => Date.parse(created(b)) - Date.parse(created(a)));
   print(
     listed.slice(from, from + size).map((project) => ({
       project_id: project.id,
       name: project.name,
-      created_at: project.created ?? "2026-01-01T00:00:00+00:00",
+      created_at: created(project),
       last_updated: changedLast(project),
       read_only: project.readOnly === true,
       has_files: Object.keys(project.files).length > 0,
