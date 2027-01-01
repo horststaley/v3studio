@@ -485,12 +485,10 @@ const noteStart = (
     case "started":
       return note(ctx, job, offer, {
         state: "started",
-        on: {
-          project: started.project,
-          task: started.task,
-          url: started.url ?? null,
-          ...(plan.kind === "fresh" ? {} : { before: beforeOf(plan, started.task) }),
-        },
+        on: onOf(
+          { project: started.project, task: started.task, url: started.url ?? null },
+          plan.kind === "fresh" ? undefined : beforeOf(plan, started.task),
+        ),
       });
     case "refused":
       return never;
@@ -549,6 +547,17 @@ const beforeOf = (plan: Plan & { readonly kind: "continue" }, task: string | nul
   carried: plan.before.properties
     .filter((property) => !plan.reported.includes(property))
     .map(({ id }) => id),
+});
+
+/** Where a proof is on Aristotle, as its record keeps it. */
+const onOf = (
+  { project, task, url }: Pick<Sent, "project" | "task" | "url">,
+  before: aristotle.Before | undefined,
+): NonNullable<ProofRecord["on"]> => ({
+  project,
+  task,
+  url,
+  ...(before === undefined ? {} : { before }),
 });
 
 /**
@@ -917,7 +926,11 @@ const confirm = Effect.fn("confirm")(function* (
   earlier: ReadonlyArray<string> | null,
 ) {
   if (yield* overtaken(ctx, plan)) {
-    yield* note(ctx, job, offer, { state: "lost", why: OVERTAKEN });
+    yield* note(ctx, job, offer, {
+      state: "lost",
+      why: OVERTAKEN,
+      on: onOf(sent, plan.kind === "fresh" ? undefined : beforeOf(plan, sent.task)),
+    });
     return OVERTAKEN;
   }
   const gathered = yield* gather(ctx, job, offer, changed, plan);
@@ -1466,7 +1479,7 @@ const runs = Effect.fn("runs")(function* (
   }
   if (missing === OVERTAKEN) return { kind: "lost", why: OVERTAKEN } satisfies Came;
   if (missing !== null) {
-    return yield* older(ctx, name("older"), job, offer, missing, to, sent.url, inProof);
+    return yield* older(ctx, name("older"), job, offer, missing, to, onOf(sent, before), inProof);
   }
 
   const waitMs = Duration.toMillis(span(ctx.wait));
@@ -1501,19 +1514,15 @@ const runs = Effect.fn("runs")(function* (
       },
       Effect.gen(function* () {
         if (yield* overtaken(ctx, to)) {
-          yield* note(ctx, job, offer, { state: "lost", why: OVERTAKEN });
+          yield* note(ctx, job, offer, {
+            state: "lost",
+            why: OVERTAKEN,
+            on: onOf(sent, before),
+          });
           return { state: "overtaken" as const };
         }
         // At every watch, for a proof that started before its run kept this.
-        yield* note(ctx, job, offer, {
-          state: "started",
-          on: {
-            project: sent.project,
-            task: sent.task,
-            url: sent.url,
-            ...(before === undefined ? {} : { before }),
-          },
-        });
+        yield* note(ctx, job, offer, { state: "started", on: onOf(sent, before) });
         return yield* timed(ctx, sent, reported, before, most(watchMs));
       }),
     );
@@ -1585,7 +1594,17 @@ const runs = Effect.fn("runs")(function* (
               }),
             )
           : undefined;
-      const done = yield* ended(ctx, name("result"), job, offer, final, view, results, inProof);
+      const done = yield* ended(
+        ctx,
+        name("result"),
+        job,
+        offer,
+        final,
+        before,
+        view,
+        results,
+        inProof,
+      );
       if (
         pull === undefined ||
         view.uncounted !== undefined ||
@@ -1751,13 +1770,13 @@ const older = Effect.fn("older")(function* (
   offer: proof.Offered,
   missing: NonNullable<typeof ProofMissing.Type>,
   to: Plan,
-  page: string | null,
+  where: NonNullable<ProofRecord["on"]>,
   inProof: Rows,
 ) {
   const { why, unread, stands, url } =
     typeof missing === "string"
-      ? { why: missing, unread: false, stands: undefined, url: page }
-      : { ...missing, url: missing.url ?? page };
+      ? { why: missing, unread: false, stands: undefined, url: where.url }
+      : { ...missing, url: missing.url ?? where.url };
   // The CLI's own words can name an account: the step has them, the pull request doesn't.
   const shown = why.startsWith(aristotle.UNREAD) ? aristotle.UNREAD : why;
   const on: proof.RanOn = unread ? "unread" : to.kind === "fresh" ? "new" : "older";
@@ -1779,7 +1798,10 @@ const older = Effect.fn("older")(function* (
       },
     },
     Effect.andThen(
-      Effect.andThen(onPage(url), note(ctx, job, offer, { state: "other", why: shown })),
+      Effect.andThen(
+        onPage(url),
+        note(ctx, job, offer, { state: "other", why: shown, on: { ...where, url } }),
+      ),
       tell(ctx, stepName, job, proof.olderComment(at, shown, on)),
     ),
   );
@@ -1832,6 +1854,7 @@ const ended = Effect.fn("ended")(function* (
   job: Job,
   offer: proof.Offered,
   sent: Sent,
+  before: aristotle.Before | undefined,
   result: proof.View,
   results: SpecResults | undefined,
   inProof: Rows,
@@ -1853,7 +1876,11 @@ const ended = Effect.fn("ended")(function* (
     Effect.andThen(
       Effect.andThen(
         onPage(sent.url),
-        note(ctx, job, offer, { state: "ended", result: proof.found(result) }),
+        note(ctx, job, offer, {
+          state: "ended",
+          result: proof.found(result),
+          on: onOf(sent, before),
+        }),
       ),
       tell(ctx, stepName, job, proof.resultComment(at, result)),
     ),

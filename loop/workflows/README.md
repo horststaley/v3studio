@@ -231,14 +231,12 @@ maintainer could get wrong:
   for it (by the project's name, or a task `aristotle tasks` didn't list before) and asks the
   owner when it can't tell. A conversation project keeps one task id, so its result counts only
   once `last_updated_at` moves past the last proof's.
-- "It never started" is said only of a send refused for credits, or of a new project that Aristotle,
-  asked after every look, says it doesn't have. The owner is then asked "Try again" or "Go on
-  without it"; of a project it didn't have, a try looks once more before it sends. Exit 4 alone
-  isn't that answer, as a proxy's refusal has it too, nor is exit 6 alone a refusal for credits, as
-  a rate limit has it: `lib/aristotle.ts` goes by the CLI's words. An account of conversation
-  projects names a project only after it makes it, so a new one there without the loop's name also
-  leaves it open. Whatever can't be told keeps the question whether to send again. So does a prompt
-  whose send into an existing project got no clear answer, as no look by name settles that.
+- "Try again" or "Go on without it" is asked only after a send refused for credits, or of a new
+  project that Aristotle, asked after every look, says it doesn't have. Exit 4 or 6 alone says
+  neither, as a proxy's refusal and a rate limit have them too: `notStarted` and `findByName` in
+  `lib/aristotle.ts` go by the CLI's words, and leave it open where a try the CLI repeated, or a
+  project without the loop's name, may be the proof. Whatever is left open keeps the question
+  whether to send again.
 - An answer to a question sets a finished proof of a conversation project going again, for more
   credits, on a copy of the code that reaches no pull request. So a finished proof counts as
   finished whatever it left unanswered, and each answer goes only after a look, in the same step,
@@ -589,10 +587,9 @@ asks Aristotle with the loop's login, on the server. So the key reaches no box, 
 project, and nothing there is started, answered or stopped. A proof that ended before runs kept this
 isn't listed. What a run took as a proof's result stands, and isn't asked about again, but for a paused
 one and a conversation project's that left a question: either may have gone on since. A later proof in
-the same Aristotle project, whatever V3 Studio project sent it, can change what the project holds. Of
-an earlier one that is asked about again, the view then gives no properties, as they can't be told from
-the later one's, and says so. Of one that ended, it gives what its run took as the result; a look at
-its run adds what each property states now, and says that this may be the later one's words.
+the same Aristotle project, whatever V3 Studio project sent it, changes what that project holds:
+`shown` in `lib/dispatcherProofs.ts` keeps the two apart. What can't be told is left out, and `why`
+says so.
 
 In `t3_workflow` it also lists, reads, resumes and cancels its own project's runs, and lists their open
 questions: the runs about the project's tickets, and those it started for itself, such as a card, a
