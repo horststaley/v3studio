@@ -385,6 +385,22 @@ it.effect("leaves no file of a step's own pictures behind when they can't be kep
   ),
 );
 
+it.effect("notes no view at all when it can't note whose pictures it was of", () =>
+  withPictures(
+    Effect.gen(function* () {
+      const pictures = yield* WorkflowPictures.WorkflowPictures;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        CREATE TRIGGER full BEFORE INSERT ON workflow_pictures_shown
+        BEGIN SELECT RAISE(ABORT, 'no room'); END
+      `;
+      const noted = yield* Effect.exit(pictures.viewed("run-1", "review/1/kimi", ["build"]));
+      assert.strictEqual(noted._tag, "Failure");
+      assert.deepStrictEqual((yield* pictures.seen("run-1")).viewed, []);
+    }),
+  ),
+);
+
 it.effect("shows a reviewer the run's other steps' pictures, newest first", () =>
   withPictures(
     Effect.gen(function* () {

@@ -637,15 +637,18 @@ export const make = Effect.gen(function* () {
     step: string,
     of: ReadonlyArray<string>,
   ) {
-    yield* sql`
-      INSERT OR IGNORE INTO workflow_picture_views (run_id, step) VALUES (${runId}, ${step})
-    `;
-    for (const from of of) {
+    // Together, as a view without whose pictures it was of counts as one of the agents'.
+    yield* Effect.gen(function* () {
       yield* sql`
-        INSERT OR IGNORE INTO workflow_pictures_shown (run_id, step, of_step)
-        VALUES (${runId}, ${step}, ${from})
+        INSERT OR IGNORE INTO workflow_picture_views (run_id, step) VALUES (${runId}, ${step})
       `;
-    }
+      for (const from of of) {
+        yield* sql`
+          INSERT OR IGNORE INTO workflow_pictures_shown (run_id, step, of_step)
+          VALUES (${runId}, ${step}, ${from})
+        `;
+      }
+    }).pipe(sql.withTransaction);
   }, Effect.orDie);
 
   const seen = Effect.fn("WorkflowPictures.seen")(function* (runId: string) {
