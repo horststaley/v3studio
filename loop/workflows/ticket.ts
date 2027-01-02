@@ -79,7 +79,7 @@ import {
   TicketFacts,
   Verdict,
 } from "./lib/schemas.ts";
-import { cardPoints, readSummary } from "./lib/summary.ts";
+import { cardPoints } from "./lib/summary.ts";
 import { reviewsIn } from "./lib/tellDispatcher.ts";
 import * as ticketChange from "./lib/ticketChange.ts";
 import * as warden from "./lib/warden.ts";
@@ -1193,6 +1193,7 @@ export const ticket = workflow(
               round,
               screens: p.pictures?.paths,
               seesImages: p.pictures?.seeing?.includes(reviewer.name),
+              summary: ci.summary,
               spec,
             },
             earlier,
@@ -1249,11 +1250,10 @@ export const ticket = workflow(
             bookkeeping: (read) => read.head === head,
           },
         },
-        Effect.map(github.readPullText(p.github, p.repo, number), ({ pull, description }) => ({
+        Effect.map(github.readPull(p.github, p.repo, number), (pull) => ({
           ...pull,
           sooner: true as const,
           tells: true as const,
-          summary: readSummary(description),
         })),
       );
       const next = afterReviews(head, now, verdicts);
@@ -1400,7 +1400,7 @@ export const ticket = workflow(
       }
       if (yield* heldByMessages(`messages/${round}/merge`, round, head, true)) continue;
       const landed = yield* gateAndLand(round, head, held, {
-        summary: now.summary ?? null,
+        summary: ci.summary ?? null,
         points: cardPoints(small),
       });
       if (landed !== "merged" && facts.messages === true) {

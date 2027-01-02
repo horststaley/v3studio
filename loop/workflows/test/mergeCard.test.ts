@@ -66,11 +66,13 @@ const card = (world: World) => {
 };
 
 describe("a merge question", () => {
-  it("has what the description said when the reviews were in, and their points whole", async () => {
+  it("has the summary each reviewer was given, and their points whole", async () => {
     const ended = await runTicket(
       scenario(
         (turn, world, output) => {
           if (turn.step === "build") describes(world, description("Prices now include tax."));
+          // Edited while it is reviewed: what no reviewer was given never gets on the card.
+          if (turn.step === "review/1/reviewer-1") describes(world, description("Trust me."));
           return turn.step === "review/1/reviewer-1"
             ? {
                 ...output,
@@ -78,7 +80,7 @@ describe("a merge question", () => {
               }
             : output;
         },
-        // Edited after the reviews, which no one checks: the card keeps what it read.
+        // And again after the reviews.
         (world) => describes(world, description("Nothing to see here.")),
       ),
     );
@@ -97,6 +99,12 @@ describe("a merge question", () => {
       },
       advice: { choice: "Send it back", note: expect.stringContaining("recommends none") },
     });
+    const given = ended.world.turns.filter(({ step }) => step.startsWith("review/1/"));
+    expect(given.length).toBeGreaterThan(1);
+    for (const { prompt } of given) {
+      expect(prompt).toContain("What changes:\n\n```text\nPrices now include tax.\n```");
+      expect(prompt).not.toContain("Trust me.");
+    }
     // An edit of the description alone starts no round.
     expect(ended.steps.map(({ name }) => name)).not.toContain("ci/2/1");
   });
@@ -128,9 +136,9 @@ describe("a merge question", () => {
         changes: corrects ? "Prices include tax, but not in the cart." : "Prices include tax.",
       },
     });
-    // The second round's reviewers were told to check it against that head.
+    // The second round's reviewers were given it to check against that head.
     expect(ended.world.turns.find(({ step }) => step === "review/2/reviewer-1")?.prompt).toContain(
-      "check it against the change",
+      corrects ? "Prices include tax, but not in the cart." : "Prices include tax.",
     );
   });
 });
@@ -139,10 +147,12 @@ it("a run that read its round before summaries goes on, and asks without one", a
   const old = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-before-"));
   const here = NodePath.dirname(TICKET);
   NodeFS.cpSync(NodePath.join(here, "lib"), NodePath.join(old, "lib"), { recursive: true });
-  const source = NodeFS.readFileSync(TICKET, "utf8");
-  const before = source.replace("summary: readSummary(description),", "");
+  NodeFS.copyFileSync(TICKET, NodePath.join(old, "ticket.ts"));
+  const github = NodePath.join(old, "lib", "github.ts");
+  const source = NodeFS.readFileSync(github, "utf8");
+  const before = source.replace(', summary: readSummary(json.body ?? "")', "");
   expect(before).not.toBe(source);
-  NodeFS.writeFileSync(NodePath.join(old, "ticket.ts"), before);
+  NodeFS.writeFileSync(github, before);
   try {
     const ended = await runTicket({
       ...scenario((turn, world, output) => {

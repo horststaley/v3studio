@@ -99,10 +99,11 @@ head the warden gated.
 
    The question is titled with the ticket's own title, and says in plain words what the merge
    changes and what isn't certain. The builder writes that between two marks at the top of the PR
-   description (`lib/summary.ts`), and corrects it when a fix changes what it says. Each reviewer
-   checks it against the change in the round it does anyway: a wrong or missing claim is a finding.
-   The run reads it in the step that reads the head after the reviews (`head/<round>`), and keeps it
-   there, so the card shows what the PR said then, not what somebody writes later. It is shown as
+   description (`lib/summary.ts`), and corrects it when a fix changes what it says. The run
+   reads it with the checks that passed, before the round's reviews (`ci/<round>`), and keeps it there.
+   Each reviewer gets that text and checks it against the change in the round it does anyway: a wrong
+   or missing claim is a finding. The card shows the same text, whatever somebody writes in the
+   description meanwhile, and an edit of the description alone starts no round. It is shown as
    plain text on one line for each part, cut at a fixed length and marked as the builder's. The
    reviewers' small points are folded under a line with their number. Without a readable summary
    the card says so and asks all the same. All of this is in the question's `data.change`; the

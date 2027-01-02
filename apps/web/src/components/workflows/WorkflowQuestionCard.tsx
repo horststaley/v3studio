@@ -212,7 +212,7 @@ export function WorkflowQuestionChange({ change }: { readonly change: WorkflowMe
             <h4 className="text-xs font-medium text-muted-foreground">
               <T>What changes</T>
             </h4>
-            <p dir="auto" className="break-words">
+            <p dir={textDirection(summary.changes)} className="break-words">
               {summary.changes}
             </p>
           </div>
@@ -221,7 +221,7 @@ export function WorkflowQuestionChange({ change }: { readonly change: WorkflowMe
               <h4 className="text-xs font-medium text-muted-foreground">
                 <T>What isn't certain</T>
               </h4>
-              <p dir="auto" className="break-words">
+              <p dir={textDirection(summary.unsure)} className="break-words">
                 {summary.unsure}
               </p>
             </div>
@@ -247,7 +247,7 @@ export function WorkflowQuestionChange({ change }: { readonly change: WorkflowMe
             <ul className="mt-1.5 list-disc space-y-1 ps-8 text-xs">
               {points.map((point, index) => (
                 // oxlint-disable-next-line react/no-array-index-key -- two reviewers can say the same, and the list never changes
-                <li key={index} dir="auto" className="break-words">
+                <li key={index} dir={textDirection(point)} className="break-words">
                   {point}
                 </li>
               ))}

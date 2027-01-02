@@ -210,8 +210,9 @@ export const mergeWords = (asked: {
 }) => {
   // Why there's no proof may name a file as an agent did.
   const why = spelled(asked.why);
-  const whole =
-    `Merge ${asked.ticket}, ${cut(spelled(asked.title), TICKET_TITLE)}? ${why}`.trimEnd();
+  // The question's own mark ends it, not one the ticket's title ends with.
+  const change = cut(spelled(asked.title.replace(/[\s.?!]+$/, "")), TICKET_TITLE);
+  const whole = `Merge ${asked.ticket}, ${change}? ${why}`.trimEnd();
   const title = cut(whole, 200);
   return {
     title,

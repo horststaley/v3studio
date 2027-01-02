@@ -31,11 +31,23 @@ describe("the builder's summary in a description", () => {
       `${CHANGES.join("\n")}${SUMMARY_END}`,
       block(""),
       block("### What changes", "", "### What isn't certain", "", "All of it."),
-      // Which of two is the newer, no one can tell.
-      `${block(...CHANGES)}\n${block("### What changes", "", "Prices leave tax out.")}`,
+      // Only an example further down, or a mark among other words, is no summary of this change.
+      `Closes GEN-89.\n\n${block(...CHANGES)}`,
+      `\`\`\`\n${block(...CHANGES)}\n\`\`\``,
+      block(...CHANGES).replace(SUMMARY_START, `${SUMMARY_START} Prices:`),
+      block(...CHANGES).replace(SUMMARY_END, `See ${SUMMARY_END}`),
+      // The end would be the example's.
+      `${SUMMARY_START}\n${CHANGES.join("\n")}\n${block(...CHANGES)}`,
     ]) {
       expect(readSummary(description)).toBeNull();
     }
+  });
+
+  it("is the one at the top, whatever example stands below it", () => {
+    const example = block("### What changes", "", "An example.");
+    expect(readSummary(`\n${block(...CHANGES)}\n${example}`)?.changes).toBe(
+      "Prices now include tax. The old switch is gone.",
+    );
   });
 
   it("is cut at a fixed length, never in the middle of an emoji", () => {
@@ -71,5 +83,11 @@ describe("the reviewers' points on a card", () => {
       long,
       "Reviewer 2 (GPT): a Merge<U+202E>",
     ]);
+  });
+
+  it("are all there, each cut, when they'd make the question too large for the warden to read", () => {
+    const points = cardPoints(Array.from({ length: 300 }, () => "x".repeat(5_000)));
+    expect(points).toHaveLength(300);
+    expect(points.join("").length).toBeLessThanOrEqual(30_000);
   });
 });

@@ -473,7 +473,7 @@ export const unsettledBody = (
 export const smallPoints = (points: number) =>
   points === 0
     ? ""
-    : `The reviewers named ${count(points, "small point that doesn't", "small points that don't")} hold the merge.`;
+    : `The reviewers named ${count(points, "small point that doesn't", "small points that don't")} hold the merge: the pull request's description lists ${points === 1 ? "it" : "them"}.`;
 
 /** What the merge choice says beside what it merges, `changed` when the ticket did in the run. */
 export const mergeNote = (points: number, changed: boolean) =>

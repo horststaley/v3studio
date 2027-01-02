@@ -115,13 +115,6 @@ export const Reviewed = Schema.Struct({
   ...Pull.fields,
   sooner: Schema.optional(Schema.Literal(true)),
   tells: Schema.optional(Schema.Literal(true)),
-  /**
-   * The builder's summary as the description had it then, which the merge card shows whatever
-   * became of the description since; null when it held none. Absent from an older read.
-   */
-  summary: Schema.optional(
-    Schema.NullOr(Schema.Struct({ changes: Schema.String, unsure: Schema.NullOr(Schema.String) })),
-  ),
 });
 
 /** Where CI stands on a PR's head. `conflict`: no CI runs, since the PR conflicts with its base. */
@@ -133,6 +126,14 @@ export const Ci = Schema.Struct({
   waiting: Schema.optional(Schema.Array(Schema.String)),
   /** Last, as a long result is shown cut. Absent unless checks failed, and from an older read. */
   logs: Schema.optional(Schema.Array(JobLog)),
+  /**
+   * The builder's summary as the description had it then, null when it held none. The round's
+   * reviewers check this text and the merge card shows it, whatever became of the description
+   * since. Absent unless the checks passed, and from an older read, whose reviewers got none.
+   */
+  summary: Schema.optional(
+    Schema.NullOr(Schema.Struct({ changes: Schema.String, unsure: Schema.NullOr(Schema.String) })),
+  ),
 });
 export type Ci = typeof Ci.Type;
 

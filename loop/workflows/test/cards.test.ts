@@ -40,6 +40,9 @@ describe("the merge question", () => {
       title: "Merge GEN-7, Show prices with tax?",
       approves,
     });
+    expect(mergeWords({ ...change, title: "Why is tax missing?", why: "" }).title).toBe(
+      "Merge GEN-7, Why is tax missing?",
+    );
     expect(mergeWords({ ...change, why: proof, note: "" })).toEqual({
       title: `Merge GEN-7, Show prices with tax? ${proof}`,
       approves,
