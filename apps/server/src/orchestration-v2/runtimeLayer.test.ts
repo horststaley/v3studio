@@ -115,6 +115,7 @@ import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -2656,6 +2657,72 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       assert.equal(answered.messages.length, 1);
       assert.equal(answered.messages[0]?.text, "Which color?\n\nWhich sizes?\nSmall");
       assert.deepEqual(answered.messages[0]?.attachments, [screenshot]);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect("the Studio chat on a model that can't run it says which one to pick", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const threadId = ThreadId.make("runtime-studio-model");
+      const account = (config: { readonly binaryPath?: string }) =>
+        settings.updateProviderInstance({
+          operation: "upsert",
+          instanceId: claudeInstanceId,
+          instance: { driver: claudeDriver, enabled: true, config },
+        });
+      yield* account({});
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: ProjectId.make("runtime-studio-model-project"),
+        title: "Studio",
+        modelSelection: { instanceId: claudeInstanceId, model: "claude-opus-5-6" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+        workflowRun: {
+          environmentId: EnvironmentId.make("runtime-layer-test"),
+          runId: "run",
+          workflow: "loop-studio",
+          step: "chat",
+          role: "studio",
+        },
+      });
+      const send = (id: string, picked?: ModelSelection) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:${id}`),
+          createdBy: "user",
+          creationSource: "web",
+          fromSignedInApp: true,
+          threadId,
+          messageId: MessageId.make(`${threadId}:${id}`),
+          text: "Turn the daily digest off",
+          attachments: [],
+          ...(picked === undefined ? {} : { modelSelection: picked }),
+          dispatchMode: { type: "start_immediately" },
+        });
+      const words = "runs only on a Claude model whose account isn't in a box";
+      // Another provider's model is refused as the message is sent.
+      const refused = yield* Effect.flip(send("other", modelSelection));
+      assert.include(userFacingDispatchErrorMessage(refused), words);
+      // The account was put in a box after the message was taken, so its turn says so.
+      yield* send("boxed");
+      yield* account({ binaryPath: "/usr/local/bin/loop-box-claude" });
+      yield* worker.runOnce();
+      const { runs, turnItems } = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        runs.map(({ status }) => status),
+        ["failed"],
+      );
+      const failed = turnItems.find((item) => item.type === "error");
+      assert.include(failed?.type === "error" ? failed.failure.message : "", words);
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
