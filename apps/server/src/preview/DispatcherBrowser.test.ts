@@ -467,9 +467,7 @@ it.live("opens only the sites the owner opened, by address, redirect, frame and 
         expect(yield* failed(url), url).toContain("opens only public sites");
       }
       // Its name is allowed, but it leads into a private network.
-      expect(yield* failed("https://inside.example.com/")).toContain(
-        "couldn't be reached on the public internet",
-      );
+      expect(yield* failed("https://inside.example.com/")).toContain("or a private network");
       expect(internet.dialled).not.toContain("inside.example.com");
 
       yield* garden("navigate", { url: "https://shop.example.com/frame" }, shop.tabId);
@@ -633,6 +631,12 @@ it.live(
         const requests = after.networkEntries.map(({ url }) => url);
         expect(requests).not.toContain("https://ads.example.com/late");
         expect(requests).toContain("https://docs.example.com/");
+        expect(after.networkEntries).toContainEqual(
+          expect.objectContaining({
+            url: "https://ads.example.com/ad.js",
+            errorText: expect.stringContaining("a site the owner refused"),
+          }),
+        );
         expect(yield* garden("status", {}, opened.tabId)).toMatchObject({ downloads: [] });
         // Its dispatcher is off: nothing opens at all.
         allowed.delete(ORCHARD);

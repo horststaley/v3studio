@@ -2587,7 +2587,7 @@ const make = Effect.gen(function* () {
     return /ERR_(?:SOCKS|PROXY|TUNNEL)/.test(failure)
       ? {
           words:
-            "The site couldn't be reached on the public internet. If its name leads to this server or a private network, it never opens in a dispatcher's browser.",
+            "There was no connection to this site. Either it can't be reached on the public internet, or a dispatcher's browser doesn't connect to it: a site the owner refused, V3 Studio, this server or a private network.",
         }
       : undefined;
   };
