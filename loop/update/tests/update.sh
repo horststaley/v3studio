@@ -428,9 +428,10 @@ update "$unit" || fail "the update after the setup"
 runs "$unit"
 
 test_ "a setup from an older checkout than what runs changes nothing"
-as_studio git -C "$clone" fetch -q origin
+! as_studio git -C "$clone" cat-file -e "$unit" 2>/dev/null || fail "the older checkout knows the version that runs"
 ! "$setup" >"$out" 2>&1 || fail "it set up an older version"
 says "is older than what the server runs"
+as_studio git -C "$clone" fetch -q origin
 ! as_studio "$clone/loop/update/setup-version.sh" "$(as_studio git -C "$clone" rev-parse HEAD)" >"$out" 2>&1 ||
   fail "it set up an older version from the card's lines"
 says "the server runs a newer version by now"

@@ -150,9 +150,40 @@ describe("an update of the server the dispatcher proposes", () => {
   );
 
   it(
-    "waits for another update, and then goes",
+    "takes one for cut off, too, whose log ends before it names the version",
     async () => {
       const s = await setUp();
+      s.put("unnamed", "");
+      s.says("The update stopped at 'started': putting the server back");
+      s.put("state", "active\n");
+      await s.run(
+        Effect.gen(function* () {
+          const runId = yield* s.serve((workflows) =>
+            Effect.gen(function* () {
+              const id = yield* s.propose(workflows);
+              yield* s.answer(workflows, id, "Update");
+              yield* s.until(() => s.asked() > 1);
+              return id;
+            }),
+          );
+          s.put("state", "inactive\n");
+          yield* s.serve((workflows) =>
+            Effect.gen(function* () {
+              const run = yield* s.ended(workflows, runId);
+              expect(run.detail).toContain("The update was cut off");
+              expect(s.calls()).toHaveLength(1);
+            }),
+          );
+        }),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "waits for another update, and then goes",
+    async () => {
+      const s = await setUp({ times: { tries: 500 } });
       s.put("refuses", "v3studio-update: another update is at work; its log is the newest\n");
       s.says(...DONE(SECOND));
       await s.run(
@@ -389,6 +420,33 @@ describe("an update of the server the dispatcher proposes", () => {
             s.put("state", "inactive\n");
             s.remove("going");
             expect((yield* s.ended(workflows, runId)).status).toBe("completed");
+            expect(yield* s.kept).not.toContain("at-work/answer/");
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "holds it back, too, for an answer given while it rests between two tries",
+    async () => {
+      const s = await setUp({ times: { settle: 5000, busy: 5000 } });
+      s.put("refuses", "v3studio-update: another update is at work; its log is the newest\n");
+      s.says(...DONE(SECOND));
+      await s.run(
+        s.serve((workflows) =>
+          Effect.gen(function* () {
+            const ticket = yield* s.ticket("twice", "GEN-9 A made-up ticket");
+            const runId = yield* s.propose(workflows);
+            yield* s.answer(workflows, runId, "Update");
+            // The first try ended, and it rests.
+            yield* s.until(() => s.calls().length > 0 && s.asked() > 0);
+            s.remove("refuses");
+            yield* s.answer(workflows, ticket.runId, "Go on");
+            yield* s.once(Effect.map(s.kept, (kept) => kept.includes(`at-work/answer/${runId}`)));
+            expect((yield* s.ended(workflows, runId)).status).toBe("completed");
+            expect(s.calls()).toHaveLength(2);
             expect(yield* s.kept).not.toContain("at-work/answer/");
           }),
         ),

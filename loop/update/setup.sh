@@ -37,13 +37,15 @@ install -d -m 0750 -g "$(id -g "$server_user")" "$LOGS" /var/log/v3studio-projec
 install -d -m 0700 /var/lib/v3studio-project
 exec 9>"$LOCK"
 flock -n 9 || die "an update is at work"
-# An older checkout would note older unit files and install older commands. Its user's git says whether it is one.
-if [[ -L $ROOT/current ]]; then
-  installed=$(installed_commit)
-  commit=$(as_server git -C "$repo" rev-parse HEAD </dev/null 2>/dev/null || true)
-  if [[ $commit != "$installed" ]] &&
-    as_server git -C "$repo" merge-base --is-ancestor "$commit" "$installed" </dev/null 2>/dev/null; then
-    die "$repo is older than what the server runs, $installed; nothing changed"
+# An older checkout would note older unit files and install older commands. It may not know the version
+# that runs, so GitHub says which is older, as for an update. One GitHub doesn't know can't be compared.
+commit=$(as_server git -C "$repo" rev-parse HEAD </dev/null 2>/dev/null || true)
+if [[ -L $ROOT/current && -n $commit ]]; then
+  compared="compare/$(installed_commit)...$commit?per_page=1"
+  code=$(github "$compared" --no-fail -o /dev/null -w '%{http_code}') || die "GitHub didn't answer; nothing changed"
+  if [[ $code != 404 ]]; then
+    place=$(github "$compared" | json d.status) || die "GitHub didn't answer; nothing changed"
+    [[ $place != behind ]] || die "$repo is older than what the server runs; nothing changed"
   fi
 fi
 

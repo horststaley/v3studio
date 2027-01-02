@@ -68,7 +68,7 @@ export const setup = async (
   put("asked", "");
   put("state", "inactive\n");
   put("says", "");
-  // It logs what `says` holds after the update's first line, then ends once `going` is gone. All its logs
+  // It logs what `says` holds after the update's first line, which `unnamed` leaves out, then ends once `going` is gone. All its logs
   // are of one second that is never past, so their time can't tell two tries apart, as on a fast machine.
   put(
     "bin/sudo",
@@ -77,7 +77,7 @@ cd "${folder}" && echo "$*" >>calls
 for commit; do :; done
 [ -e refuses ] && { cat refuses >&2; exit 1; }
 log="var/log/v3studio-update/20990101T000000Z-$$.log"
-{ echo "Asking GitHub about $commit"; cat says; } >"$log"
+{ [ -e unnamed ] || echo "Asking GitHub about $commit"; cat says; } >"$log"
 [ -e moves ] && ln -sfn "versions/$commit" opt/v3studio/current
 n=0; while [ -e going ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
 cat "$log"

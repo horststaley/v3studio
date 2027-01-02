@@ -13,7 +13,7 @@ import { DispatcherThreads } from "./schemas.ts";
 import * as updater from "./updater.ts";
 import { GOING } from "./wakes.ts";
 
-const { workflow, step, ask, sleep, stop, skip, start, store, every } = T3;
+const { workflow, step, ask, stop, skip, start, store, every } = T3;
 
 /** The workflow, whose ends the watcher tells the dispatcher of, and its question. */
 export const UPDATES = "loop-server-update";
@@ -350,6 +350,7 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
   ) {
     const begun = store.entry(keys.serverUpdateBegun(id, nth), Begun);
     const before = yield* begun.get;
+    if (Option.isNone(before) && nth > 1) yield* Effect.sleep(times.busy);
     let said: string | undefined;
     if (Option.isNone(before) && updater.logOf(commit, logs) === undefined) {
       yield* begun.set({ at });
@@ -362,9 +363,22 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
     }).pipe(Effect.retry({ times: 20, schedule: Schedule.spaced(times.look) }));
     while (yield* going) yield* Effect.sleep(times.look);
     const log = updater.logOf(commit, logs) ?? said;
-    // Begun before a restart, yet without a log of it: another update was at work, and nothing of this
-    // one began. The next try looks for that log again before it starts one.
-    return log === undefined ? { end: "busy" as const } : updater.endOf(log, commit);
+    if (log !== undefined) return updater.endOf(log, commit);
+    // Begun before a restart, yet without a log that names the version: this one was cut off before it
+    // did, or another update was at work and nothing of this one began.
+    return updater.endedUnnamed(logs) ? updater.endOf("", commit) : { end: "busy" as const };
+  });
+  /** Tries again after a rest while another update or a project's setup is at work. */
+  const updateOnceFree = Effect.fn("serverUpdate.updateOnceFree")(function* (
+    id: string,
+    commit: string,
+    began: typeof Began.Type,
+  ) {
+    for (let nth = 1; nth < times.tries; nth++) {
+      const ended = yield* updateOnce(id, nth, commit, began);
+      if (ended.end !== "busy") return ended;
+    }
+    return yield* updateOnce(id, times.tries, commit, began);
   });
 
   const update = workflow(
@@ -508,33 +522,25 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
       );
       if ("refused" in began) return yield* stop(`Nothing changed: ${began.refused}`);
 
-      let ended: updater.Ended = { end: "busy" };
-      for (let nth = 1; nth <= times.tries && ended.end === "busy"; nth++) {
-        if (nth > 1) {
-          yield* sleep(`update/${nth}/rest`, times.busy, {
-            label: { title: "Waiting for another update or a project's setup to end" },
-          });
-        }
-        ended = yield* step(
-          `update/${nth}`,
-          {
-            returns: updater.Ended,
-            label: {
-              title: "Updating the server once no agent works",
-              outcome: (value) =>
-                value.end === "waited"
-                  ? { text: "These were still at work", points: value.names }
-                  : endText(next, value, now, times.wait).text,
-              bookkeeping: { onceDone: ({ end }) => end === "busy" },
-            },
+      // The rests between tries are part of it, as an answer the owner gives in one counts too.
+      const ended = yield* step(
+        "put-in",
+        {
+          returns: updater.Ended,
+          label: {
+            title: "Updating the server once no agent works",
+            outcome: (value) =>
+              value.end === "waited"
+                ? { text: "These were still at work", points: value.names }
+                : endText(next, value, now, times.wait).text,
           },
-          Effect.raceFirst(updateOnce(run.id, nth, next.commit, began), heedAnswers(run.id)).pipe(
-            Effect.ensuring(
-              Effect.ignore(store.entry(keys.answerAtWork(run.id), Schema.Unknown).delete),
-            ),
+        },
+        Effect.raceFirst(updateOnceFree(run.id, next.commit, began), heedAnswers(run.id)).pipe(
+          Effect.ensuring(
+            Effect.ignore(store.entry(keys.answerAtWork(run.id), Schema.Unknown).delete),
           ),
-        );
-      }
+        ),
+      );
       const told = yield* step(
         "told",
         {

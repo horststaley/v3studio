@@ -104,15 +104,27 @@ export const logs = (): ReadonlyArray<string> => {
     return [];
   }
 };
+const textsSince = (before: ReadonlyArray<string>) =>
+  logs()
+    .filter((name) => !before.includes(name))
+    .map((name) => textAt(`${LOGS}/${name}`) ?? "");
 /**
  * What the first update to `commit` logged that isn't among the logs `before`; undefined when there is
  * none. A log's name has its time in whole seconds, too coarse to tell it from one just before.
  */
 export const logOf = (commit: string, before: ReadonlyArray<string>) =>
-  logs()
-    .filter((name) => !before.includes(name))
-    .map((name) => textAt(`${LOGS}/${name}`) ?? "")
-    .find((text) => text.includes(commit));
+  textsSince(before).find((text) => text.includes(commit));
+/**
+ * Whether an update that logged since `before` ended before it said what for: cut off while it put right
+ * what an earlier one left, say. Not so for one that only found another at work.
+ */
+export const endedUnnamed = (before: ReadonlyArray<string>) =>
+  textsSince(before).some(
+    (text) =>
+      !/^(?:Asking GitHub about \S+|\S+ is what is installed|Done: .+|No update is unfinished)$/m.test(
+        text,
+      ) && !text.includes("another update is at work"),
+  );
 
 const Why = { why: Schema.String };
 /** How an update ended, in the updater's words where it gave some. */
