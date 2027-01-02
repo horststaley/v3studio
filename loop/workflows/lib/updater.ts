@@ -21,11 +21,11 @@ const textAt = (path: string) => {
   }
 };
 
-/** Whether `repo` is the one whose `main` the updater puts on this server, by its own config. */
+/** Whether `repo` is the one whose `main` the updater puts on this server, by its config, which is shell. */
 export const isOwn = ({ repo, base }: { readonly repo: string; readonly base: string }) => {
   const named = [
     ...(textAt("/etc/v3studio-update.conf") ?? "").matchAll(
-      /^REPO=(["']?)([\w.-]+\/[\w.-]+)\1\s*$/gm,
+      /^[ \t]*(?:export[ \t]+)?REPO=(["']?)([\w.-]+\/[\w.-]+)\1[ \t]*(?:;.*|[ \t]#.*)?$/gm,
     ),
   ].at(-1)?.[2];
   return base === "main" && named !== undefined && named.toLowerCase() === repo.toLowerCase();
@@ -94,26 +94,32 @@ export const going = async () => {
 };
 
 const LOGS = "/var/log/v3studio-update";
-/** What the first update to `commit` begun at `since` or later logged; undefined when there is none. */
-export const logOf = (commit: string, since: number) => {
-  const from = new Date(since).toISOString().replace(/[-:]|\.\d+/g, "");
-  let names: ReadonlyArray<string>;
+/** The names of the updates' logs, oldest first. */
+export const logs = (): ReadonlyArray<string> => {
   try {
-    names = NodeFS.readdirSync(at(LOGS));
+    return NodeFS.readdirSync(at(LOGS))
+      .filter((name) => /^\d{8}T\d{6}Z-\d+\.log$/.test(name))
+      .toSorted();
   } catch {
-    return undefined;
+    return [];
   }
-  return names
-    .filter((name) => /^\d{8}T\d{6}Z-\d+\.log$/.test(name) && name.slice(0, from.length) >= from)
-    .toSorted()
+};
+/**
+ * What the first update to `commit` logged that isn't among the logs `before`; undefined when there is
+ * none. A log's name has its time in whole seconds, too coarse to tell it from one just before.
+ */
+export const logOf = (commit: string, before: ReadonlyArray<string>) =>
+  logs()
+    .filter((name) => !before.includes(name))
     .map((name) => textAt(`${LOGS}/${name}`) ?? "")
     .find((text) => text.includes(commit));
-};
 
 const Why = { why: Schema.String };
 /** How an update ended, in the updater's words where it gave some. */
 export const Ended = Schema.Union([
-  Schema.Struct({ end: Schema.Literals(["done", "there", "busy", "unanswered", "older"]) }),
+  Schema.Struct({ end: Schema.Literals(["done", "there", "busy", "older"]) }),
+  /** GitHub didn't answer the updater, or doesn't know the commit: the updater can't tell which. */
+  Schema.Struct({ end: Schema.Literal("unanswered"), ...Why }),
   /** The new version is in and answers, but its workflows don't load. */
   Schema.Struct({ end: Schema.Literal("odd"), ...Why }),
   /** What was still at work when the wait ended. */
@@ -163,8 +169,9 @@ export const endOf = (said: string, commit: string): Ended => {
       end = { end: "password", files: after(/^loop\//) };
     } else if (own.startsWith("another update is at work")) end = { end: "busy" };
     else if (own.startsWith("the server has to be back first")) end = { end: "stuck", why };
-    else if (/^GitHub .*didn't answer$/.test(own)) end = { end: "unanswered" };
-    else if (own.includes("is older than what is installed")) end = { end: "older" };
+    else if (/^GitHub .*didn't answer$/.test(own)) {
+      end = { end: "unanswered", why: own.replace(/no such commit in \S+,/, "no such version,") };
+    } else if (own.includes("is older than what is installed")) end = { end: "older" };
     else if (line.startsWith("sudo: ") && !/a password is required|command not found/.test(own)) {
       // A warning of sudo's, which then goes on.
     } else {

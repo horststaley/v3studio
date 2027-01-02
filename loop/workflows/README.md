@@ -1054,8 +1054,9 @@ project's page shows the switch, and nothing in a request names a repository or 
   `main` moved on. What is new comes from the titles of the merged pull requests, as quoted text.
 - **The work** is `sudo v3studio-update --wait 100 COMMIT`, as it is. A question, a run that waits and this step
   aren't at work for it, so the run never holds itself up. The server stops in the middle. The step then runs
-  again, sees that it began, and only waits for the updater's unit to end and reads its log, found by commit and
-  time. It never starts one twice, also when the log says nothing: then it says the update was cut off.
+  again, sees that it began, and only waits for the updater's unit to end and reads its log: the one that names
+  the commit and wasn't there when the run began. It never starts one twice, also when the log says nothing: then
+  it says the update was cut off.
 - **An answer of the owner's** to another run while the update waits holds it back until that run used it, by an
   entry under `at-work/answer/`.
 - **The password.** The updater installs no unit or `sudo` file. Where the version has others than

@@ -67,6 +67,8 @@ type Next = typeof Next.Type;
 const Refused = Schema.Struct({ refused: Schema.String });
 
 const Begun = Schema.Struct({ at: Schema.Number });
+/** When a run began, and the updates' logs there were by then: none of them is its own. */
+const Began = Schema.Struct({ at: Schema.Number, logs: Schema.Array(Schema.String) });
 const Tried = Schema.Struct({
   /** The last version tried, when that ended, and whether only the moment was wrong. */
   commit: Schema.NullOr(Schema.String),
@@ -202,7 +204,7 @@ export const endText = (
     case "busy":
       return nothing("another update or a project's setup was at work on the server", true);
     case "unanswered":
-      return nothing("GitHub didn't answer", true);
+      return nothing(ended.why, true);
     case "password":
       return nothing(
         `this version needs the server's password, for ${ended.files.join(", ")}. On the server, signed in as ${next.user}, paste these lines:\n${setupLines(next)}\n`,
@@ -344,13 +346,13 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
     id: string,
     nth: number,
     commit: string,
-    since: number,
+    { at, logs }: typeof Began.Type,
   ) {
     const begun = store.entry(keys.serverUpdateBegun(id, nth), Begun);
     const before = yield* begun.get;
     let said: string | undefined;
-    if (Option.isNone(before) && updater.logOf(commit, since) === undefined) {
-      yield* begun.set({ at: since });
+    if (Option.isNone(before) && updater.logOf(commit, logs) === undefined) {
+      yield* begun.set({ at });
       said = yield* Effect.promise(() => updater.update(commit, times.wait));
     }
     // It goes on without who started it, so its own word that it ended is the one that counts.
@@ -359,7 +361,7 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
       catch: (error) => (error instanceof Error ? error : new Error(String(error))),
     }).pipe(Effect.retry({ times: 20, schedule: Schedule.spaced(times.look) }));
     while (yield* going) yield* Effect.sleep(times.look);
-    const log = updater.logOf(commit, since) ?? said;
+    const log = updater.logOf(commit, logs) ?? said;
     // Begun before a restart, yet without a log of it: another update was at work, and nothing of this
     // one began. The next try looks for that log again before it starts one.
     return log === undefined ? { end: "busy" as const } : updater.endOf(log, commit);
@@ -485,7 +487,7 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
       const began = yield* step(
         "begin",
         {
-          returns: Schema.Union([Refused, Schema.Struct({ at: Schema.Number })]),
+          returns: Schema.Union([Refused, Began]),
           label: { title: "Checking that it may still go", ...kept },
         },
         Effect.gen(function* () {
@@ -501,7 +503,7 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
           const at = yield* Effect.sync(Date.now);
           // First, so the switch never tries this version by itself again, however this ends.
           yield* note(projectId, { commit: next.commit, at, again: false, refusedWith: null });
-          return { at };
+          return { at, logs: updater.logs() };
         }),
       );
       if ("refused" in began) return yield* stop(`Nothing changed: ${began.refused}`);
@@ -526,10 +528,7 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
               bookkeeping: { onceDone: ({ end }) => end === "busy" },
             },
           },
-          Effect.raceFirst(
-            updateOnce(run.id, nth, next.commit, began.at),
-            heedAnswers(run.id),
-          ).pipe(
+          Effect.raceFirst(updateOnce(run.id, nth, next.commit, began), heedAnswers(run.id)).pipe(
             Effect.ensuring(
               Effect.ignore(store.entry(keys.answerAtWork(run.id), Schema.Unknown).delete),
             ),

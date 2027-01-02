@@ -415,7 +415,8 @@ runs "$fifth"
 fresh=/home/studio/v3studio-${unit:0:7}
 as_studio git clone -q --filter=blob:none https://github.com/owner/studio.git "$fresh"
 as_studio git -C "$fresh" checkout -q --detach "$unit"
-echo 'studio ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/test-owner
+# As strict as sudo's own files: the setup checks them all.
+install -m 0440 /dev/stdin /etc/sudoers.d/test-owner <<<'studio ALL=(ALL) NOPASSWD: ALL'
 ! as_studio "$fresh/loop/update/setup-version.sh" "$fifth" >"$out" 2>&1 || fail "it took another commit's checkout"
 says "isn't at $fifth"
 as_studio "$fresh/loop/update/setup-version.sh" "$unit" >"$out" 2>&1 || fail "the setup from the new checkout"
@@ -430,6 +431,9 @@ test_ "a setup from an older checkout than what runs changes nothing"
 as_studio git -C "$clone" fetch -q origin
 ! "$setup" >"$out" 2>&1 || fail "it set up an older version"
 says "is older than what the server runs"
+! as_studio "$clone/loop/update/setup-version.sh" "$(as_studio git -C "$clone" rev-parse HEAD)" >"$out" 2>&1 ||
+  fail "it set up an older version from the card's lines"
+says "the server runs a newer version by now"
 cmp -s /var/lib/v3studio-update/units /opt/v3studio/units || fail "the list of unit files changed"
 
 # --- After a power cut ---

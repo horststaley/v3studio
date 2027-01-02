@@ -235,6 +235,8 @@ describe("the loop's settings", () => {
       expect(problems(on)).toEqual(refused);
       config('REPO="Owner/Example"\n');
       expect(problems(on)).toEqual([]);
+      config("export REPO=owner/example # its repository\n");
+      expect(problems(on)).toEqual([]);
       expect(problems({ ...on, base: "dev" })).toEqual(refused);
       expect(problems({ base: "dev" })).toEqual([]);
     } finally {

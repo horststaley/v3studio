@@ -24,7 +24,13 @@ describe("how an update ended", () => {
         SECOND,
       ),
     ).toEqual({ end: "refused", why: "the build failed" });
-    expect(said("v3studio-update: GitHub didn't answer")).toEqual({ end: "unanswered" });
+    expect(said("v3studio-update: GitHub didn't answer")).toEqual({
+      end: "unanswered",
+      why: "GitHub didn't answer",
+    });
+    expect(
+      said("v3studio-update: GitHub knows no such commit in owner/studio, or didn't answer"),
+    ).toEqual({ end: "unanswered", why: "GitHub knows no such version, or didn't answer" });
     expect(said(`v3studio-update: ${SECOND} is older than what is installed: use --back`)).toEqual({
       end: "older",
     });
