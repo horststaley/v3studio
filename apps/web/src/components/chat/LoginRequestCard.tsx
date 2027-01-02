@@ -161,9 +161,11 @@ export function LoginRequestCard(props: {
       </div>
       <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-border bg-background px-3 pt-2.5 pb-3">
         <div className="space-y-1 text-sm text-muted-foreground">
-          <p className="wrap-anywhere">
-            {gt`Asked for in the thread “${{ thread: thread?.title ?? "" }}”, of the project “${{ project: project?.title ?? "" }}”.`}
-          </p>
+          {thread && project ? (
+            <p className="wrap-anywhere">
+              {gt`Asked for in the thread “${{ thread: thread.title }}”, of the project “${{ project: project.title }}”.`}
+            </p>
+          ) : null}
           <p className="wrap-anywhere">
             <T>
               Why, in the agent's words: <Var>{item.reason}</Var>

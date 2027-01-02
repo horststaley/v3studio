@@ -169,9 +169,11 @@ export function LoginRequestCard(props: {
         <Text className="font-t3-bold text-base text-foreground">
           {gt`An agent asks for a login for ${{ site: item.login.sites.join(", ") }}`}
         </Text>
-        <Text className="text-sm leading-5 text-foreground-muted">
-          {gt`Asked for in the thread “${{ thread: asker.thread }}”, of the project “${{ project: asker.project }}”.`}
-        </Text>
+        {thread && project ? (
+          <Text className="text-sm leading-5 text-foreground-muted">
+            {gt`Asked for in the thread “${{ thread: asker.thread }}”, of the project “${{ project: asker.project }}”.`}
+          </Text>
+        ) : null}
         <Text className="text-sm leading-5 text-foreground-muted" selectable>
           <T>
             Why, in the agent's words: <Var>{item.reason}</Var>
