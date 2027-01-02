@@ -81,7 +81,7 @@ export const dispatcherFaults = (the: {
       const none =
         done.unknown.length === 0
           ? ""
-          : `No open fault has the number ${listing(done.unknown.map(String))}`;
+          : `No open fault has ${done.unknown.length === 1 ? "the number" : "any of the numbers"} ${listing(done.unknown.map(String))}`;
       if (done.done.length === 0) return yield* stop(none);
       const settled = `Settled ${done.done.length === 1 ? "fault" : "faults"} ${listing(done.done.map(String))} as ${as === "ticket" ? "a ticket" : as}`;
       return { text: none === "" ? settled : `${settled}. ${none}` };

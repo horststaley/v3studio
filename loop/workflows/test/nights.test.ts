@@ -1537,7 +1537,9 @@ describe("reading Aristotle's nights", () => {
               expect(yield* settling("one", [1, 4])).toBe(
                 "Settled fault 1 as no fault. No open fault has the number 4",
               );
-              expect(yield* settling("two", [4])).toBe("No open fault has the number 4");
+              expect(yield* settling("two", [4, 5])).toBe(
+                "No open fault has any of the numbers 4 and 5",
+              );
               const [kept] = yield* (yield* Workflows.Workflows).stored(
                 keys.nightFaults("example"),
               );

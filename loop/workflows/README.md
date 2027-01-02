@@ -300,9 +300,10 @@ one at a time for a project and the oldest first, which is the night's page unde
 
 - **What it says.** How many properties were proved, refuted, or left without a result; or why the night
   didn't finish, as far as the exit code or Aristotle says. It never says that there are no faults. A night
-  with no code to review says so, and not that it refuted nothing. One that didn't finish, or can't be read,
-  shows as stopped and as incomplete, with the number and the files of the properties it left unchecked.
-  Where no later night reviews that code unless it changes or someone starts a run by hand, it says so.
+  with no code to review says so, and not that it refuted nothing. One that didn't finish shows as stopped
+  and as incomplete, with the number and the files of the properties it left unchecked, if Aristotle tells.
+  One that can't be read shows as stopped too, and says why. Where no later night reviews that code unless
+  it changes or someone starts a run by hand, it says so.
 - **A missing night** is said once for each reason: 30 hours after the last one started, as GitHub can be hours
   late, but not while one is still going. The next is said only after a night came, or for another reason. When GitHub
   itself doesn't answer, that is said once it hasn't for 30 hours, as no one can tell then whether a night ran. A
@@ -326,8 +327,8 @@ one at a time for a project and the oldest first, which is the night's page unde
   and is kept until the dispatcher settles it: as a ticket, as turned down by you, or as no fault. Later
   nights skip code that one has reviewed, so one that isn't settled is told again every three days, also
   when no dispatcher was there to tell at first. A night that passes settles nothing. One that finds a
-  settled fault again, as after a run by hand, tells it anew, with what it was settled as. The message also
-  names what was found in that function before.
+  settled fault again, as after a run by hand, tells it anew, with what it was settled as. A night's message
+  also names what was found in that function before.
 - **A run that broke off** still counts for what it refuted, though the night shows as stopped. But Aristotle
   checks a run's results only at its end: where its job didn't see that end, the night speaks of possible
   faults, and the message tells the dispatcher that each is only a claim. Where the run broke off and its
@@ -352,8 +353,8 @@ What a maintainer could get wrong:
 - The function of a fault is a best effort, by the file's braces or Verilog's `end…` words (`lib/functionAt.ts`). Where none is
   found, then or before, a fault in other words counts as new, and the message names what was found in its file
   before, and says so.
-- What one night leaves unread is lost: a night is read once. So each read is tried again for about a day before the
-  night ends as one that couldn't be read, and its page links the run.
+- What one night leaves unread is lost: a night is read once. So each read is tried again for about a day
+  before the night ends as one that couldn't be read, and its page links the run if GitHub showed it at all.
 - A night's instructions ask Aristotle for few properties, and only of changed code. Nothing here counts on that.
 - "Proved" is Aristotle's word for it. On an account with conversations, a property can be proved and not yet
   finalized, so without the last check of its proof. The CLI (3.12.0) leaves that mark out, so no count tells them apart.
