@@ -370,7 +370,7 @@ maintainer could get wrong:
 
 ### Each night
 
-GitHub Actions has Aristotle review what changed on the base branch since the last night that passed. V3 Studio
+GitHub Actions has Aristotle review what changed on the base branch since the last night that reviewed. V3 Studio
 starts none of it: it reads how the night ended. `docs/operations/10_aristotle-nightly.md` has the workflow file,
 how to set it up, and what its red and green mean. With this choice a pull request gets no proof card, and its
 merge waits for none. A ticket may still ask for a proof of its own, on your card. The builder says in its pull
@@ -379,27 +379,42 @@ request what is worth proving.
 `loop-night-watch` looks every quarter of an hour, and starts one `loop-night` run for each night that ended,
 one at a time for a project and the oldest first, which is the night's page under Workflows. That run finds the night on Aristotle by the name its job gave it.
 
-- **What it says.** How many properties were proved, refuted, or left without a result; or why the night didn't
-  finish, as far as the exit code or Aristotle says. It never says that there are no faults. A night that
-  didn't finish, or can't be read, shows as stopped.
+- **What it says.** How many properties were proved, refuted, or left without a result; or why the night
+  didn't finish, as far as the exit code or Aristotle says. It never says that there are no faults. A night
+  with no code to review says so, and not that it refuted nothing. One that didn't finish shows as stopped
+  and as incomplete, with the number and the files of the properties it left unchecked, if Aristotle tells.
+  One that can't be read shows as stopped too, and says why. Where no later night reviews that code unless
+  it changes or someone starts a run by hand, it says so.
 - **A missing night** is said once for each reason: 30 hours after the last one started, as GitHub can be hours
   late, but not while one is still going. The next is said only after a night came, or for another reason. When GitHub
   itself doesn't answer, that is said once it hasn't for 30 hours, as no one can tell then whether a night ran. A
   workflow that someone switched off on GitHub is no missing night: one run says that it is off, which by itself is no
   reason to send a digest.
-- **A fault** goes to the project's dispatcher, once for the same words at the same function. A later night
-  reviews the same code again and may word it anew: the message then names what was found in that function
-  before, and the dispatcher judges, with the open tickets and its own proposals. A night that reviewed some
-  code and passes clears what was known.
-- **A run that broke off**, or whose results never reached GitHub's job, still counts for what it refuted, though the
-  night shows as stopped if the rest wasn't checked. Not one stopped on GitHub.
-- **A night that ran out of time** counts for that too, as the next one has more to review and can run out as well, and
-  then no fault would ever be told. But Aristotle checks a run's results only at its end, so the night speaks of
-  possible faults, and the message tells the dispatcher that each is only a claim. So does one whose run broke off
-  and whose job can't say whether its time ran out. A claim the dispatcher was told of isn't told again when a later
-  night confirms it in the same words: it has read that code by then.
-- **A run still at work on Aristotle** after its job ended, as one that the job's cancel didn't reach, is looked at again
-  every quarter of an hour for 6 hours. Other nights of the project wait meanwhile.
+- **A run still at work on Aristotle** after its job ended, or still waiting for its turn there, is looked at every
+  quarter of an hour until it ends, and is then read as any other. Other nights of the project wait meanwhile, however
+  long that takes. One that Aristotle paused, as without credits, counts as ended: if you resume it, nothing here stops
+  it or reads it again.
+- **V3 Studio stops a night's run 3 hours after it began** (`HOURS_MOST` in `lib/night.ts`), as a limit on
+  what it costs. That is from when Aristotle says that it began, so the time it waited for its turn doesn't
+  count. Where Aristotle doesn't say, as for an account with conversations, it is from when the run was
+  made. It cancels by the run's own id, and only where the project has the exact name this night's job gives
+  it and the run is the one that the project was made for. The night's page shows each try as a step.
+  GitHub's job stops none that has begun for its time, and V3 Studio looks at a night only once its job has
+  ended, so a job that waits longer than that delays the stop. If V3 Studio is down at that hour, it stops
+  the run once it is up again. If Aristotle refuses, or the run goes on all the same, it tries again every
+  quarter of an hour for about a day, and then ends the night as incomplete and says that its run may still
+  use credits.
+- **A fault** goes to the project's dispatcher with a number, once for the same words at the same function,
+  and is kept until the dispatcher settles it: as a ticket, as turned down by you, or as no fault. Later
+  nights skip code that one has reviewed, so one that isn't settled is told again every three days, also
+  when no dispatcher was there to tell at first. A night that passes settles nothing. One that finds a
+  settled fault again, as after a run by hand, tells it anew, with what it was settled as. A night's message
+  also names what was found in that function before.
+- **A run that broke off** still counts for what it refuted, though the night shows as stopped. But Aristotle
+  checks a run's results only at its end: where its job didn't see that end, the night speaks of possible
+  faults, and the message tells the dispatcher that each is only a claim. Where the run broke off and its
+  job was stopped, broke off on GitHub, or lost the run or its key on the way, it names none: the next one
+  covers that code.
 - **Many faults**, of one place side by side, go to the dispatcher in one message while they fit. It proposes one ticket
   for each cause, not for each property.
 - **Only refuted properties read from Aristotle** lead to a ticket, never a red job alone.
@@ -411,20 +426,20 @@ What a maintainer could get wrong:
 
 - A job's exit code 1 means a refuted property or a question only if the review itself exited with it: a
   download that failed exits with 1 too. `endsOf` in `lib/nightFile.ts` goes by the step that failed.
+- A repository's workflow file can be older than the docs' one. `lib/nightFile.ts` knows both names of its first step. The
+  older file's nights cancel their run when their time is up, and have no step that counts a night as reviewed.
+- Exit code 8 alone doesn't say that the run is still going, as the older file's nights end with it too: the job's own
+  words do.
 - The login the server reads with must be of the same Aristotle account as the key GitHub has.
 - The function of a fault is a best effort, by the file's braces or Verilog's `end…` words (`lib/functionAt.ts`). Where none is
   found, then or before, a fault in other words counts as new, and the message names what was found in its file
   before, and says so.
-- A night can be read late, when GitHub or Aristotle didn't answer at first, and GitHub can run an old one again. One
-  with older code than the newest night compared, or an earlier try of it, tells nothing and clears nothing: the
-  newer one reviewed that code too. Its faults are on its page.
-- A pass of a review from a chosen commit clears nothing, as it says nothing of the code before that commit.
-- Nor does a night with no code to review. It goes by the last night that passed on GitHub, and that one may have
-  stated no property.
+- What one night leaves unread is lost: a night is read once. So each read is tried again for about a day
+  before the night ends as one that couldn't be read, and its page links the run if GitHub showed it at all.
+- A night's instructions ask Aristotle for few properties, and only of changed code. Nothing here counts on that.
 - "Proved" is Aristotle's word for it. On an account with conversations, a property can be proved and not yet
   finalized, so without the last check of its proof. The CLI (3.12.0) leaves that mark out, so no count tells them apart.
-- With the project's dispatcher off, faults are on the night's page alone. Turned on later, it is told of those
-  found again.
+- With a project's "Each night" off, its nights aren't read, its runs not stopped and its faults not told again.
 
 Not yet: a check of properties that the repository lists. `PARTS` in `lib/nightFile.ts` has room for it.
 
@@ -864,6 +879,9 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   and all of that is read again after the Yes, in turn with the project's starts. The watcher
   tells the dispatcher how each ended. A run the owner starts by hand takes no turn: one begun as
   its ticket is being moved, before it names the ticket, isn't seen and goes on, on a closed ticket.
+- settles faults that Aristotle's nights found, by their numbers, as a `loop-dispatcher-settle` run: as a ticket, which has to
+  be one of the project's own, as turned down by the owner, or as no fault, with a line on why. It asks no one and
+  starts nothing. `loop/night-faults/<project>/` keeps the last 200 settled.
 - sends a message to a run's builder. One at work on this server gets it in the turn it is working
   on, which keeps nothing: also one marked `beforeMerge` is then the builder's to heed. Otherwise
   the run keeps it, under `run-messages/<run id>/`, and its next builder step starts with every
@@ -1441,7 +1459,8 @@ for: a second ticket that goes on in the project, a file that differs there sent
 two tickets taking turns, a restart that sends nothing twice, a check before the build, and a pull request
 with only documents. `test/dispatcherProofs.test.ts` has what a dispatcher reads of them, and
 `test/nights.test.ts` the nightly reviews: the scripts of the docs' workflow file with stand-ins for `gh` and
-`docker`, and what V3 Studio reads of a night from a fake GitHub and the fake CLI.
+`docker`, and what V3 Studio reads of a night from a fake GitHub and the fake CLI, a stop after 3 hours
+among them. The CLI's own dry run (`aristotle review --dry-run`) needs no key and shows what a night would take.
 
 The experiment's tests run stand-ins for Archimedes' trainer, controller and evaluator
 (`test/fake-archimedes.mjs`), written for these tests: they speak the same command lines and files,

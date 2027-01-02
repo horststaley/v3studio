@@ -524,7 +524,8 @@ export const world = (
       const read = yield* Effect.forEach(begun, (run) =>
         workflows
           .waitFor(run.runId, (now) => now.endedAt !== null || now.status === "paused")
-          .pipe(Effect.timeout("30 seconds")),
+          // Three waits of a night, each of which can take the engine 10 seconds.
+          .pipe(Effect.timeout("45 seconds")),
       );
       if (look.status === "skipped") return read;
     }

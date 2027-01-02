@@ -213,7 +213,7 @@ export const dispatcherApproval = (
 export const nights = (project: string) => `loop/night/${project}/`;
 /** Which of its nights were read, and when the next one is late. */
 export const nightWatch = (project: string) => `loop/night-watch/${project}/`;
-/** The faults its nights found since one passed, each told to the dispatcher once. */
+/** The faults its nights found, each told to the dispatcher until it settles it. */
 export const nightFaults = (project: string) => `loop/night-faults/${project}/`;
 
 /** What a project's last setup was given its Yes for, until all of it is done. */

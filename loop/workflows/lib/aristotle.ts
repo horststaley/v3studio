@@ -1069,6 +1069,22 @@ export interface Found {
   readonly anchor: string;
 }
 
+/** What a run that stopped short hadn't refuted when it did: how many properties, and of which files. */
+export interface Unchecked {
+  readonly count: number;
+  readonly files: ReadonlyArray<string>;
+}
+
+/** Why a run stopped short of its results, as far as Aristotle says. */
+export type Shortfall =
+  | "credits"
+  | "busy"
+  | "billing"
+  | "budget"
+  | "failed"
+  | "cancelled"
+  | "paused";
+
 /** A run started elsewhere, looked up by its project's name. */
 export type Elsewhere =
   | {
@@ -1082,27 +1098,35 @@ export type Elsewhere =
        * How its run broke off, if it did: then it holds only what was refuted by then, which counts,
        * as the CLI has it, where its proofs don't.
        */
-      readonly cut: "failed" | "cancelled" | null;
+      readonly cut: Shortfall | null;
+      readonly paused?: true;
+      readonly unchecked?: Unchecked;
     }
   /** It stopped short of results that count, `why` as far as Aristotle says. */
   | {
       readonly state: "short";
-      readonly why:
-        | "credits"
-        | "busy"
-        | "billing"
-        | "budget"
-        | "failed"
-        | "cancelled"
-        | "paused"
-        | null;
+      readonly why: Shortfall | null;
+      /** Whether its owner can still resume it. */
+      readonly paused?: true;
       readonly url: string | null;
+      readonly unchecked?: Unchecked;
     }
   /** No project has the name, or more than one has. */
   | { readonly state: "none" }
   | { readonly state: "several" }
+  /**
+   * Someone wrote in it or ran it again since, which the CLI shows alike, as a later run. But a message to
+   * a run still at work joins that one, unless the project is a conversation.
+   */
+  | { readonly state: "continued" }
   /** No answer, or, with `going`, none yet, as its run is still at work. */
-  | { readonly state: "unread"; readonly why: string; readonly going: boolean };
+  | {
+      readonly state: "unread";
+      readonly why: string;
+      readonly going: boolean;
+      /** With `going`: when its run began, in epoch milliseconds, as far as Aristotle says. */
+      readonly since?: number | undefined;
+    };
 
 /** What Aristotle ends the summary of a run with that it stopped for its owner's decisions. */
 const STOPPED_TO_ASK = /(?:^|\n)## Aristotle stopped before finishing\n/;
@@ -1124,41 +1148,50 @@ const BILLED = {
 /** What the run in the project named `name` came to, which something else started. It only reads. */
 export const endedNamed = (config: AristotleConfig, name: string) =>
   attempt(async (signal): Promise<Elsewhere> => {
-    const exit = await exec(config, ["show", "--json", "--", name], LOOK_MS, signal);
+    const show = () => exec(config, ["show", "--json", "--", name], LOOK_MS, signal);
+    const exit = await show();
     if (exit.code === 2) return { state: "several" };
     if (exit.code === 4 && NO_PROJECT.test(exit.stderr)) return { state: "none" };
     const reply = json(exit);
-    const unread = (why: string, going = false) => ({ state: "unread" as const, why, going });
+    const unread = (why: string) => ({ state: "unread" as const, why, going: false });
     const project = reply === undefined ? "" : projectOf(reply);
     if (exit.code !== 0 || reply === undefined || project === "") {
       return unread(said(exit) || `Aristotle's CLI exited ${exit.code ?? "early"}`);
     }
-    const status = text(field(field(reply, "task"), "status"));
+    // Where none has the name, the CLI takes one that has it in another case.
+    if (text(field(field(reply, "project"), "name")) !== name) return { state: "none" };
+    if (madeAfter(reply) > FIRST_MS) return { state: "continued" };
+    const task = field(reply, "task");
+    const status = text(field(task, "status"));
     const url = pageOf(reply);
-    if (!ENDED.has(status)) return unread("Aristotle still shows it at work", true);
-    const cutBy = status === "FAILED" || status === "CANCELED" ? SHORT[status] : null;
-    const short = (): Elsewhere => {
-      const task = field(reply, "task");
-      const billed = text(field(task, "budget_failure_reason_name"));
-      return {
-        state: "short",
-        why:
-          status === "PAUSED"
-            ? SHORT_PAUSED[pauseOf(task) ?? "check-in"]
-            : text(field(task, "out_of_credits_scope")) !== ""
-              ? "credits"
-              : billed in BILLED
-                ? BILLED[billed as keyof typeof BILLED]
-                : status in SHORT
-                  ? SHORT[status as keyof typeof SHORT]
-                  : null,
-        url,
-      };
-    };
-    if (!["COMPLETE", "COMPLETE_WITH_ERRORS", "FAILED", "CANCELED"].includes(status))
-      return short();
+    if (!ENDED.has(status)) {
+      // One that waits for its turn has used nothing of its time yet.
+      return status === "QUEUED"
+        ? { ...unread("it still waits for its turn on Aristotle"), going: true, since: Date.now() }
+        : { ...unread("Aristotle still shows it at work"), going: true, since: beganAt(task) };
+    }
+    const paused = status === "PAUSED" ? { paused: true as const } : {};
+    const billed = text(field(task, "budget_failure_reason_name"));
+    const cutBy =
+      status === "PAUSED"
+        ? SHORT_PAUSED[pauseOf(task) ?? "check-in"]
+        : text(field(task, "out_of_credits_scope")) !== ""
+          ? "credits"
+          : billed in BILLED
+            ? BILLED[billed as keyof typeof BILLED]
+            : status in SHORT
+              ? SHORT[status as keyof typeof SHORT]
+              : null;
+    const whole = ["COMPLETE", "COMPLETE_WITH_ERRORS"].includes(status);
+    if (!whole && cutBy === null) return { state: "short", why: null, url };
     const listed = await declarationsOf(config, project, CALL_MS, signal);
     if (listed === null) return unread("Aristotle didn't list its properties");
+    // Those are the project's, of whichever run: one that began since the look may have some among them.
+    const after = await show();
+    if (after.code !== 0) {
+      return unread(said(after) || `Aristotle's CLI exited ${after.code ?? "early"}`);
+    }
+    if (madeAfter(json(after)) > FIRST_MS) return { state: "continued" };
     const properties = listed
       .filter(
         (each) =>
@@ -1183,17 +1216,81 @@ export const endedNamed = (config: AristotleConfig, name: string) =>
         };
       });
     const refuted = properties.filter(({ outcome }) => outcome === "refuted");
-    if (cutBy !== null && refuted.length === 0) return short();
+    const rest = properties.filter(({ outcome }) => outcome !== "refuted");
+    const unchecked = {
+      count: rest.length,
+      files: [...new Set(rest.flatMap(({ file }) => (file === null ? [] : [file])))],
+    };
+    if (!whole && refuted.length === 0)
+      return { state: "short", why: cutBy, ...paused, url, unchecked };
     return {
       state: "ended",
       url,
-      cut: cutBy,
+      cut: whole ? null : cutBy,
+      ...paused,
+      ...(whole ? {} : { unchecked }),
       asks:
         status === "COMPLETE_WITH_ERRORS" &&
-        STOPPED_TO_ASK.test(text(field(field(reply, "task"), "output_summary"))),
-      summary: cut(scrub(text(field(field(reply, "task"), "output_summary"))), SUMMARY_MAX),
-      properties: cutBy === null ? properties : refuted,
+        STOPPED_TO_ASK.test(text(field(task, "output_summary"))),
+      summary: cut(scrub(text(field(task, "output_summary"))), SUMMARY_MAX),
+      properties: whole ? properties : refuted,
     };
+  });
+
+/** When a task began to work, or else was made, in epoch milliseconds. A conversation's shows no wait for its turn. */
+const beganAt = (task: unknown) => {
+  const at = Date.parse(text(field(task, "started_at")) || text(field(task, "created_at")));
+  return Number.isNaN(at) ? undefined : at;
+};
+
+/** How long after its project a run can be made and still be the one the project was made for. */
+const FIRST_MS = 10 * 60_000;
+/** How long after its project the latest run was made; NaN where Aristotle doesn't say. */
+const madeAfter = (reply: unknown) =>
+  Date.parse(text(field(field(reply, "task"), "created_at"))) -
+  Date.parse(text(field(field(reply, "project"), "created_at")));
+
+/** What came of stopping a run, or why it goes on. */
+export type Stopped =
+  | { readonly state: "stopped" | "over" }
+  | { readonly state: "refused"; readonly why: string };
+
+/**
+ * Stops the run the project named `name` was made for, if that is its latest and it is still at work:
+ * "over" if it ended before. Call it for one just seen at work: one cancelled since counts as stopped
+ * here, as by this step before a restart. The CLI cancels whatever a conversation project is at, so one
+ * begun there between the look and the cancel is stopped in its place.
+ */
+export const stopNamed = (config: AristotleConfig, name: string) =>
+  attempt(async (signal): Promise<Stopped> => {
+    const refused = (why: string) => ({ state: "refused" as const, why });
+    const read = async () => {
+      const exit = await exec(config, ["show", "--json", "--", name], LOOK_MS, signal);
+      return { exit, reply: exit.code === 0 ? json(exit) : undefined };
+    };
+    const { exit, reply } = await read();
+    const about = field(reply, "project");
+    const task = field(reply, "task");
+    const id = text(field(task, "agent_task_id"));
+    if (reply === undefined || id === "") {
+      return refused(said(exit) || "Aristotle didn't show the run");
+    }
+    // The CLI also finds a project by the start of its id.
+    if (text(field(about, "name")) !== name) return refused("Aristotle shows another project");
+    const status = text(field(task, "status"));
+    if (status === "CANCELED") return { state: "stopped" };
+    if (ENDED.has(status)) return { state: "over" };
+    if (!(madeAfter(reply) <= FIRST_MS)) {
+      return refused("someone has written or started another run in its project since");
+    }
+    const cancelled = await exec(config, ["cancel", "--json", "--", id], LOOK_MS, signal);
+    if (cancelled.code === 0) return { state: "stopped" };
+    // It can have ended just before, or the answer alone have been lost.
+    const now = text(field(field((await read()).reply, "task"), "status"));
+    if (now === "CANCELED") return { state: "stopped" };
+    return ENDED.has(now)
+      ? { state: "over" }
+      : refused(said(cancelled) || `Aristotle's CLI exited ${cancelled.code ?? "early"}`);
   });
 
 /** How a proof stands now, whoever set it going or paused it since its run looked last. */

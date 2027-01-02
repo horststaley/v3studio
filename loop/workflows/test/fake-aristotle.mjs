@@ -473,6 +473,24 @@ if (command === "tasks") {
   });
   process.exit(0);
 }
+if (command === "cancel") {
+  // By the run's own id, never another's. A refusal leaves it at work.
+  const project = state.projects.find((each) => `${each.id}-run` === args.at(-1));
+  if (project === undefined || (state.refusesCancels ?? 0) > 0) {
+    state.refusesCancels = (state.refusesCancels ?? 1) - 1;
+    write(state);
+    process.stderr.write("Error: the server didn't take it\n");
+    process.exit(3);
+  }
+  // One that Aristotle takes its time to stop still shows as at work.
+  if (state.stopsLate !== true) {
+    project.ended = "CANCELED";
+    delete project.endsAtLookup;
+  }
+  write(state);
+  print({ agent_task_id: args.at(-1), status: "CANCELED" });
+  process.exit(0);
+}
 if (command === "show" && args[1] === "--json" && args[2] === "--") {
   // Rate limited, with nothing on stdout.
   if (state.lookupLimited === true) process.exit(6);
@@ -482,7 +500,12 @@ if (command === "show" && args[1] === "--json" && args[2] === "--") {
   }
   state.lookups = (state.lookups ?? 0) + 1;
   write(state);
-  const named = state.projects.filter((each) => each.name === args[3] && each.archived !== true);
+  if (state.limitedLookups?.includes(state.lookups)) process.exit(6);
+  const kept = state.projects.filter((each) => each.archived !== true);
+  const exact = kept.filter((each) => each.name === args[3]);
+  const folded = args[3].toLowerCase();
+  const named =
+    exact.length > 0 ? exact : kept.filter((each) => each.name.toLowerCase() === folded);
   if (named.length > 1) {
     process.stderr.write(`'${args[3]}' matches ${named.length} projects.\n`);
     process.exit(2);
@@ -496,10 +519,16 @@ if (command === "show" && args[1] === "--json" && args[2] === "--") {
     // Started elsewhere, as GitHub's nightly jobs do.
     print({
       project_id: project.id,
-      project: { project_id: project.id },
+      project: { project_id: project.id, name: project.name, created_at: project.created },
       task: {
-        agent_task_id: project.id,
-        status: state.lookups < (project.endsAtLookup ?? 0) ? "IN_PROGRESS" : project.ended,
+        agent_task_id: `${project.id}-run`,
+        status:
+          state.lookups < (project.startsAtLookup ?? 0)
+            ? "QUEUED"
+            : state.lookups < (project.endsAtLookup ?? 0)
+              ? "IN_PROGRESS"
+              : project.ended,
+        created_at: project.created,
         ...project.task,
       },
       web_url: page(project.id),
@@ -568,6 +597,10 @@ if (command === "properties") {
     process.exit(6);
   }
   const project = state.projects.find((each) => each.id === args[1]);
+  if (project.nextAtList !== undefined) {
+    project.task = { ...project.task, created_at: project.nextAtList };
+    write(state);
+  }
   // A declaration has its status as a number, and no `outcome`, which only `show` gives.
   const declarations = (project.properties ?? []).map(({ outcome, states, at, ...held }) =>
     project.ended === undefined

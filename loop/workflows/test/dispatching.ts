@@ -176,8 +176,12 @@ T3.workflow(
 nightWorkflows(loop, {
   ...NIGHT_TIMES,
   tries: 1,
+  bare: 0,
+  unread: 1,
   again: Number(process.env["LOOP_TEST_NIGHT_AGAIN"] ?? "10"),
-  going: 10,
+  going: Number(process.env["LOOP_TEST_NIGHT_GOING"] ?? "10"),
+  // Each wait can take the engine 10 seconds, and a test waits 45 for a night.
+  stops: 2,
 });
 // The paid experiments themselves, their waits as short as the test says.
 paidExperiments({

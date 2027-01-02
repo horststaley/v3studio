@@ -1,7 +1,7 @@
 // What one of Aristotle's nights came to, decided from how GitHub's job ended and what Aristotle holds
 // of its run: which faults are new, and the words for it. Pure, so the runs in `nights.ts` only journal
 // what these return.
-import type { Elsewhere } from "./aristotle.ts";
+import type { Elsewhere, Unchecked } from "./aristotle.ts";
 import type { ListedRun } from "./github.ts";
 import { functionAt } from "./functionAt.ts";
 import { type Ended, OUT_OF_TIME, type Part, PARTS } from "./nightFile.ts";
@@ -19,12 +19,21 @@ const Fault = Schema.Struct({
 });
 export type Fault = typeof Fault.Type;
 
+/** What a check hadn't refuted when its run stopped short: how many properties, and in which files. */
+const Left = Schema.Struct({ count: Schema.Number, files: Schema.Array(Schema.String) });
+
 /** What came of one check. */
 export const Came = Schema.Union([
-  /** "no run": Aristotle has none for it and no property came of it, as when no code had changed. */
+  /** "no run": Aristotle has none for it and no property came of it, as an older file's with no code to review. */
   Schema.Struct({ state: Schema.Literals(["nothing", "no run", "stands"]) }),
   /** It didn't run or finish, or couldn't be read, so it says nothing about faults. */
-  Schema.Struct({ state: Schema.Literal("unfinished"), why: Schema.String }),
+  Schema.Struct({
+    state: Schema.Literal("unfinished"),
+    why: Schema.String,
+    left: Schema.optional(Left),
+    /** Whether later nights pass over its code all the same. */
+    passes: Schema.optional(Schema.Boolean),
+  }),
   Schema.Struct({
     state: Schema.Literal("checked"),
     total: Schema.Number,
@@ -38,6 +47,8 @@ export const Came = Schema.Union([
     unsure: Schema.Boolean,
     /** Aristotle's own words on the run. */
     summary: Schema.String,
+    left: Schema.optional(Left),
+    passes: Schema.optional(Schema.Boolean),
   }),
 ]);
 export type Came = typeof Came.Type;
@@ -50,19 +61,42 @@ const SHORT = {
   budget: "its run on Aristotle used up what it may use",
   failed: "its run failed on Aristotle",
   cancelled: "its run was cancelled on Aristotle",
-  paused: "its run is paused on Aristotle until you resume or cancel it",
+  paused: "it stopped to ask whether to go on",
 } as const;
+const RESUMED =
+  "If you resume it, V3 Studio neither stops it nor reports it, and no night starts a review until it ends";
 const RAN_OUT = "it ran out of time";
-/** Why a check whose program exited `code` didn't finish, as far as Aristotle says of its run. */
-export const shortWhy = (found: Elsewhere | undefined, code?: number | null) =>
+/**
+ * How many hours a night's run on Aristotle may go on before V3 Studio stops it, as a limit on what it
+ * costs: the first paid night used about 8 credits a minute, so about 1,440 in this time.
+ */
+export const HOURS_MOST = 3;
+const STOPPED = `V3 Studio stopped it after ${HOURS_MOST} hours`;
+
+type Short = Ended & { readonly state: "short" };
+/**
+ * Why a check didn't finish whose job ended as `ended`, as far as Aristotle says of its run; `stopped`
+ * if V3 Studio stopped that.
+ */
+export const shortWhy = (found: Elsewhere | undefined, ended?: Short, stopped = false) => {
+  const broke =
+    found?.state === "short" ? found.why : found?.state === "ended" ? found.cut : undefined;
+  if (stopped && (found === undefined || broke === "cancelled")) return STOPPED;
   // Aristotle only knows that its run was cancelled, which the job did.
-  code === OUT_OF_TIME
-    ? RAN_OUT
-    : found?.state === "short" && found.why !== null
-      ? SHORT[found.why]
-      : code === null
-        ? "its job failed, and its log can't be read"
-        : `it didn't finish${code === undefined ? "" : ` (exit code ${code})`}`;
+  if (ended?.code === OUT_OF_TIME && ended.left !== true) return RAN_OUT;
+  if (broke === "cancelled" && ended?.why !== undefined) return ended.why;
+  if (broke != null) {
+    const paused = found !== undefined && "paused" in found;
+    return paused
+      ? `its run is paused on Aristotle until you resume or cancel it, as ${SHORT[broke]}. ${RESUMED}`
+      : SHORT[broke];
+  }
+  if (ended?.why !== undefined) return ended.why;
+  if (ended?.left === true) return "GitHub's job ended before its run on Aristotle did";
+  return ended?.code === null
+    ? "its job failed, and its log can't be read"
+    : `it didn't finish${ended === undefined ? "" : ` (exit code ${ended.code})`}`;
+};
 
 /** A path of Aristotle's, which starts from the folder it got, as the repository has it. */
 export const inFolder = (folder: string, file: string) =>
@@ -85,13 +119,37 @@ export const cameOf = (
   found: Exclude<Elsewhere, { readonly state: "unread" }>,
   textOf: (file: string) => string | undefined,
   folder: string,
+  /** Whether V3 Studio stopped its run. */
+  stopped = false,
 ): Came => {
-  const unfinished = (why: string) => ({ state: "unfinished", why }) as const;
+  const short = ended.state === "short" ? ended : undefined;
+  const unchecked: Unchecked | undefined = "unchecked" in found ? found.unchecked : undefined;
+  const more = {
+    ...(unchecked === undefined
+      ? {}
+      : {
+          left: {
+            count: unchecked.count,
+            files: unchecked.files.map((file) => inFolder(folder, file)),
+          },
+        }),
+    ...(ended.passes === true ? { passes: true } : {}),
+  };
+  const unfinished = (why: string) => ({ state: "unfinished", why, ...more }) as const;
   const { passed, counted } = ended.state === "finished" ? ended : { passed: false, counted: null };
-  // A change with no code in it starts no run, and its job passes. So does one whose run stated no
-  // property and didn't get its name, which GitHub's job doesn't tell apart.
-  if (found.state === "none" && passed && counted?.all === 0) {
+  // By an older file, a change with no code to review reads so, and its job passes.
+  const old = ended.state === "finished" && ended.old === true;
+  if (found.state === "none" && old && counted?.all === 0) {
     return { state: "no run" };
+  }
+  if (found.state === "continued") {
+    return unfinished(
+      "someone has written or started another run in its project on Aristotle since. V3 Studio can't tell that from the night's own run, so it neither reads nor stops it",
+    );
+  }
+  // Without a result of its own and with no run to read, it says why its job ended.
+  if (short !== undefined && found.state !== "ended") {
+    return unfinished(shortWhy(found, short, stopped));
   }
   if (found.state === "none") {
     return unfinished("Aristotle shows V3 Studio no run by the name the night gave it");
@@ -128,7 +186,12 @@ export const cameOf = (
   if (faults.length < (counted?.refuted ?? 0)) {
     return unfinished("Aristotle no longer holds all that the night refuted");
   }
-  const ranOut = ended.state === "short" && ended.code === OUT_OF_TIME;
+  // Stopped on GitHub or refused on the way, what it refuted by then is for the night that covers it again.
+  if (short?.why !== undefined && short.passes !== true && found.cut !== null) {
+    const { left, ...rest } = unfinished(shortWhy(found, short, stopped));
+    // Not that it had stated nothing, if that is what it refuted.
+    return left === undefined || (left.count === 0 && faults.length > 0) ? rest : { ...rest, left };
+  }
   return {
     state: "checked",
     total: found.properties.length,
@@ -136,14 +199,27 @@ export const cameOf = (
     faults,
     asks:
       found.cut === null &&
-      (found.asks || (counted?.errors ?? 0) > 0 || (!passed && faults.length === 0)),
-    cut: found.cut === null ? null : ranOut ? RAN_OUT : SHORT[found.cut],
+      (found.asks ||
+        (counted?.errors ?? 0) > 0 ||
+        // Its job said that it found something. One that gave up before the run ended says nothing.
+        (short === undefined && !passed && faults.length === 0)),
+    cut: found.cut === null ? null : shortWhy(found, short, stopped),
     // As the CLI has it, what a run refuted counts if it failed or someone cancelled it, and the job then
     // exits with 1. Not if the job's own time ran out, and with any other exit code that can be so.
-    unsure: found.cut !== null && ended.state === "short",
+    unsure: found.cut !== null && short !== undefined,
     summary: found.summary,
+    ...more,
   };
 };
+
+/** What a fault was settled as. */
+export const AS = ["ticket", "turned down", "no fault"] as const;
+const Settled = Schema.Struct({
+  as: Schema.Literals(AS),
+  /** The ticket's address, or why, in the dispatcher's words. */
+  text: Schema.String,
+  at: Schema.Number,
+});
 
 const KnownFault = Schema.Struct({
   name: Schema.String,
@@ -152,19 +228,110 @@ const KnownFault = Schema.Struct({
   first: Schema.String,
   /** The one that told the dispatcher of it; null while none did. */
   told: Schema.NullOr(Schema.String),
+  // The rest is missing from a fault kept before nights went on past one.
+  /** The number the dispatcher settles it by. */
+  id: Schema.optional(Schema.Number),
+  /** The last night's run that found it. */
+  last: Schema.optional(Schema.String),
+  toldAt: Schema.optional(Schema.Number),
+  at: Schema.optional(Schema.NullOr(Schema.String)),
+  states: Schema.optional(Schema.String),
+  why: Schema.optional(Schema.String),
+  unsure: Schema.optional(Schema.Boolean),
+  settled: Schema.optional(Settled),
+  /** What it was settled as before a later night found it again. */
+  was: Schema.optional(Schema.String),
 });
-/** The faults found since the last night that passed, by where each is and its name. */
-type Faults = Readonly<Record<string, typeof KnownFault.Type>>;
-/** What a project's nights found so far. */
+export type KnownFault = typeof KnownFault.Type;
+/** The faults found, by where each is and its name. */
+type Faults = Readonly<Record<string, KnownFault>>;
+/** What a project's nights found: each fault until it is settled, and the last ones that were. */
 export const Known = Schema.Struct({
-  /** The night with the newest code compared: when GitHub made it, and started its latest try. */
-  newest: Schema.Struct({ made: Schema.Number, started: Schema.Number }),
   faults: Schema.Record(Schema.String, KnownFault),
+  /** The highest number a fault had so far. */
+  ids: Schema.optional(Schema.Number),
 });
+export type Known = typeof Known.Type;
+/** The most settled faults kept, by which a later night's are known again. */
+const SETTLED_MOST = 200;
+/** How long after it was told a fault that no one settled is told again. */
+const TELL_AGAIN = 3 * 24 * 3_600_000;
+
+/** `known` with a number for each fault. */
+const numbered = (known: Known): Known & { readonly ids: number } => {
+  let ids = known.ids ?? 0;
+  const faults = Object.fromEntries(
+    Object.entries(known.faults).map(([key, one]) => [
+      key,
+      one.id === undefined ? { ...one, id: ++ids } : one,
+    ]),
+  );
+  return { faults, ids };
+};
+
+/** The faults to tell the dispatcher of again at `now`: never told, or told long ago and not settled. */
+export const openAt = (known: Known, now: number) => {
+  const all = numbered(known);
+  const due = Object.entries(all.faults).filter(
+    ([, one]) =>
+      one.settled === undefined && (one.told === null || now - (one.toldAt ?? 0) > TELL_AGAIN),
+  );
+  return { known: all, due };
+};
+
+/** `known` once the dispatcher was told of the faults at `keys`. */
+export const toldOf = (
+  known: Known,
+  keys: ReadonlyArray<string>,
+  by: { readonly told: string; readonly toldAt: number },
+): Known => ({
+  ...known,
+  faults: Object.fromEntries(
+    Object.entries(known.faults).map(([key, one]) => [
+      key,
+      keys.includes(key) ? { ...one, ...by } : one,
+    ]),
+  ),
+});
+
+/** `known` with the open faults numbered `ids` settled, those numbers, and the ones no open fault has. */
+export const settle = (
+  known: Known,
+  ids: ReadonlyArray<number>,
+  settled: typeof Settled.Type,
+): {
+  readonly next: Known;
+  readonly done: ReadonlyArray<number>;
+  readonly unknown: ReadonlyArray<number>;
+} => {
+  const all = numbered(known);
+  const done: Array<number> = [];
+  const faults = Object.entries(all.faults).map(([key, one]): [string, KnownFault] => {
+    if (one.id === undefined || !ids.includes(one.id)) return [key, one];
+    const { settled: was = settled } = one;
+    // Settled the same before, as by a step that a restart runs again, it is done too.
+    if (was.as !== settled.as || was.text !== settled.text) return [key, one];
+    done.push(one.id);
+    return [key, { ...one, settled: was }];
+  });
+  const old = faults
+    .flatMap(([key, { settled }]) => (settled === undefined ? [] : [{ key, at: settled.at }]))
+    .toSorted((a, b) => b.at - a.at)
+    .slice(SETTLED_MOST)
+    .map(({ key }) => key);
+  return {
+    next: { ...all, faults: Object.fromEntries(faults.filter(([key]) => !old.includes(key))) },
+    done: done.toSorted((a, b) => a - b),
+    unknown: ids.filter((id) => !done.includes(id)),
+  };
+};
 
 /** A fault to tell the dispatcher of, with those known before in its function, or maybe in it. */
 export interface Untold extends Fault {
   readonly key: string;
+  readonly id: number;
+  /** What it was settled as before this night found it again. */
+  readonly was: string | undefined;
   readonly before: ReadonlyArray<string>;
   /** What they share with it: only the file, where the function of one or the other isn't known. */
   readonly near: "function" | "file";
@@ -173,12 +340,23 @@ export interface Untold extends Fault {
 /** Where a fault is, for comparing: an edit above it moves its line, and a night renames it. */
 const placeOf = ({ file, within }: Fault) => `${file ?? ""}#${within ?? ""}`;
 
+const wasSettled = ({ as, text }: typeof Settled.Type) =>
+  `${as === "ticket" ? "a ticket" : as}: ${text}`;
+
 /**
- * What the faults of night run `run` add to those `known`. A step run again compares with what its
- * first try stored, so one counts as new by the run that found it first.
+ * What the faults of night run `run` add to those `known`, each `unsure` where Aristotle didn't check
+ * it. A step run again compares with what its first try stored, so one counts as new by the run that
+ * found it first.
  */
-export const compared = (known: Faults, faults: ReadonlyArray<Fault>, run: string) => {
-  const next: Record<string, Faults[string]> = { ...known };
+export const compared = (
+  known: Known,
+  faults: ReadonlyArray<Fault>,
+  run: string,
+  unsure = false,
+) => {
+  const before = numbered(known);
+  let ids = before.ids;
+  const next: Record<string, KnownFault> = { ...before.faults };
   /** Whether it can be in the fault's function, as far as one of the two isn't known. */
   const maybe = ({ file, within }: Fault, { place }: Faults[string]) =>
     file !== null && (within === null ? place.startsWith(`${file}#`) : place === `${file}#`);
@@ -189,19 +367,40 @@ export const compared = (known: Faults, faults: ReadonlyArray<Fault>, run: strin
       ([, one]) => one.name === fault.name && maybe(fault, one),
     )?.[0];
     const key = own in next ? own : (same ?? own);
-    next[key] ??= { name: fault.name, place, first: run, told: null };
-    return { ...fault, key, place };
+    const held = next[key];
+    const { settled, ...open } = held ?? {
+      name: fault.name,
+      place,
+      first: run,
+      told: null,
+      id: ++ids,
+    };
+    // Settled before, it is there again: the dispatcher hears of it anew. Not for this same night, as
+    // when its step runs again.
+    const back = settled !== undefined && open.last !== run;
+    if (settled === undefined || back) {
+      next[key] = {
+        ...open,
+        last: run,
+        at: whereText(fault),
+        states: fault.states,
+        why: fault.why,
+        unsure,
+        ...(back ? { told: null, was: wasSettled(settled) } : {}),
+      };
+    }
+    return { ...fault, key, place, id: open.id ?? 0, was: next[key]?.was };
   });
   const earlier = Object.values(next).filter(({ first }) => first !== run);
   const at = ({ within, place }: (typeof keyed)[number]) =>
     within === null ? [] : earlier.filter((one) => one.place === place);
   return {
-    next,
+    next: { faults: next, ids },
     keys: keyed.map(({ key }) => key),
     // One that is only maybe in the function of another counts as new.
     fresh: keyed.filter((fault) => next[fault.key]?.first === run && at(fault).length === 0).length,
     untold: keyed
-      .filter(({ key }) => next[key]?.told === null)
+      .filter(({ key }) => next[key]?.told === null && next[key].settled === undefined)
       .map((fault): Untold => {
         const { place: _, ...rest } = fault;
         // Only those it was told of: it can't have a ticket for another.
@@ -217,53 +416,51 @@ export const compared = (known: Faults, faults: ReadonlyArray<Fault>, run: strin
   };
 };
 
-interface Made {
-  readonly made: number;
-  readonly started: number;
-}
-/**
- * Whether `night` is older than `newest`, by its code and then its try, as one read late is, or one that
- * GitHub ran again: the newer one reviewed that code too, so it tells nothing and clears nothing.
- */
-export const isOlder = (night: Made, newest: Made) =>
-  night.made < newest.made || (night.made === newest.made && night.started < newest.started);
-
 /** Whether a check looked at code at all: Aristotle can end well with no property stated. */
 const looked = (came: Came) => came.state === "checked" && came.total > 0;
-const idle = (came: Came) => came.state === "nothing" || came.state === "no run";
-/**
- * Whether a night compares with others: it reviewed some code. One with none to review says nothing of
- * the faults before it: GitHub's job goes by the last that passed, which may have stated no property.
- */
-export const compares = (night: Night) =>
-  PARTS.some((part) => looked(night[part])) &&
-  PARTS.every((part) => idle(night[part]) || looked(night[part]));
-
-/** Whether a night leaves no fault of before standing: it checked all there was, and passed. */
-export const clears = (night: Night) =>
-  compares(night) &&
-  PARTS.every((part) => {
-    const came = night[part];
-    return came.state !== "checked" || (came.faults.length === 0 && !came.asks);
-  });
-
 const NAMED: Readonly<Record<Part, string>> = { changed: "Changed code" };
+
+/** What a check left unchecked, and that no later night comes back to it, if so. */
+const leftText = ({ state, left, passes }: Came & { readonly state: "checked" | "unfinished" }) => {
+  const named = left === undefined ? [] : left.files.slice(0, 5);
+  const more = (left?.files.length ?? 0) - named.length;
+  const places = listing([
+    ...named,
+    ...(more > 0 ? [`${more} more ${more === 1 ? "file" : "files"}`] : []),
+  ]);
+  return [
+    ...(left === undefined
+      ? []
+      : [
+          left.count === 0
+            ? `It had stated nothing ${state === "checked" ? "else " : ""}yet`
+            : `Left unchecked: ${left.count} ${left.count === 1 ? "property" : "properties"}${named.length === 0 ? "" : ` in ${places}`}, and any it hadn't stated yet`,
+        ]),
+    ...(passes === true
+      ? [
+          "Code that a night doesn't finish is not reviewed again unless it changes or someone starts a run by hand",
+        ]
+      : []),
+  ]
+    .map((text) => `. ${text}`)
+    .join("");
+};
 
 /** What one check came to, on one line. */
 export const partText = (part: Part, came: Came) => {
   const name = NAMED[part];
   switch (came.state) {
     case "nothing":
-      return "No code had changed";
+      return "There was no new code to review";
     case "no run":
-      return "No property was checked. Aristotle shows no run for the night, as when no code had changed";
+      return "Nothing was checked. Aristotle shows no run for the night, as when there was no code to review";
     case "stands":
       return "Nothing ran, as nothing has changed since the last night, which failed";
     case "unfinished":
-      return `${name}: not checked, as ${came.why}`;
+      return `${name}: not checked, as ${came.why}${leftText(came)}`;
     case "checked": {
       if (came.cut !== null) {
-        return `${name}: ${came.faults.length} refuted${came.unsure ? ", which Aristotle didn't confirm" : ""}, and the rest not checked, as ${came.cut}`;
+        return `${name}: ${came.faults.length} refuted${came.unsure ? ", which Aristotle didn't confirm" : ""}, and the rest not checked, as ${came.cut}${leftText(came)}`;
       }
       const open = came.total - came.proved - came.faults.length;
       const counts = listing([
@@ -271,7 +468,7 @@ export const partText = (part: Part, came: Came) => {
         ...(came.faults.length === 0 ? [] : [`${came.faults.length} refuted`]),
         ...(open === 0 ? [] : [`${open} without a result`]),
       ]);
-      return `${name}: ${came.total === 0 ? "Aristotle stated nothing about it" : counts}${came.asks ? ". Aristotle stopped with questions only you can answer" : ""}`;
+      return `${name}: ${came.total === 0 ? "Aristotle stated nothing about it" : counts}${came.asks ? ". Aristotle stopped with questions only you can answer" : ""}${came.asks || came.total === 0 ? leftText(came) : ""}`;
     }
   }
 };
@@ -293,9 +490,9 @@ export const isUnsure = (night: Night) =>
     return came.state === "checked" && came.unsure;
   });
 
-const headOf = (night: Night, faults: number, fresh: number, late: boolean) => {
+const INCOMPLETE = "The night is incomplete";
+const headOf = (night: Night, faults: number, fresh: number) => {
   const named = `${isUnsure(night) ? "possible " : ""}fault${faults === 1 ? "" : "s"}`;
-  if (faults > 0 && late) return `${faults} ${named} in code that a newer night reviewed`;
   if (faults > 0) {
     const all = `${faults} ${fresh === faults ? "new " : ""}${named}`;
     if (fresh === faults) return all;
@@ -305,15 +502,16 @@ const headOf = (night: Night, faults: number, fresh: number, late: boolean) => {
   if (PARTS.every((part) => night[part].state === "checked" && !looked(night[part]))) {
     return "Nothing was checked";
   }
-  if (!isWhole(night)) return "The night didn't finish";
+  if (!isWhole(night)) return INCOMPLETE;
   return PARTS.some((part) => night[part].state === "checked") ? "Nothing refuted" : undefined;
 };
 
 /** What a night came to. It never says that there are no faults, only what Aristotle refuted. */
-export const nightText = (night: Night, faults: number, fresh: number, late = false) => {
-  const head = headOf(night, faults, fresh, late);
+export const nightText = (night: Night, faults: number, fresh: number) => {
+  const head = headOf(night, faults, fresh);
   return [
     ...(head === undefined ? [] : [head]),
+    ...(faults > 0 && !isWhole(night) ? [INCOMPLETE] : []),
     ...PARTS.map((part) => partText(part, night[part])),
   ].join(". ");
 };
@@ -343,8 +541,6 @@ const HOUR = 3_600_000;
 /** GitHub starts a night late at times, by hours: past this since the last one, it is missing. */
 const LATE = 30 * HOUR;
 const DAY = 24 * HOUR;
-/** A night that ended longer ago than this is no news, as after the setting was off a while. */
-const NEWS = 3 * DAY;
 
 /** What the watcher keeps of a project's nights. */
 export const Watch = Schema.Struct({
@@ -410,12 +606,8 @@ export const lookedAt = (
   const ended = reading
     ? undefined
     : tries
-        .filter(
-          (run) =>
-            run.done &&
-            run.updatedAt > Math.max(was.from, now - NEWS) &&
-            !was.read.includes(tryOf(run)),
-        )
+        // However old, as after the setting was off a while: no later night finds its faults again.
+        .filter((run) => run.done && run.updatedAt > was.from && !was.read.includes(tryOf(run)))
         .toSorted((a, b) => a.createdAt - b.createdAt || a.attempt - b.attempt)[0];
   const last = Math.max(was.last, ...runs.map(({ createdAt }) => createdAt));
   // No one looked for a day, so no one can say that a night of then is missing. And where GitHub started

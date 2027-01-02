@@ -17,6 +17,7 @@ import { cardOf, openCards, replacing, takeBack } from "./cards.ts";
 import { aboutDispatcher, ask, oneLine } from "./questions.ts";
 import {
   ADVICE_LIMIT,
+  CLOSED_AS,
   closesKey,
   DispatchToolkit,
   experimentsKey,
@@ -25,6 +26,7 @@ import {
   proposalsKey,
   QUESTION_TITLE_LIMIT,
   REASON_LIMIT,
+  SETTLED_AS,
   sitesKey,
   WAKE_LIMIT,
   wakesKey,
@@ -232,12 +234,10 @@ const askForSite = Effect.fn("dispatch.askForSite")(function* (
 const close = Effect.fn("dispatch.close")(function* (
   workflows: Workflows.Workflows["Service"],
   projectId: string,
-  input: ActInput & {
-    readonly as?: "Done" | "Cancelled" | undefined;
-    readonly text?: string | undefined;
-  },
+  input: ActInput & { readonly as?: string | undefined; readonly text?: string | undefined },
 ) {
-  if (input.ticket === undefined || input.as === undefined || input.text === undefined) {
+  const as = CLOSED_AS.find((one) => one === input.as);
+  if (input.ticket === undefined || as === undefined || input.text === undefined) {
     return yield* invalid(
       "close needs `ticket`, its web address, `as`, Done or Cancelled, and, in `text`, why.",
     );
@@ -254,7 +254,7 @@ const close = Effect.fn("dispatch.close")(function* (
       {
         projectId,
         ticket: input.ticket,
-        as: input.as,
+        as,
         why,
         ...(yield* replacing(workflows, projectId, input.replaces)),
       },
@@ -265,6 +265,27 @@ const close = Effect.fn("dispatch.close")(function* (
     )
     .pipe(Effect.mapError(refused));
   return yield* askedNow(workflows, runId);
+});
+
+/** What a run that asks no one came to; one whose step failed is cancelled, as nobody retries it. */
+const endedNow = Effect.fn("dispatch.endedNow")(function* (
+  workflows: Workflows.Workflows["Service"],
+  runId: string,
+  says: { readonly slow: string; readonly paused: string; readonly not: string },
+) {
+  const run = yield* workflows
+    .waitFor(runId, (now) => ENDED.has(now.status) || now.status === "paused")
+    .pipe(Effect.timeoutOption(START_WAITS));
+  if (Option.isNone(run)) return { runId, status: "running" as const, text: says.slow };
+  if (run.value.status === "paused") {
+    yield* workflows.cancel(runId, says.paused).pipe(Effect.ignore);
+    return {
+      runId,
+      status: "cancelled" as const,
+      text: `${says.not}: ${run.value.detail ?? "a step failed"}`,
+    };
+  }
+  return { runId, status: run.value.status, text: run.value.detail ?? "" };
 });
 
 /** Starts a ticket's run, if the owner allows it, within the owner's number. */
@@ -284,28 +305,51 @@ const start = Effect.fn("dispatch.start")(function* (
       },
     )
     .pipe(Effect.mapError(refused));
-  const run = yield* workflows
-    .waitFor(runId, (now) => ENDED.has(now.status) || now.status === "paused")
-    .pipe(Effect.timeoutOption(START_WAITS));
-  if (Option.isNone(run)) {
-    return {
-      runId,
-      status: "running" as const,
-      text: "Still checking, behind another start or waiting for the tracker. Read this run with `t3_workflow` in a few minutes: once it ends, it says whether it started the ticket's run, or why not.",
-    };
-  }
-  if (run.value.status === "paused") {
+  return yield* endedNow(workflows, runId, {
+    slow: "Still checking, behind another start or waiting for the tracker. Read this run with `t3_workflow` in a few minutes: once it ends, it says whether it started the ticket's run, or why not.",
     // A start goes one at a time: one left paused would hold up every later one.
-    yield* workflows
-      .cancel(runId, "A dispatcher's start whose step failed ends, so the next can go")
-      .pipe(Effect.ignore);
-    return {
-      runId,
-      status: "cancelled" as const,
-      text: `Not started: ${run.value.detail ?? "a step failed"}`,
-    };
+    paused: "A dispatcher's start whose step failed ends, so the next can go",
+    not: "Not started",
+  });
+});
+
+/** Keeps what became of faults that Aristotle's nights found, so that they aren't told again. */
+const settle = Effect.fn("dispatch.settle")(function* (
+  workflows: Workflows.Workflows["Service"],
+  projectId: string,
+  input: ActInput & {
+    readonly as?: string | undefined;
+    readonly faults?: ReadonlyArray<number> | undefined;
+    readonly text?: string | undefined;
+  },
+) {
+  const as = SETTLED_AS.find((one) => one === input.as);
+  if (input.faults === undefined || as === undefined || input.text === undefined) {
+    return yield* invalid(
+      "settle needs `faults`, their numbers, `as`, ticket, turned down or no fault, and, in `text`, the ticket's web address or why.",
+    );
   }
-  return { runId, status: run.value.status, text: run.value.detail ?? "" };
+  const text = input.text.trim();
+  if (text.length > REASON_LIMIT || !oneLine(text)) {
+    return yield* invalid(
+      `Put the ticket's web address or why in one line of at most ${REASON_LIMIT} characters, none of them invisible.`,
+    );
+  }
+  const { runId } = yield* workflows
+    .start(
+      "loop-dispatcher-settle",
+      { projectId, faults: [...new Set(input.faults)], as, text },
+      {
+        idempotencyKey: yield* newKey(`loop/dispatcher-settles/${projectId}/`),
+        ...(yield* aboutDispatcher(projectId)),
+      },
+    )
+    .pipe(Effect.mapError(refused));
+  return yield* endedNow(workflows, runId, {
+    slow: "Still settling them. Read this run with `t3_workflow` in a few minutes: once it ends, it says what it settled.",
+    paused: "A dispatcher's settling whose step failed ends, as it can be asked again",
+    not: "Not settled",
+  });
 });
 
 const FROM =
@@ -532,6 +576,7 @@ export const layer = McpToolAccess.toLayer(DispatchToolkit, {
       if (input.action === "wake") return { done: yield* wake(workflows, projectId, input) };
       if (input.action === "site") return { done: yield* askForSite(workflows, projectId, input) };
       if (input.action === "close") return { done: yield* close(workflows, projectId, input) };
+      if (input.action === "settle") return { done: yield* settle(workflows, projectId, input) };
       if (input.action === "advise") return { done: yield* advise(workflows, projectId, input) };
       if (input.action === "ask") {
         return { done: yield* ask(workflows, projectId, input) };

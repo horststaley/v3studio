@@ -583,6 +583,50 @@ it.effect("asks to close a ticket of its own project, saying why", () =>
   }),
 );
 
+it.effect("settles faults of the nightly reviews by their numbers, and says what came of it", () =>
+  Effect.gen(function* () {
+    const started: Array<unknown> = [];
+    const cancelled: Array<string> = [];
+    let status: WorkflowRun["status"] = "completed";
+    const workflows = {
+      start: (workflow: string, input: unknown) =>
+        Effect.sync(() => {
+          started.push({ workflow, input });
+          return { runId: "settle-1", created: true };
+        }),
+      waitFor: () => Effect.succeed({ status, detail: "Settled fault 3 as no fault" } as never),
+      cancel: (runId: string) => Effect.sync(() => void cancelled.push(runId)) as never,
+    };
+    const run = (input: Record<string, unknown>) =>
+      call({ action: "settle", ...input }).pipe(
+        Effect.provide(handlersWith(workflows, "dispatcher")),
+      );
+    const given = { faults: [3, 3], as: "no fault", text: " Callers check it " };
+    expect(yield* run(given)).toMatchObject({
+      done: { runId: "settle-1", status: "completed", text: "Settled fault 3 as no fault" },
+    });
+    expect(started).toEqual([
+      {
+        workflow: "loop-dispatcher-settle",
+        input: { projectId: OWN, faults: [3], as: "no fault", text: "Callers check it" },
+      },
+    ]);
+    for (const input of [
+      { as: "no fault", text: "Callers check it" },
+      { ...given, as: "Done" },
+      { faults: [3], text: "Callers check it" },
+      { ...given, text: " " },
+      { ...given, text: "two\nlines" },
+    ]) {
+      expect(yield* run(input), JSON.stringify(input)).toMatchObject({ code: "invalid_request" });
+    }
+    expect(started).toHaveLength(1);
+    status = "paused";
+    expect(yield* run(given)).toMatchObject({ done: { status: "cancelled" } });
+    expect(cancelled).toEqual(["settle-1"]);
+  }),
+);
+
 const QUESTION = {
   title: "Raise the budget?",
   body: "The nightly run stopped at its limit.\nMay it rise?",
