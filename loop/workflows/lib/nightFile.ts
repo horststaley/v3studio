@@ -70,6 +70,8 @@ export const Ended = Schema.Union([
     ),
     /** Whether later nights pass over its code, whatever it left undone. */
     passes: Schema.optional(Schema.Boolean),
+    /** Whether an older file's job passed, which doesn't say when there was no code to review. */
+    old: Schema.optional(Schema.Boolean),
   }),
 ]);
 export type Ended = typeof Ended.Type;
@@ -131,7 +133,13 @@ const endOf = (part: Part, jobs: ReadonlyArray<Job>, whole: boolean): Ended => {
     return ended(checks) === "skipped" || (ended(checks) === "success" && EMPTY.test(log))
       ? { state: "nothing" }
       : ended(checks) === "success"
-        ? { state: "finished", passed: true, counted, ...passes }
+        ? {
+            state: "finished",
+            passed: true,
+            counted,
+            ...passes,
+            ...(counting === checks ? { old: true } : {}),
+          }
         : unfinished("its job passed without the step that reviews the code");
   }
   const other = ENDS[job.conclusion ?? ""];

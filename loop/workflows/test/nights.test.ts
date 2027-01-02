@@ -1561,6 +1561,39 @@ describe("reading Aristotle's nights", () => {
       .finally(s.close);
   });
 
+  it("tells again of a fault no one settled also while a night's run goes on", async () => {
+    process.env["LOOP_TEST_NIGHT_GOING"] = "60000";
+    const s = await studio();
+    await s.w
+      .run(
+        Effect.gen(function* () {
+          yield* begun(s);
+          const toldAt = (yield* Clock.currentTimeMillis) - 4 * 24 * 3_600_000;
+          yield* s.w.store(
+            keys.nightFaults("example"),
+            known({ toldAt, was: "turned down: Too rare" }),
+          );
+          yield* s.night(1, { how: "died", found: PROVED, waits: 99 });
+          yield* s.w.serve(
+            Effect.gen(function* () {
+              const workflows = yield* Workflows.Workflows;
+              const look = { idempotencyKey: "a look" };
+              const at = { scheduledAt: "a look" };
+              const { runId } = yield* workflows.start("loop-night-watch", at, look);
+              yield* workflows.waitFor(runId, (run) => run.endedAt !== null);
+              yield* s.w.restsAt("events/3");
+              const all = yield* workflows.list({ limit: 100 });
+              expect(all.find((run) => run.workflow === "loop-night")?.endedAt).toBeNull();
+              expect(told(s)[0]?.prompt).toContain(
+                'You settled it before as "turned down: Too rare".',
+              );
+            }),
+          );
+        }),
+      )
+      .finally(s.close);
+  });
+
   it("reads nights found in one look one after the other, the oldest first", async () => {
     const s = await studio();
     await s.w
@@ -1628,6 +1661,13 @@ describe("reading Aristotle's nights", () => {
           { how: 0, found: PROVED, named: 2 },
           unchecked(
             `Aristotle has more than one run by the name the night gave it. ${PASSED_OVER}`,
+          ),
+        ],
+        // It stated nothing, and its project is gone.
+        [
+          { how: 0, counts: "Properties: 0. Refuted: 0. Errors: 0. No result: 0." },
+          unchecked(
+            `Aristotle shows V3 Studio no run by the name the night gave it. ${PASSED_OVER}`,
           ),
         ],
         // It started none, and its job says why.
@@ -1941,6 +1981,8 @@ describe("the parts of reading a night", () => {
     const back = compared(settled.next, [fault], "run-2");
     expect(back.untold).toMatchObject([{ id: 1, was: "turned down: Too rare" }]);
     expect(due(back.next, 2 * day)).toEqual([1]);
+    // Kept for when it is told of, where no dispatcher was there.
+    expect(openAt(back.next, 0).due[0]?.[1].was).toBe("turned down: Too rare");
     expect(compared(back.next, [{ ...fault, name: "c" }], "run-3").untold[0]?.id).toBe(3);
   });
 

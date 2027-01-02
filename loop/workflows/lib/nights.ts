@@ -541,6 +541,7 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
               again: true,
               faults: due.slice(at, at + TOLD_AT_ONCE).map(([, fault]) => ({
                 id: fault.id,
+                ...(fault.was === undefined ? {} : { was: fault.was }),
                 name: nameless(fault.name),
                 at: fault.at ?? fault.place.replace(/#.*$/, ""),
                 states: nameless(fault.states ?? ""),
@@ -637,8 +638,8 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
               yield* begin({ missing: last, why, as }, `missing/${waits}`);
               count++;
             }
-            // Not while a night is read, which may find some of them itself.
-            if (ended === undefined && reading.length === 0) yield* remind(name, project);
+            // Also while a night is read, as its run can wait for its turn on Aristotle for days.
+            yield* remind(name, project);
             // Kept last: a look cut off before it starts the same nights, which are the same runs.
             yield* watched.set(next);
           }

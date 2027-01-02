@@ -137,9 +137,9 @@ export const cameOf = (
   };
   const unfinished = (why: string) => ({ state: "unfinished", why, ...more }) as const;
   const { passed, counted } = ended.state === "finished" ? ended : { passed: false, counted: null };
-  // By an older file, a change with no code to review reads so, and its job passes. So does one whose run stated no
-  // property and didn't get its name, which GitHub's job doesn't tell apart.
-  if (found.state === "none" && passed && counted?.all === 0) {
+  // By an older file, a change with no code to review reads so, and its job passes.
+  const old = ended.state === "finished" && ended.old === true;
+  if (found.state === "none" && old && counted?.all === 0) {
     return { state: "no run" };
   }
   if (found.state === "continued") {
@@ -239,6 +239,8 @@ const KnownFault = Schema.Struct({
   why: Schema.optional(Schema.String),
   unsure: Schema.optional(Schema.Boolean),
   settled: Schema.optional(Settled),
+  /** What it was settled as before a later night found it again. */
+  was: Schema.optional(Schema.String),
 });
 export type KnownFault = typeof KnownFault.Type;
 /** The faults found, by where each is and its name. */
@@ -355,7 +357,6 @@ export const compared = (
   const before = numbered(known);
   let ids = before.ids;
   const next: Record<string, KnownFault> = { ...before.faults };
-  const was = new Map<string, string>();
   /** Whether it can be in the fault's function, as far as one of the two isn't known. */
   const maybe = ({ file, within }: Fault, { place }: Faults[string]) =>
     file !== null && (within === null ? place.startsWith(`${file}#`) : place === `${file}#`);
@@ -377,7 +378,6 @@ export const compared = (
     // Settled before, it is there again: the dispatcher hears of it anew. Not for this same night, as
     // when its step runs again.
     const back = settled !== undefined && open.last !== run;
-    if (back) was.set(key, wasSettled(settled));
     if (settled === undefined || back) {
       next[key] = {
         ...open,
@@ -386,10 +386,10 @@ export const compared = (
         states: fault.states,
         why: fault.why,
         unsure,
-        ...(back ? { told: null } : {}),
+        ...(back ? { told: null, was: wasSettled(settled) } : {}),
       };
     }
-    return { ...fault, key, place, id: open.id ?? 0, was: was.get(key) };
+    return { ...fault, key, place, id: open.id ?? 0, was: next[key]?.was };
   });
   const earlier = Object.values(next).filter(({ first }) => first !== run);
   const at = ({ within, place }: (typeof keyed)[number]) =>
