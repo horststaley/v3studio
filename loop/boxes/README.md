@@ -1032,7 +1032,10 @@ config in a test folder:
   the box's `GH_TOKEN`, and an https request comes as a `CONNECT`. It builds the builder's
   browser image on it and checks its pinned versions and files, that the plain image has no
   browser, and, in a box with the launcher's own options, that `box-browser selftest` passes,
-  the box's shell reaches nothing outside, and nothing reaches the proxy's socket. Without
+  the box's shell reaches nothing outside, and nothing reaches the proxy's socket. It builds the
+  dispatcher's image too, and checks in a box that git, `ssh` and `scp` ask the stand-in proxy for a
+  site's port 22 with the image's settings alone, whatever a `.ssh/config` in the checkout or the
+  home, or the repository's `core.sshCommand`, says, and that `ssh` and its files are root's. Without
   podman, it checks that each of the browser image's downloads is pinned and checked, that
   apt reads the snapshot alone, and that every image waits out a short outage of it.
 
