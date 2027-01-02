@@ -7,7 +7,7 @@ import { named } from "./cards.ts";
 import { unanswered } from "./dispatcherCards.ts";
 import { BUSY } from "./dispatcherWords.ts";
 import * as keys from "./keys.ts";
-import { type Loop, span } from "./projects.ts";
+import { LOOP, type Loop, span } from "./projects.ts";
 import { type Changed, Changes, changeBody, Model, said, titleOf } from "./studioCard.ts";
 
 const { workflow, step, ask, agent, stop, store, sleep } = T3;
@@ -30,11 +30,16 @@ type Values = ReturnType<Loop["now"]>["entries"][string]["values"];
 const plain = (value: unknown): unknown =>
   value === undefined ? null : JSON.parse(JSON.stringify(value));
 const same = (one: unknown, other: unknown) => NodeUtil.isDeepStrictEqual(plain(one), plain(other));
-/** The settings a card names that aren't as it says they were, by their titles. */
-const moved = (values: Values, changes: ReadonlyArray<Changed>) =>
-  changes
+/**
+ * The settings a card names that aren't as it says they were, by their titles, and the project they
+ * are for when it is no longer `of`, the one the card is titled with.
+ */
+const moved = (values: Values, of: unknown, changes: ReadonlyArray<Changed>) => [
+  ...(same(values["project"], of) ? [] : [LOOP.fields.project.title]),
+  ...changes
     .filter(({ field, before }) => !same(values[field], before))
-    .map(({ field }) => titleOf(field));
+    .map(({ field }) => titleOf(field)),
+];
 
 /** What the chat is told of a card. */
 const ended = (project: string, text: string) =>
@@ -117,13 +122,19 @@ export const studioWorkflows = (loop: Loop) => {
     },
     Effect.fn(function* ({ project, changes, chat }, run) {
       // Read here and not taken from who asks, as the owner goes by it.
-      const called = yield* step(
+      const { called, of } = yield* step(
         "called",
         {
-          returns: Schema.String,
+          returns: Schema.Struct({ called: Schema.String, of: Schema.Json }),
           label: { title: "Reading the project's name", ...kept },
         },
-        Effect.suspend(() => calledIn(loop.now(), project)),
+        Effect.suspend(() => {
+          const now = loop.now();
+          return Effect.map(calledIn(now, project), (called) => ({
+            called,
+            of: entryOf(now, project)?.values["project"] ?? null,
+          }));
+        }),
       );
       yield* T3.title(`Settings of ${named(called)}`);
       const problem = yield* step(
@@ -143,7 +154,7 @@ export const studioWorkflows = (loop: Loop) => {
             changes.some(({ field, before, after }) => said(field, before) === said(field, after))
           )
             return "A card couldn't show what one of these changes";
-          const since = moved(entry.values, changes);
+          const since = moved(entry.values, of, changes);
           return since.length === 0 ? null : `Changed meanwhile: ${since.join(", ")}`;
         }),
       );
@@ -186,7 +197,7 @@ export const studioWorkflows = (loop: Loop) => {
           },
           Effect.sync(() => {
             const entry = entryOf(loop.now(), project);
-            return entry === undefined ? [] : moved(entry.values, changes);
+            return entry === undefined ? [] : moved(entry.values, of, changes);
           }),
         );
         if (since.length > 0) return { text: `Nothing was changed: ${stale(since)}` };
@@ -202,9 +213,10 @@ export const studioWorkflows = (loop: Loop) => {
             yield* loop.save(
               (now) => {
                 const entry = entryOf(now, project);
-                const since = entry === undefined ? [] : moved(entry.values, changes);
+                const since = entry === undefined ? [] : moved(entry.values, of, changes);
                 const made =
                   entry !== undefined &&
+                  same(entry.values["project"], of) &&
                   changes.every(({ field, after }) => same(entry.values[field], after));
                 found.why =
                   entry === undefined

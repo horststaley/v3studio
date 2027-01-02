@@ -643,6 +643,23 @@ describe("a project's settings", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("undoes nothing once the settings it names are another project's", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const sql = yield* SqlClient.SqlClient;
+      const setting = "dispatcher_digest_times";
+      const change = (yield* studio.change({ project: "tailspin", setting, value: "18:00" }))!;
+      // As if the entry had been another project's when the chat changed it.
+      yield* sql`UPDATE studio_changes SET target_json = json_set(target_json, '$.project', 'attic')`;
+      const error = yield* studio.undo({ id: change.id }, phone).pipe(Effect.flip);
+      assert.equal(
+        error.message,
+        "The settings of Tailspin [Toys] are another project's now: nothing was undone.",
+      );
+      assert.equal((yield* valuesNow)[setting], "18:00");
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("says what is wrong with a value, in the settings' own words", () =>
     Effect.gen(function* () {
       const studio = yield* StudioSettings.StudioSettings;

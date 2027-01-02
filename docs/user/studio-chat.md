@@ -17,8 +17,8 @@ It is there on a server that has the loop's workflows, and it needs a Claude acc
 
 Spending limits, keys, accounts, trusted devices, allowed sites, merge rules, turning a project on or off, and server updates are all among "everything else". The server holds the chat to this table, whatever the chat's agent asks for.
 
-- **Undo**: A change made at once shows as one row with the setting, the value before and the value after. **Undo** on it puts the old value back, on any device. If the setting was changed again since, Undo changes nothing and says so.
-- **The card**: It shows each setting before and after, and waits for 7 days in the chat and in **Needs you**. Only a Yes from an app you signed in to counts. The settings are looked at again when your Yes comes: if one of them changed meanwhile, nothing is changed, and the chat says which one. Runs under way keep the settings they started with.
+- **Undo**: A change made at once shows as one row with the setting, the value before and the value after. **Undo** on it puts the old value back, on any device. If the setting was changed again since, or the project's workflow settings are another project's now, Undo changes nothing and says so.
+- **The card**: It shows each setting before and after, and waits for 7 days in the chat and in **Needs you**. Only a Yes from an app you signed in to counts. The settings are looked at again when your Yes comes: if one of them changed meanwhile, or the project they are for, nothing is changed, and the chat says which one. Runs under way keep the settings they started with.
 - **No page**: A few settings, such as hiding threads by tag, are on no page of the apps. The chat says so and gives no link.
 - **History**: For projects' workflow settings it knows who changed what and when. Of the app's own settings it knows only the changes it made itself.
 

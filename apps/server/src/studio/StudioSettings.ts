@@ -50,7 +50,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { redactServerSettingsForClient, ServerSettingsService } from "../serverSettings.ts";
-import type { ModelName } from "../workflows/settings.ts";
+import { type ModelName, same } from "../workflows/settings.ts";
 import * as WorkflowSettings from "../workflows/WorkflowSettings.ts";
 import {
   workflowTitle,
@@ -80,19 +80,20 @@ const STUDIO = { label: "Studio chat", studio: true } as const;
 
 const fail = (message: string) => new StudioError({ message });
 
+const Value = Schema.NullOr(Schema.Json);
 /** What a change was made to. */
 const Target = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("app"), key: Schema.String }),
   Schema.Struct({
     kind: Schema.Literal("project"),
     entry: Schema.String,
-    /** What the app called the project then. */
+    /** The project the entry was for then, and what the app called it. */
+    project: Value,
     called: Schema.String,
     field: Schema.String,
   }),
 ]);
 type Target = typeof Target.Type;
-const Value = Schema.NullOr(Schema.Json);
 const Row = Schema.Struct({
   id: Schema.String,
   target: Schema.fromJsonString(Target),
@@ -426,7 +427,7 @@ const make = Effect.gen(function* () {
     value: Schema.Json,
   ) {
     const group = yield* loop;
-    yield* entryIn(group, project);
+    const entry = yield* entryIn(group, project);
     const field = yield* fieldIn(group, key);
     const way = workflowWay(LOOP_SETTINGS, field);
     const called = (yield* namesIn(group)).entry(project);
@@ -456,7 +457,13 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError((error) => fail(error.message)));
     if (!wrote) return null;
     return yield* record({
-      target: { kind: "project", entry: project, called, field: key },
+      target: {
+        kind: "project",
+        entry: project,
+        project: entry.values["project"] ?? null,
+        called,
+        field: key,
+      },
       title: workflowTitle(field),
       before: before ?? null,
       after: after ?? null,
@@ -502,6 +509,11 @@ const make = Effect.gen(function* () {
         if (field === undefined || !Object.hasOwn(group.values.entries, target.entry)) {
           const gone = field === undefined ? row.title : target.called;
           return yield* fail(`${gone} is no longer in the workflow settings: nothing was undone.`);
+        }
+        if (!same(group.values.entries[target.entry]?.values["project"] ?? null, target.project)) {
+          return yield* fail(
+            `The settings of ${target.called} are another project's now: nothing was undone.`,
+          );
         }
         if (workflowWay(LOOP_SETTINGS, field) !== "now") return yield* notHere;
         const known = yield* providers;

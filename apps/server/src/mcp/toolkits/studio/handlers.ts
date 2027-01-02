@@ -42,7 +42,7 @@ const openCards = (workflows: Workflows.Workflows["Service"], threadId: string) 
     Effect.mapError(refused),
   );
 
-/** How many of this chat's changes haven't got as far as their card: each can still put one up. */
+/** How many of this chat's changes at work or paused have no answer yet: each can still put up its card. */
 const gettingReady = Effect.fn("studio.gettingReady")(function* (
   workflows: Workflows.Workflows["Service"],
   threadId: string,
@@ -54,7 +54,9 @@ const gettingReady = Effect.fn("studio.gettingReady")(function* (
     runs.flat().filter(({ workflow }) => workflow === STUDIO_CHANGE_WORKFLOW),
     ({ runId }) => workflows.get(runId),
   );
-  return asked.filter(({ steps }) => !steps.some(({ kind }) => kind === "ask")).length;
+  return asked.filter(
+    ({ steps }) => !steps.some(({ kind, status }) => kind === "ask" && status === "completed"),
+  ).length;
 }, Effect.mapError(refused));
 
 /** One at a time, each until its card is up: cards asked for together are then counted too. */

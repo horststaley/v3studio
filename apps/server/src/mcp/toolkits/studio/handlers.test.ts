@@ -210,7 +210,7 @@ it.effect("promises no card or message while a change is still getting ready", (
 );
 
 it.effect("counts changes still getting ready, and not those whose card was answered", () => {
-  // Each asked for more than a minute ago: three at work, and one paused.
+  // Each asked for more than a minute ago: three at work, and one paused as its card came up.
   const going = ["running", "running", "running", "paused"];
   let answered = false;
   return Effect.gen(function* () {
@@ -235,7 +235,13 @@ it.effect("counts changes still getting ready, and not those whose card was answ
           ),
         get: () =>
           Effect.sync(
-            () => ({ steps: [{ kind: "step" }, ...(answered ? [{ kind: "ask" }] : [])] }) as never,
+            () =>
+              ({
+                steps: [
+                  { kind: "step" },
+                  { kind: "ask", status: answered ? "completed" : "running" },
+                ],
+              }) as never,
           ),
         questions: Effect.succeed([{ runId: "run-9" } as never]),
       }),

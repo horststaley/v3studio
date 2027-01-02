@@ -230,6 +230,14 @@ describe("a card for a project's settings", () => {
     expect(turns.at(-1)?.prompt).toContain("Review rounds changed after this card was made");
   });
 
+  it("changes nothing once the settings it names are another project's", async () => {
+    const { ended, versions } = await asked([ROUNDS], { project: "attic-id" });
+    expect(ended.detail).toBe(
+      "Nothing was changed: Project changed after this card was made. Ask the Studio chat again",
+    );
+    expect(valuesOf(versions)).toMatchObject({ project: "attic-id", rounds: 3 });
+  });
+
   it("doesn't take another's change for its own, also when it is the same", async () => {
     const { ended, versions } = await asked([ROUNDS], { rounds: ROUNDS.after });
     expect(ended.detail).toBe(
