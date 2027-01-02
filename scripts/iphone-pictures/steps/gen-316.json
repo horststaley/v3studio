@@ -1,8 +1,15 @@
 [
   {
     "name": "update-card",
+    "press": ["control:Needs you", "Update the server?, Server update"],
+    "shows": "control:Not now",
+    "on": ["duo-folded", "pro-upright"]
+  },
+  {
+    "name": "update-card-open",
     "press": ["control:Workflows", "Server update to the version of"],
-    "shows": "control:Not now"
+    "shows": "control:Not now",
+    "on": ["duo-open", "duo-open-turned"]
   },
   {
     "name": "update-password",
