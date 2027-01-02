@@ -242,9 +242,18 @@ jobs:
           ARISTOTLE_API_KEY: ${{ secrets.ARISTOTLE_API_KEY }}
         run: |
           projects() { docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle list "$@" --limit 100 --json; }
-          # All that are at work, and the newest, as one that still waits for its turn isn't among the first. Such a one
-          # with 100 newer projects of the account is missed, and two nights then go at once.
-          if ! { projects --status RUNNING && projects; } > "$RUNNER_TEMP/projects" 2> /dev/null; then
+          # All that are at work, by pages, and the newest, as one that still waits for its turn isn't among the first.
+          # Such a one with 100 newer projects of the account is missed, and two nights then go at once.
+          listed() {
+            key=
+            while projects --status RUNNING ${key:+--pagination-key "$key"} > "$RUNNER_TEMP/page"; do
+              cat "$RUNNER_TEMP/page"
+              key=$(jq -r '.pagination_key // empty' "$RUNNER_TEMP/page") || return
+              [ -n "$key" ] || { projects; return; }
+            done
+            return 1
+          }
+          if ! listed > "$RUNNER_TEMP/projects" 2> /dev/null; then
             echo "::error::Aristotle didn't say whether an earlier night is still going, so this one starts no review."
             exit 1
           fi

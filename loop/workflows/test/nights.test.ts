@@ -394,10 +394,26 @@ describe("whether an earlier night is still going", () => {
     latest_run_status: "IN_PROGRESS",
   };
   const mine = { ...other, name: `${REPO.split("/")[1]} nightly 6 try 2` };
-  const waits = (projects: ReadonlyArray<object> | undefined) => {
+  /** With `more` on a second page of those at work. */
+  const waits = (projects: ReadonlyArray<object> | undefined, more?: ReadonlyArray<object>) => {
     const folder = scratch();
-    NodeFS.writeFileSync(NodePath.join(folder, "listed"), JSON.stringify({ projects }));
-    program(folder, "docker", projects === undefined ? "exit 3\n" : `cat "${folder}/listed"\n`);
+    const page = (name: string, of: object) =>
+      NodeFS.writeFileSync(NodePath.join(folder, name), JSON.stringify(of));
+    page("listed", { projects, pagination_key: null });
+    page("first", { projects, pagination_key: more === undefined ? null : "the next" });
+    page("second", { projects: more, pagination_key: null });
+    program(
+      folder,
+      "docker",
+      projects === undefined
+        ? "exit 3\n"
+        : `case "$*" in
+  *"--status RUNNING --pagination-key the next "*) cat "${folder}/second" ;;
+  *"--status RUNNING "*) cat "${folder}/first" ;;
+  *) cat "${folder}/listed" ;;
+esac
+`,
+    );
     return runs(WAITS, folder, { RUNNER_TEMP: folder, IMAGE: "image", ARISTOTLE_API_KEY: "a-key" });
   };
   const idle = { ...mine, status_name: "IDLE" };
@@ -406,9 +422,11 @@ describe("whether an earlier night is still going", () => {
     ["one is at work", [other, mine], 1],
     ["one is paused", [{ ...idle, latest_run_status: "PAUSED" }], 0],
     ["one waits for its turn", [{ ...idle, latest_run_status: "QUEUED" }], 1],
+    ["one is at work, past the first page", [other], 1, [mine]],
+    ["none is on any page", [other], 0, [other]],
     ["Aristotle doesn't say", undefined, 1],
-  ] as const)("starts a review only when it knows that none is: %s", (_, projects, code) => {
-    const ran = waits(projects);
+  ] as const)("starts a review only when it knows that none is: %s", (_, projects, code, more?) => {
+    const ran = waits(projects, more);
     expect(ran.code).toBe(code);
     expect(ran.public).not.toContain("nightly 6");
     if (code === 0) return;
