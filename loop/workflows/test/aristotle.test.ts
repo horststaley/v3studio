@@ -146,6 +146,20 @@ describe("Aristotle's CLI, as the client reads it", () => {
     }),
   );
 
+  it.live("says a conversation project's cost is the project's once it had runs before", () =>
+    Effect.gen(function* () {
+      const row = { run_id: "p-1", credits: 20_000 };
+      const costs = [{ "p-1": 20_000 }, { "p-1": 20_000 }, JSON.stringify({ runs: [row, row] })];
+      const run = yield* started([{ ...proved, hold: true }], { conversation: "new", costs });
+      expect([run.project, run.task]).toEqual(["p-1", "p-1"]);
+      const read = (alone: boolean) =>
+        aristotle.costSoFar(run.config, run.project, run.task, alone);
+      expect(yield* read(true)).toEqual({ credits: 20_000, of: "run" });
+      expect(yield* read(false)).toEqual({ credits: 20_000, of: "project" });
+      expect(yield* read(true)).toEqual({ credits: 40_000, of: "project" });
+    }),
+  );
+
   const HALF = { name: "q", outcome: "in_progress" };
   const asks = (of: object) => ({ questions: [{ id: "q-1", content: "Why?", ...of }] });
   const stopped = (of: object) => ({ endsAsking: 0, ...asks(of) });

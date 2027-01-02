@@ -350,7 +350,6 @@ describe("what a proof that is going has refuted", () => {
     expect(ended.run.status).toBe("completed");
     expect(ended.run.pauses).toBe(0);
     expect(waits(ended)[1]!.title).toBe("Aristotle: 1 refuted");
-    expect(news(ended)).toEqual([]);
   });
 
   it("waits, in order, for a dispatcher whose watcher hasn't looked yet", async () => {

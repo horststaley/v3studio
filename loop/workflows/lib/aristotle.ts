@@ -798,9 +798,11 @@ export const costSoFar = (
       };
     });
     if (!costs.every(({ credits }) => Number.isSafeInteger(credits) && credits >= 0)) return null;
-    const own =
-      costs.find(({ id }) => id !== "" && id === task) ??
-      (alone && costs.length === 1 ? costs[0] : undefined);
+    const named = costs.filter(({ id }) => id !== "" && id === task);
+    // A conversation project's task keeps the project's id from run to run, so after its first run
+    // that id doesn't tell this run's cost from those before.
+    const told = named.length === 1 && (alone || task !== project);
+    const own = told ? named[0] : alone && costs.length === 1 ? costs[0] : undefined;
     return own === undefined
       ? { credits: costs.reduce((sum, { credits }) => sum + credits, 0), of: "project" }
       : { credits: own.credits, of: "run" };

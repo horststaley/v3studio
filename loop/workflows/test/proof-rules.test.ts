@@ -23,6 +23,7 @@ import {
   proveTask,
   refutedLater,
   refutedNews,
+  refutedNow,
   refutedPoints,
   replyOutcome,
   resultComment,
@@ -561,8 +562,10 @@ describe("how a proof reads in the Workflows tab", () => {
       const { points } = waitingTask(["src/a.c"], progressOf(listed, [], AT, before), undefined);
       expect(points.length).toBeLessThanOrEqual(12);
       return points.flatMap((point) =>
-        point.startsWith("Refuted so far: “n stays below 8. ")
-          ? [/ Its name: “(p\d+)”\. In the file: “src\/a\.c:3”\.$/.exec(point)?.[1]]
+        /^Refuted (so far|by an earlier run): “n stays below 8\. /.test(point)
+          ? [
+              `${/ Its name: “(p\d+)”\. In the file: “src\/a\.c:3”\.$/.exec(point)?.[1]}${point.startsWith("Refuted by an earlier run") ? ", earlier" : ""}`,
+            ]
           : point.startsWith("Also refuted: ")
             ? [point]
             : [],
@@ -575,7 +578,16 @@ describe("how a proof reads in the Workflows tab", () => {
     );
     // The five of one look, each in a point of its own.
     expect(wholes(5, [])).toEqual(["p1", "p2", "p3", "p4", "p5"]);
-    expect(wholes(3)).toEqual(["p2", "p3", "Also refuted: “p1” (by an earlier run)"]);
+    expect(wholes(3)).toEqual(["p2", "p3", "p1, earlier"]);
+    expect(wholes(9).at(-1)).toContain("“p1” (by an earlier run)");
+    const earlier = {
+      ...refuted("1"),
+      refutation: { ...refuted("1").refutation, states: "n < 8" },
+    };
+    const carried = progressOf([earlier], [], AT, [{ id: "1", mark: "refuted" }]);
+    expect(refutedNow(carried)).toBe(
+      "Refuted so far, as Aristotle says: “n < 8” (by an earlier run). It checks that only when the run ends.",
+    );
     expect(wholes(30, []).at(-1)).toMatch(/^Also refuted: “p\d+”, /);
     // None at all says nothing of claims.
     expect(waitingTask(["src/a.c"], progressOf([], [], AT), undefined).points).toHaveLength(1);

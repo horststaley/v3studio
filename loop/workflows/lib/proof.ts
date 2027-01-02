@@ -931,11 +931,8 @@ export const progressOf = (
     .map((property, index) => ({
       id: idOf(property),
       name: property.name,
-      ...(!changed.includes(property)
-        ? { carried: true as const }
-        : index < WHOLE && property.refutation !== undefined
-          ? { says: property.refutation }
-          : {}),
+      ...(changed.includes(property) ? {} : { carried: true as const }),
+      ...(index < WHOLE && property.refutation !== undefined ? { says: property.refutation } : {}),
     }));
   return {
     proved,
@@ -1036,9 +1033,13 @@ export const standingWord = (outcome: Property["outcome"] | null) =>
 const ended = (quotes: string) => (/[.!?…]”$/.test(quotes) ? quotes : `${quotes}.`);
 
 /** What is wrong comes first, as the apps show a point's first lines. */
-const refutedPoint = (name: string, { states, why, at, paths, morePaths }: Refutation) => {
-  return [
-    `Refuted so far: ${ended(inQuotes(states === "" ? name : states))}`,
+const refutedPoint = (
+  name: string,
+  { states, why, at, paths, morePaths }: Refutation,
+  carried: boolean,
+) =>
+  [
+    `${carried ? "Refuted by an earlier run" : "Refuted so far"}: ${ended(inQuotes(states === "" ? name : states))}`,
     why === "" ? "No counterexample given." : `Counterexample: ${ended(inQuotes(why))}`,
     ...(paths.length === 0
       ? []
@@ -1048,7 +1049,9 @@ const refutedPoint = (name: string, { states, why, at, paths, morePaths }: Refut
     ...(states === "" ? [] : [`Its name: ${ended(inQuotes(name))}`]),
     ...(at === null ? [] : [`In the file: ${ended(inQuotes(at))}`]),
   ].join(" ");
-};
+
+/** What tells one an earlier run refuted from this run's own, after its name. */
+const byWhom = (carried: true | undefined) => (carried ? " (by an earlier run)" : "");
 
 /**
  * What a run under way refuted, in at most `room` points: each whole while it fits, the newest first,
@@ -1070,9 +1073,9 @@ const refutedSoFar = (progress: ProofProgress, room: number): ReadonlyArray<stri
   ];
   const points: Array<string> = [];
   let shown = 0;
-  for (const { name, says } of refutations) {
+  for (const { name, says, carried } of refutations) {
     if (says === undefined) break;
-    const next = inPoints(refutedPoint(name, says), 2);
+    const next = inPoints(refutedPoint(name, says, carried === true), 2);
     const rest = shown + 1 < refutations.length ? 1 : 0;
     if (points.length + next.length + rest > room - after.length) break;
     points.push(...next);
@@ -1080,7 +1083,7 @@ const refutedSoFar = (progress: ProofProgress, room: number): ReadonlyArray<stri
   }
   const rest = refutations
     .slice(shown)
-    .map(({ name, carried }) => `${inQuotes(name)}${carried ? " (by an earlier run)" : ""}`);
+    .map(({ name, carried }) => `${inQuotes(name)}${byWhom(carried)}`);
   return [...points, ...named(shown === 0 ? "Refuted so far" : "Also refuted", rest, 1), ...after];
 };
 
@@ -1112,7 +1115,10 @@ export const refutedNow = (progress: ProofProgress | undefined) => {
   if (refutations.length === 0) return undefined;
   const shown = refutations
     .slice(0, 3)
-    .map(({ name, says }) => inQuotes(clipped(says?.states || name, 200)));
+    .map(
+      ({ name, says, carried }) =>
+        `${inQuotes(clipped(says?.states || name, 200))}${byWhom(carried)}`,
+    );
   const more = refutations.length - shown.length;
   return `Refuted so far, as Aristotle says: ${listing(more === 0 ? shown : [...shown, `${more} more`])}. It checks that only when the run ends.`;
 };

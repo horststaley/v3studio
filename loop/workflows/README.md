@@ -309,7 +309,8 @@ maintainer could get wrong:
   Aristotle's own site uses, with the CLI's own client and login, run by the Python beside the
   installed CLI, so the loop never reads the key. The path isn't documented. When it can't be read, the
   page and the card say so, and the proof goes on. In a project several runs share, a cost that can't
-  be told apart is given as the project's.
+  be told apart is given as the project's, as in a conversation project after its first run, whose
+  runs share one id.
 - When the wait runs out just as a question was handled, the run looks once more before it asks the
   owner whether to wait on: once a wait, so a proof that keeps asking still reaches them. How many
   questions got no answer is said on the merge question and in the pull request's comment.
