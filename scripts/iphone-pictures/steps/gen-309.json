@@ -1,0 +1,41 @@
+[
+  {
+    "name": "chat-read-up",
+    "press": ["control:Chats", "Make boot logs oddly beautiful"],
+    "shows": "control:Show full message"
+  },
+  {
+    "name": "title-in-next",
+    "press": [
+      "control:Chats",
+      "Make boot logs oddly beautiful",
+      "control:Show full message",
+      "Make remote coding feel local"
+    ],
+    "shows": "control:Maximize content",
+    "on": ["duo-open"]
+  },
+  {
+    "name": "title-in-one-after",
+    "press": [
+      "control:Chats",
+      "Make boot logs oddly beautiful",
+      "control:Show full message",
+      "Make remote coding feel local",
+      "Garden dispatcher"
+    ],
+    "shows": "control:Maximize content",
+    "on": ["duo-open"]
+  },
+  {
+    "name": "title-back-down",
+    "press": ["control:Chats", "Make boot logs oddly beautiful", "control:Show full message"],
+    "shows": "control:Maximize content",
+    "on": ["duo-open"]
+  },
+  {
+    "name": "question-read-up",
+    "press": ["control:Chats", "Sort the open orders"],
+    "shows": "Here is every open order"
+  }
+]

@@ -1,6 +1,6 @@
 import { HeaderHeightContext } from "@react-navigation/elements";
-import { use, useLayoutEffect } from "react";
-import { Platform } from "react-native";
+import { use, useLayoutEffect, useRef } from "react";
+import { Platform, type NativeScrollEvent } from "react-native";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
 import { NATIVE_MAIL_SEARCH_TOOLBAR_CONTENT_INSET } from "../../features/layout/native-mail-search-toolbar";
@@ -12,6 +12,7 @@ import { IOS_NAV_BAR_HEIGHT } from "../../lib/layoutMetrics";
 import { isDuoDevice } from "../../lib/device-type";
 import { useScreenOptionsWriter } from "../../native/StackHeader";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
+import { usePaneRole } from "./Pane";
 import { useToolbarLayout } from "./useToolbarLayout";
 
 /**
@@ -48,6 +49,35 @@ export function usePreventHeaderMinimization() {
     setOptions({ headerMinimizationDisabled: true });
     return () => setOptions({ headerMinimizationDisabled: false });
   }, [duo, setOptions]);
+}
+
+/**
+ * For a chat on a page that is reused for the next one: returns what its feed calls as a drag
+ * starts, which lets the Duo's bar hide while the chat is read backwards. Only scrolling brings a
+ * hidden bar back, so a feed too short to scroll keeps it, and leaving the chat shows it again.
+ */
+export function useHeaderMinimizationOnDrag() {
+  const setOptions = useScreenOptionsWriter();
+  const duo = isDuoDevice(useDeviceType());
+  const content = usePaneRole() === "content";
+  const write = duo && content ? setOptions : null;
+  const minimizes = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native page outlives the chat and would keep its bar hidden
+  useLayoutEffect(() => {
+    if (!write) return;
+    return () => {
+      if (!minimizes.current) return;
+      minimizes.current = false;
+      write({ unstable_headerMinimizationBehavior: "never" });
+    };
+  }, [write]);
+  return ({ contentInset, contentSize, layoutMeasurement }: NativeScrollEvent) => {
+    if (!write || minimizes.current) return;
+    const length = contentSize.height + contentInset.top + contentInset.bottom;
+    if (length <= layoutMeasurement.height + 1) return;
+    minimizes.current = true;
+    write({ unstable_headerMinimizationBehavior: "onScrollUp" });
+  };
 }
 
 /**
