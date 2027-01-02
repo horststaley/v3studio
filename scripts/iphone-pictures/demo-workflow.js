@@ -356,7 +356,7 @@ export const watcher = workflow(
   }),
 );
 
-/** An update of the server in the loop's own words: its card, the one with the two commands, and how two went. */
+/** An update of the server in the loop's own words: its card, the one that needs the password, and how two went. */
 export const serverUpdates = workflow(
   "demo-server-update",
   {
@@ -389,6 +389,9 @@ export const serverUpdates = workflow(
       ].map((title) => ({ title, at: now })),
       files: kind === "password" ? ["loop/warden/loop-warden.service"] : [],
       units: "",
+      has: "",
+      repo: "demo/garden",
+      user: "studio",
     };
     yield* title(`Server update to ${serverUpdate.versionAt(next.at, next.zone, now)}`);
     if (kind === "card" || kind === "password") {
@@ -404,7 +407,7 @@ export const serverUpdates = workflow(
             ],
         data: {
           body: needs
-            ? serverUpdate.passwordBody(next, now, "studio", false)
+            ? serverUpdate.passwordBody(next, now, false)
             : serverUpdate.updateBody(next, now),
         },
       });

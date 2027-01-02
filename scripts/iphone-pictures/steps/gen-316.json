@@ -7,7 +7,7 @@
   {
     "name": "update-password",
     "press": ["control:Workflows", "It needs the server's password"],
-    "shows": "sudo loop/update/setup.sh"
+    "shows": "loop/update/setup-version.sh"
   },
   {
     "name": "update-switch",

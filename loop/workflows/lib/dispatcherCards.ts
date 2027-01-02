@@ -38,7 +38,9 @@ export const Replaces = Schema.optional(
 const LOOK_EVERY = "100 millis";
 const LOOKS = 600;
 
-const answeredFirst = (choice: string | null) => (choice === "No" ? REFUSED_FIRST : ANSWERED_FIRST);
+/** Whether an answer is a no, in the words of any of these cards. */
+const isNo = (choice: string | null) => choice === "No" || choice === "Not now";
+const answeredFirst = (choice: string | null) => (isNo(choice) ? REFUSED_FIRST : ANSWERED_FIRST);
 
 /**
  * Takes back the card a new one names; when it `follows`, also the card that took its place
@@ -181,7 +183,7 @@ export const inPlace = Effect.fn("inPlace")(function* <
             if (reason === undefined) continue;
             if ((yield* withdraw({ ...own, reason })) === "withdrawn") return true;
             const said = yield* questionEnd(own);
-            return said.state !== "answered" || said.choice === "No" || reason === REFUSED_FIRST;
+            return said.state !== "answered" || isNo(said.choice) || reason === REFUSED_FIRST;
           }
           return true;
         }),
@@ -192,7 +194,7 @@ export const inPlace = Effect.fn("inPlace")(function* <
   if (!counts) return Option.none<A>();
   // A newer card takes this one back, but the owner may have been quicker.
   const said = Option.getOrUndefined(answer);
-  if (changes === undefined || said === undefined || said.choice === "No") return answer;
+  if (changes === undefined || said === undefined || isNo(said.choice)) return answer;
   const late = yield* step(
     "newer",
     { returns: Schema.Boolean, label: { title: "Looking for a newer card", bookkeeping: true } },

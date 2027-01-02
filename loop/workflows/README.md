@@ -1059,8 +1059,9 @@ project's page shows the switch, and nothing in a request names a repository or 
 - **An answer of the owner's** to another run while the update waits holds it back until that run used it, by an
   entry under `at-work/answer/`.
 - **The password.** The updater installs no unit or `sudo` file. Where the version has others than
-  `/opt/v3studio/units` lists, which `loop/update/setup.sh` leaves, the card has the two commands in place of a
-  Yes. With the switch on that card comes once for each such set of files.
+  `/opt/v3studio/units` lists, which `loop/update/setup.sh` leaves, the card has lines to paste on the server in
+  place of a Yes: they check out exactly that version, whose `loop/update/setup-version.sh` builds and sets up.
+  The updater may still refuse one for this; with the switch on it goes again once the server was set up anew. With the switch on that card comes once for each such set of files.
 - **With the switch on**, a version is tried once. One that only met agents at work, or got no answer from
   GitHub, is tried again after an hour, or the newer one there is by then.
 - The run ends as done, or as stopped with what happened: nothing changed and what was at work, or the old

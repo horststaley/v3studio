@@ -115,12 +115,16 @@ cat "$log"
       const name = NodeFS.readdirSync(at("var/log/v3studio-update")).toSorted().at(-1)!;
       NodeFS.appendFileSync(at("var/log/v3studio-update", name), `${lines.join("\n")}\n`);
     },
-    /** The setup run from a checkout with this unit file. */
-    setUpWith: (text: string) =>
+    /** The setup run from a checkout with this unit file, and this one of the login store. */
+    setUpWith: (warden: string, vault?: string) => {
+      const line = (text: string, name: string) =>
+        `${NodeCrypto.createHash("sha256").update(text).digest("hex")}  ./${name}.service\n`;
       put(
         "opt/v3studio/units",
-        `${NodeCrypto.createHash("sha256").update(text).digest("hex")}  ./warden/loop-warden.service\n`,
-      ),
+        line(warden, "warden/loop-warden") +
+          (vault === undefined ? "" : line(vault, "vault/loop-vault")),
+      );
+    },
     updates,
     ended,
     /** Waits until `what` is so, in the test's folder or, with `once`, in the server. */

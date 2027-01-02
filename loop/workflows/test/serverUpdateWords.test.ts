@@ -42,6 +42,17 @@ describe("how an update ended", () => {
       ),
     ).toEqual({ end: "stuck", why: "couldn't put in the programs" });
     expect(
+      endOf(
+        [
+          "The update stopped at 'started': putting the server back",
+          "v3studio-update: couldn't put the database back",
+          "v3studio-update: THE SERVER IS NOT BACK. The copy from before is x",
+          "v3studio-update: the server has to be back first; no update was begun",
+        ].join("\n"),
+        SECOND,
+      ),
+    ).toEqual({ end: "stuck", why: "couldn't put the database back" });
+    expect(
       endOf("sudo: unable to resolve host example\nsudo: a password is required", SECOND),
     ).toEqual({ end: "refused", why: "a password is required" });
   });

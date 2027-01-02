@@ -69,6 +69,8 @@ describe("the switch", () => {
           Effect.gen(function* () {
             yield* s.look;
             yield* s.ended(workflows, (yield* s.updates)[0]!.runId);
+            yield* s.look;
+            yield* s.ended(workflows, (yield* s.updates)[0]!.runId);
             s.github.mainline = mainUpTo(THIRD);
             s.says("v3studio-update: the build failed; nothing changed");
             yield* s.look;
@@ -76,6 +78,7 @@ describe("the switch", () => {
             // A version that failed isn't tried again.
             yield* s.look;
             expect(s.calls()).toEqual([
+              expect.stringContaining(SECOND),
               expect.stringContaining(SECOND),
               expect.stringContaining(THIRD),
             ]);
@@ -87,7 +90,38 @@ describe("the switch", () => {
   );
 
   it(
-    "takes the place of a card that was open, and shows the two commands once",
+    "goes again for a version the updater refused for the password, once the server was set up for it",
+    async () => {
+      const s = await setUp({ itself: true });
+      s.says(
+        `v3studio-update: nothing changed: ${SECOND} has other unit or sudo files than those set up here, and they need`,
+        "loop/vault/loop-vault.service",
+      );
+      await s.run(
+        s.serve((workflows) =>
+          Effect.gen(function* () {
+            yield* s.look;
+            const refused = yield* s.ended(workflows, (yield* s.updates)[0]!.runId);
+            expect(refused.detail).toContain(`loop/update/setup-version.sh ${SECOND}`);
+            yield* s.look;
+            expect(s.calls()).toHaveLength(1);
+            s.github.files.set("loop/vault/loop-vault.service", "[Unit]\nAfter=y\n");
+            s.setUpWith("[Unit]\n", "[Unit]\nAfter=y\n");
+            s.says(...DONE(SECOND));
+            yield* s.look;
+            expect((yield* s.ended(workflows, (yield* s.updates)[0]!.runId)).status).toBe(
+              "completed",
+            );
+            expect(s.calls()).toHaveLength(2);
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "takes the place of a card that was open, and says what to run for the password once",
     async () => {
       const s = await setUp();
       s.says(...DONE(SECOND));
@@ -107,7 +141,7 @@ describe("the switch", () => {
               s.github.mainline = mainUpTo(THIRD);
               yield* s.look;
               expect(yield* s.updates).toHaveLength(2);
-              // Both commands ran: the card goes, and the next look updates.
+              // The lines on it ran: the card goes, and the next look updates.
               s.setUpWith("[Unit]\nAfter=x\n");
               s.says(...DONE(THIRD));
               yield* s.look;

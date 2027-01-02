@@ -37,6 +37,15 @@ install -d -m 0750 -g "$(id -g "$server_user")" "$LOGS" /var/log/v3studio-projec
 install -d -m 0700 /var/lib/v3studio-project
 exec 9>"$LOCK"
 flock -n 9 || die "an update is at work"
+# An older checkout would note older unit files and install older commands. Its user's git says whether it is one.
+if [[ -L $ROOT/current ]]; then
+  installed=$(installed_commit)
+  commit=$(as_server git -C "$repo" rev-parse HEAD </dev/null 2>/dev/null || true)
+  if [[ $commit != "$installed" ]] &&
+    as_server git -C "$repo" merge-base --is-ancestor "$commit" "$installed" </dev/null 2>/dev/null; then
+    die "$repo is older than what the server runs, $installed; nothing changed"
+  fi
+fi
 
 # The version the server runs now, moved out of the folder its user can change. What the user hands
 # over is unpacked as the build account and taken like a build. Only files git tracks go, with what

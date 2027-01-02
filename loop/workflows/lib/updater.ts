@@ -162,6 +162,7 @@ export const endOf = (said: string, commit: string): Ended => {
     } else if (own.includes("has other unit or sudo files than those set up here")) {
       end = { end: "password", files: after(/^loop\//) };
     } else if (own.startsWith("another update is at work")) end = { end: "busy" };
+    else if (own.startsWith("the server has to be back first")) end = { end: "stuck", why };
     else if (/^GitHub .*didn't answer$/.test(own)) end = { end: "unanswered" };
     else if (own.includes("is older than what is installed")) end = { end: "older" };
     else if (line.startsWith("sudo: ") && !/a password is required|command not found/.test(own)) {

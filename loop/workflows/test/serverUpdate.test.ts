@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { DONE, FIRST, mainUpTo, OLD, SECOND, setup as setUp, THIRD } from "./update-harness.ts";
+import { REPO } from "./harness.ts";
 
 const TIMEOUT = 60_000;
 type Setup = Awaited<ReturnType<typeof setUp>>;
@@ -171,6 +172,63 @@ describe("an update of the server the dispatcher proposes", () => {
   );
 
   it(
+    "goes again when the other update it waits for restarts the server",
+    async () => {
+      const s = await setUp();
+      s.put("refuses", "v3studio-update: another update is at work; its log is the newest\n");
+      s.put("state", "active\n");
+      s.says(...DONE(SECOND));
+      await s.run(
+        Effect.gen(function* () {
+          const runId = yield* s.serve((workflows) =>
+            Effect.gen(function* () {
+              const id = yield* s.propose(workflows);
+              yield* s.answer(workflows, id, "Update");
+              // Its command ended, and it waits for the other one.
+              yield* s.until(() => s.asked() > 1);
+              return id;
+            }),
+          );
+          s.remove("refuses");
+          s.put("state", "inactive\n");
+          yield* s.serve((workflows) =>
+            Effect.gen(function* () {
+              expect((yield* s.ended(workflows, runId)).status).toBe("completed");
+              expect(s.calls()).toHaveLength(2);
+            }),
+          );
+        }),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "lets an Update count that comes after a Not now to the card it replaces",
+    async () => {
+      const s = await setUp();
+      s.says(...DONE(SECOND));
+      await s.run(
+        s.serve((workflows) =>
+          Effect.gen(function* () {
+            const old = yield* s.propose(workflows);
+            const runId = yield* s.propose(workflows, {
+              replaces: { run: old, question: "update" },
+            });
+            // The old card may be gone before its answer comes; the new one counts either way.
+            yield* Effect.exit(s.answer(workflows, old, "Not now"));
+            yield* s.answer(workflows, runId, "Update");
+            yield* s.ended(workflows, old);
+            yield* s.ended(workflows, runId);
+            expect(s.calls()).toEqual([expect.stringContaining(SECOND)]);
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
     "puts in what the card showed, also when main moved on, and takes one Yes once",
     async () => {
       const s = await setUp();
@@ -182,7 +240,13 @@ describe("an update of the server the dispatcher proposes", () => {
             s.github.mainline = mainUpTo(THIRD);
             const second = yield* s.propose(workflows);
             expect((yield* workflows.get(second)).run.detail).toContain("already");
-            const yes = s.answer(workflows, runId, "Update");
+            const { name, asking } = (yield* workflows.get(runId)).questions[0]!;
+            const yes = workflows.answer(
+              runId,
+              name,
+              { choice: "Update", asking: asking! },
+              { label: "phone", sessionId: "phone" },
+            );
             yield* yes;
             yield* Effect.exit(yes);
             yield* s.ended(workflows, runId);
@@ -211,7 +275,7 @@ describe("an update of the server the dispatcher proposes", () => {
   );
 
   it(
-    "gives the two commands in place of a Yes when it needs the password",
+    "says what to run in place of a Yes when it needs the password",
     async () => {
       const s = await setUp();
       s.github.files.set("loop/warden/loop-warden.service", "[Unit]\nAfter=x\n");
@@ -226,18 +290,52 @@ describe("an update of the server the dispatcher proposes", () => {
               data: { body: string };
             };
             expect(request.choices).toEqual(["OK"]);
-            expect(request.data.body).toContain("sudo loop/boxes/setup.sh ");
-            expect(request.data.body).toContain("sudo loop/update/setup.sh\n");
+            const folder = `~/v3studio-${SECOND.slice(0, 7)}`;
+            expect(request.data.body).toContain(
+              [
+                "```",
+                `git clone --filter=blob:none https://github.com/${REPO}.git ${folder}`,
+                `git -C ${folder} checkout --detach ${SECOND}`,
+                `${folder}/loop/update/setup-version.sh ${SECOND}`,
+                "```",
+              ].join("\n"),
+            );
             expect(request.data.body).toContain("loop/warden/loop-warden.service");
-            expect(request.data.body).toMatch(new RegExp(`\\n\\nVersion ${SECOND}$`));
+            expect(request.data.body).toMatch(new RegExp(`\\n\\nVersion ${SECOND.slice(0, 7)}$`));
             yield* s.answer(workflows, runId, "OK");
             expect((yield* s.ended(workflows, runId)).status).toBe("stopped");
             expect(s.calls()).toEqual([]);
-            // Once both commands have run, it is an update like any other.
+            // Once those lines have run, it is an update like any other.
             s.setUpWith("[Unit]\nAfter=x\n");
             const next = yield* s.propose(workflows);
             yield* s.answer(workflows, next, "Update");
             expect((yield* s.ended(workflows, next)).status).toBe("completed");
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "ends a password card as any other when it is taken back or replaced",
+    async () => {
+      const s = await setUp();
+      s.github.files.set("loop/warden/loop-warden.service", "[Unit]\nAfter=x\n");
+      await s.run(
+        s.serve((workflows) =>
+          Effect.gen(function* () {
+            const first = yield* s.propose(workflows);
+            const second = yield* s.propose(workflows, {
+              replaces: { run: first, question: "update" },
+            });
+            expect((yield* s.ended(workflows, first)).detail).toBe(
+              "The dispatcher put up a newer card in its place before the owner answered",
+            );
+            yield* workflows.withdraw(second, "update", { by: "the project's dispatcher" });
+            expect((yield* s.ended(workflows, second)).detail).toBe(
+              "The dispatcher took it back before the owner answered",
+            );
           }),
         ),
       );

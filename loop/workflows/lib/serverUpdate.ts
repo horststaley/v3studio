@@ -20,6 +20,10 @@ export const UPDATES = "loop-server-update";
 const QUESTION = "update";
 const YES = "Update";
 const WAITS = "7 days";
+const UNANSWERED = {
+  ranOut: `The owner didn't answer within ${WAITS}, so nothing changed`,
+  takenBack: "It was taken back before the owner answered, so nothing changed",
+};
 const kept = { bookkeeping: true } as const;
 
 export const TIMES = {
@@ -54,6 +58,10 @@ const Next = Schema.Struct({
   /** The unit and sudo files for which it needs the server's password, and what they are in it. */
   files: Schema.Array(Schema.String),
   units: Schema.String,
+  /** What this server was set up with of those, its repository, and the user it runs as. */
+  has: Schema.String,
+  repo: Schema.String,
+  user: Schema.String,
 });
 type Next = typeof Next.Type;
 const Refused = Schema.Struct({ refused: Schema.String });
@@ -64,10 +72,18 @@ const Tried = Schema.Struct({
   commit: Schema.NullOr(Schema.String),
   at: Schema.Number,
   again: Schema.Boolean,
-  /** The unit and sudo files the owner was last shown the two commands for. */
+  /** The unit and sudo files the owner was last shown what to run for. */
   units: Schema.NullOr(Schema.String),
+  /** What the server was set up with when that version was refused for want of the password. */
+  refusedWith: Schema.NullOr(Schema.String),
 });
-const UNTRIED: typeof Tried.Type = { commit: null, at: 0, again: false, units: null };
+const UNTRIED: typeof Tried.Type = {
+  commit: null,
+  at: 0,
+  again: false,
+  units: null,
+  refusedWith: null,
+};
 
 const cut = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;
@@ -93,6 +109,14 @@ export const versionAt = (at: number, zone: string, now: number) => {
   }).format(at);
   return `the version of ${day(at) === day(now) ? "" : `${day(at)}, `}${clock}`;
 };
+/** Files and their digests as one digest. */
+const digestOfAll = (files: ReadonlyMap<string, string>) =>
+  updater.digestOf(
+    [...files]
+      .map((one) => one.join(" "))
+      .toSorted()
+      .join("\n"),
+  );
 const counted = (count: number) => (count === 1 ? "1 change" : `${count} changes`);
 const small = (commit: string) => `(${commit.slice(0, 7)})`;
 const quotedList = (changes: ReadonlyArray<typeof Change.Type>) => [
@@ -113,17 +137,30 @@ export const updateBody = (next: Next, now: number, wait = TIMES.wait) =>
     `Version ${next.commit.slice(0, 7)}`,
   ].join("\n\n");
 
-/** The card's text for one that needs the server's password, with the two commands in place of a Yes. */
-export const passwordBody = (next: Next, now: number, user: string, itself: boolean) =>
+/**
+ * The lines that set the server up for this version: a fresh checkout of exactly it, whose own script
+ * builds and runs the two setups. Each line stands alone, so pasting them again does no harm.
+ */
+const setupLines = ({ repo, commit }: Next) => {
+  const folder = `~/v3studio-${commit.slice(0, 7)}`;
+  return [
+    `git clone --filter=blob:none https://github.com/${repo}.git ${folder}`,
+    `git -C ${folder} checkout --detach ${commit}`,
+    `${folder}/loop/update/setup-version.sh ${commit}`,
+  ].join("\n");
+};
+
+/** The card's text for one that needs the server's password, with what to run in place of a Yes. */
+export const passwordBody = (next: Next, now: number, itself: boolean) =>
   [
     `This version changes what only the server's password can: ${next.files.map((file) => inline(spelled(file))).join(", ")}. So V3 Studio can't put it in by itself.`,
-    "On the server, in a folder that holds this version of V3 Studio, run these two:",
-    `\`\`\`\nsudo loop/boxes/setup.sh ${user}\nsudo loop/update/setup.sh\n\`\`\``,
+    `On the server, signed in as ${inline(spelled(next.user))}, paste these lines. They fetch this version, build what it needs, and ask for the password:`,
+    `\`\`\`\n${setupLines(next)}\n\`\`\``,
     itself
-      ? "Once both have run, the server updates by itself."
-      : "Once both have run, the dispatcher can propose the update again.",
+      ? "Once they have run, the server updates by itself."
+      : "Once they have run, the dispatcher can propose the update again.",
     newsOf(next, now),
-    `Version ${next.commit}`,
+    `Version ${next.commit.slice(0, 7)}`,
   ].join("\n\n");
 
 /** What an update came to, in plain words, and whether the version may be tried again as it is. */
@@ -168,7 +205,7 @@ export const endText = (
       return nothing("GitHub didn't answer", true);
     case "password":
       return nothing(
-        `this version needs the server's password, for ${ended.files.join(", ")}: run sudo loop/boxes/setup.sh and sudo loop/update/setup.sh from it on the server`,
+        `this version needs the server's password, for ${ended.files.join(", ")}. On the server, signed in as ${next.user}, paste these lines:\n${setupLines(next)}\n`,
       );
     case "refused":
       return nothing(ended.why);
@@ -239,12 +276,10 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
         : [...new Set([...wants.keys(), ...has.keys()])]
             .filter((path) => wants.get(path) !== has.get(path))
             .toSorted(),
-      units: updater.digestOf(
-        [...wants]
-          .map((one) => one.join(" "))
-          .toSorted()
-          .join("\n"),
-      ),
+      units: digestOfAll(wants),
+      has: digestOfAll(has),
+      repo: who.repo,
+      user: NodeOS.userInfo().username,
     } satisfies Next;
   });
 
@@ -324,7 +359,10 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
       catch: (error) => (error instanceof Error ? error : new Error(String(error))),
     }).pipe(Effect.retry({ times: 20, schedule: Schedule.spaced(times.look) }));
     while (yield* going) yield* Effect.sleep(times.look);
-    return updater.endOf(updater.logOf(commit, since) ?? said ?? "", commit);
+    const log = updater.logOf(commit, since) ?? said;
+    // Begun before a restart, yet without a log of it: another update was at work, and nothing of this
+    // one began. The next try looks for that log again before it starts one.
+    return log === undefined ? { end: "busy" as const } : updater.endOf(log, commit);
   });
 
   const update = workflow(
@@ -396,25 +434,27 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
       yield* T3.title(`Server update to ${versionAt(next.at, next.zone, now)}`);
 
       if (next.files.length > 0) {
-        const user = yield* step(
+        yield* step(
           "password",
           {
-            returns: Schema.String,
+            returns: Schema.Void,
             label: { title: "Noting that it needs the password", ...kept },
           },
-          Effect.as(note(projectId, { units: next.units }), NodeOS.userInfo().username),
+          note(projectId, { units: next.units }),
         );
         const card = ask(QUESTION, {
           kind: QUESTION,
           title: "Update the server? It needs the server's password",
-          label: { title: "Telling the owner the two commands" },
+          label: { title: "Telling the owner what to run" },
           choices: [{ value: "OK", description: "Nothing is updated from here." }],
-          data: { body: passwordBody(next, now, user, by === "switch") },
+          data: { body: passwordBody(next, now, by === "switch") },
           timeout: WAITS,
         });
-        yield* inPlace(run, QUESTION, card, { replaces });
+        if (Option.isNone(yield* inPlace(run, QUESTION, card, { replaces }))) {
+          return yield* unanswered(run, QUESTION, UNANSWERED);
+        }
         return yield* stop(
-          `Nothing changed: this version needs the server's password, and the card had the two commands for it ${small(next.commit)}`,
+          `Nothing changed: this version needs the server's password, and the card said what to run for it ${small(next.commit)}`,
         );
       }
 
@@ -432,10 +472,7 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
         });
         const answer = yield* inPlace(run, QUESTION, card, { replaces });
         if (Option.isNone(answer)) {
-          return yield* unanswered(run, QUESTION, {
-            ranOut: `The owner didn't answer within ${WAITS}, so nothing changed`,
-            takenBack: "It was taken back before the owner answered, so nothing changed",
-          });
+          return yield* unanswered(run, QUESTION, UNANSWERED);
         }
         if (answer.value.choice !== YES) return { text: "The owner said not now" };
         // Only an app the owner signed in to records a session: any other Yes is no one's.
@@ -463,7 +500,7 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
           }
           const at = yield* Effect.sync(Date.now);
           // First, so the switch never tries this version by itself again, however this ends.
-          yield* note(projectId, { commit: next.commit, at, again: false });
+          yield* note(projectId, { commit: next.commit, at, again: false, refusedWith: null });
           return { at };
         }),
       );
@@ -508,7 +545,8 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
         Effect.gen(function* () {
           const at = yield* Effect.sync(Date.now);
           const { done, again, text } = endText(next, ended, at, times.wait);
-          yield* note(projectId, { commit: next.commit, at, again });
+          const refusedWith = ended.end === "password" ? next.has : null;
+          yield* note(projectId, { commit: next.commit, at, again, refusedWith });
           return { done, text };
         }),
       );
@@ -557,12 +595,15 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
             if (tried.units === next.units) return false;
           } else if (
             tried.commit === next.commit &&
-            (!tried.again || now - tried.at < times.again)
+            (tried.refusedWith === null
+              ? !tried.again || now - tried.at < times.again
+              : tried.refusedWith === next.has)
           ) {
+            // Refused for want of the password, it goes again once the owner has set the server up for it.
             return false;
           }
           if (going.length > 0) {
-            // The switch says what its card asks, or the two commands on it have run.
+            // The switch says what its card asks, or the lines on it have run.
             for (const { id } of going) {
               yield* T3.withdraw({
                 run: id,
