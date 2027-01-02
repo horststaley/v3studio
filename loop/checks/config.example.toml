@@ -42,6 +42,6 @@ finished = "status.txt"
 lock = "~/.local/share/iphone-pictures/lock"
 
 [check.later]
-3 = "GitHub has no simulator build of the app's native parts (yet)"
+3 = "no simulator build has its native parts yet. For a draft, only a push with the label on starts one"
 4 = "too little memory is free, or its processors are busy"
 5 = "another run is going there"

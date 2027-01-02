@@ -117,9 +117,11 @@ contain() { # VOLUME MINUTES [PODMAN-OPTION...] -- JOB...
 
 # Copies what a run made out of its volume, also after a failure: plain files only, and none in place
 # of one that is there, such as the log.
+# The list of what was walked comes last, so a folder that has it has all the rest.
 collect() { # VOLUME FOLDER
   podman run --rm --network none --cap-drop all --read-only --user sim --volume "$1:/sim:ro" \
-    --workdir /sim/out --entrypoint sh "$IMAGE" -c 'find . -type f -print0 | tar --create --null --files-from -' |
+    --workdir /sim/out --entrypoint sh "$IMAGE" -c '{ find . -type f ! -path ./walked.json -print0; find . -path ./walked.json -print0; } |
+      tar --create --null --files-from -' |
     tar --extract --directory "$2" --skip-old-files --no-same-owner --no-same-permissions
 }
 
@@ -350,7 +352,7 @@ compare() { # FOLDER
     tar --extract --directory "$1" --no-same-owner --no-same-permissions
 }
 
-# Keeps main's last walk: the newest one, by `gate` or `run`, of a head that has merged into main by now.
+# Keeps main's last walk: the newest one by `gate` or `run` that passed and whose head has merged into main.
 # GitHub says what merged, and the folder's name, which is this script's own, whose walk it is.
 keep_mains_walk() {
   local walk name kept number commit merged
@@ -361,8 +363,8 @@ keep_mains_walk() {
     [[ $name > $kept ]] || return 0
     [[ $name =~ -gate-pr([0-9]+)-([0-9a-f]{10})$ ]] || continue
     number=${BASH_REMATCH[1]} commit=${BASH_REMATCH[2]}
-    # Only a walk that came to its end has it.
-    [ -f "$walk/walked.json" ] || continue
+    # One that broke off or missed steps lacks pictures, which would count as new in every later walk.
+    jq --exit-status '.missed == []' "$walk/walked.json" > /dev/null 2>&1 || continue
     merged=$(gh api "repos/$REPO/pulls/$number" \
       --jq 'select(.merged_at != null and .base.ref == "main") | .head.sha') || continue
     [[ $merged == "$commit"* ]] || continue

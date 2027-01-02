@@ -28,7 +28,7 @@ case "$*" in
   *enter.sh*" again "*) exit "$AGAIN_EXIT" ;;
   "volume exists "*) exit "$NO_DEVICES" ;;
   "info "*) echo / ;;
-  *"--workdir /sim/out"*) cd "$FAKES/out" && sh -c "\${@: -1}" ;;
+  *"--workdir /sim/out"*) cd "$FAKES/out" && sh -c "\${@: -1}" | tee "$FAKES/all.tar" && tar -tf "$FAKES/all.tar" > "$FAKES/collected" ;;
   *compare.ts*)
     for option in "$@"; do
       case $option in *:/main:ro) cat "\${option%%:*}/walk.txt" > "$FAKES/mains" 2> /dev/null ;; esac
@@ -93,8 +93,8 @@ const pictures = Effect.fnUntraced(function* (
     changes?: Readonly<Record<string, string | null>>;
     status?: string;
     memory?: string;
-    /** Folders of earlier walks, and whether each came to its end. */
-    walks?: Readonly<Record<string, boolean>>;
+    /** Folders of earlier walks, and what each has as its `walked.json`. */
+    walks?: Readonly<Record<string, string | undefined>>;
     /** Whether another run has the lock. */
     busy?: boolean;
     /** Whether an earlier try has prepared this head. */
@@ -118,8 +118,11 @@ const pictures = Effect.fnUntraced(function* (
     at("repo", "package.json"),
     '{"engines":{"node":"26.0.0"},"packageManager":"pnpm@12.0.0"}',
   );
+  if (status !== "") {
+    yield* fs.writeFileString(at("out", "walked.json"), '{"missed":[]}');
+    yield* fs.writeFileString(at("out", "status.txt"), `${status}\n`);
+  }
   yield* fs.writeFileString(at("out", "chats.png"), "picture");
-  if (status !== "") yield* fs.writeFileString(at("out", "status.txt"), `${status}\n`);
   yield* fs.writeFileString(at("proc", "meminfo"), `${memory}\n`);
   yield* fs.makeDirectory(at("repo", "apps", "mobile"), { recursive: true });
   yield* fs.writeFileString(at("repo", "apps", "mobile", "a.ts"), "as it was");
@@ -193,9 +196,11 @@ const pictures = Effect.fnUntraced(function* (
       head: { sha: `10b91e41c5${"0".repeat(30)}` },
     }),
   );
-  for (const [name, ended] of Object.entries(walks)) {
+  for (const [name, walked] of Object.entries(walks)) {
     yield* fs.makeDirectory(at("home", "pictures", name), { recursive: true });
-    if (ended) yield* fs.writeFileString(at("home", "pictures", name, "walked.json"), "{}");
+    if (walked !== undefined) {
+      yield* fs.writeFileString(at("home", "pictures", name, "walked.json"), walked);
+    }
   }
   yield* fs.makeDirectory(at("home"), { recursive: true });
   yield* fs.makeDirectory(at("given"));
@@ -242,6 +247,8 @@ const pictures = Effect.fnUntraced(function* (
     folders,
     /** What `run` left in the folder it was given. */
     given: given.toSorted(),
+    /** The files as they were copied out of the container. */
+    collected: yield* lines("collected"),
     /** The walk of main's that the pictures were compared with. */
     mains: (yield* lines("mains")).join(),
     report: yield* lines(path.join("home", "pictures", folders[0] ?? "", "report.txt")),
@@ -568,6 +575,7 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
   const service = (options: Parameters<typeof pictures>[1] = {}) =>
     pictures((_, head) => ["run", head, "--out", "GIVEN"], options);
 
+  const WALKED = ["chats.png", "differs.txt", "log.txt", "status.txt", "walked.json"];
   linux("run walks a commit for the check service as gate does, and posts nothing", () =>
     Effect.gen(function* () {
       const ran = yield* service({
@@ -580,7 +588,9 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
       assert.equal(ran.exitCode, 0, ran.stderr);
       assert.include(inside(ran.podman)[1], `check ${ran.head} 9000`);
       assert.deepEqual(ran.steps, ["gen-1.json"]);
-      assert.deepEqual(ran.given, ["chats.png", "differs.txt", "log.txt", "status.txt"]);
+      assert.deepEqual(ran.given, WALKED);
+      // So a folder whose copy was cut off never passes for a whole walk.
+      assert.equal(ran.collected.at(-1), "./walked.json");
       assert.deepEqual(ran.statuses, []);
       assert.match(ran.folders.join(), /-gate-pr7-/);
       const compared = ran.podman.find((call) => call.includes("compare.ts"));
@@ -592,13 +602,7 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
 
   const TOO_BUSY = "The machine was too busy to start a phone. Start it again later";
   for (const [how, options, code, files, walks] of [
-    [
-      "missed steps",
-      { checkExit: 4, againExit: 4, status: "Missed 1 of 44 steps" },
-      1,
-      ["chats.png", "differs.txt", "log.txt", "status.txt"],
-      3,
-    ],
+    ["missed steps", { checkExit: 4, againExit: 4, status: "Missed 1 of 44 steps" }, 1, WALKED, 3],
     // Without status.txt the service says that it couldn't run.
     [
       "a walk that broke off",
@@ -633,17 +637,20 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
     );
   }
 
-  linux("run compares with the newest walk that came to its end and whose head has merged", () =>
+  linux("run compares with the newest walk that passed and whose head has merged", () =>
     Effect.gen(function* () {
       const merged = "20270102-021646-gate-pr193-10b91e41c5";
+      const passed = '{"missed":[]}';
       const ran = yield* service({
         walks: {
-          "20270101-000000-gate-pr193-10b91e41c5": true,
-          [merged]: true,
-          // Broke off, of an older head of it, and not a pull request's.
-          "20270102-030000-gate-pr193-10b91e41c5": false,
-          "20270102-040000-gate-pr193-249494d221": true,
-          "20270102-050000-10b91e41c5": true,
+          "20270101-000000-gate-pr193-10b91e41c5": passed,
+          [merged]: passed,
+          // Broke off, was cut short, missed a step, is of an older head, and is no pull request's.
+          "20270102-030000-gate-pr193-10b91e41c5": undefined,
+          "20270102-031000-gate-pr193-10b91e41c5": '{"missed":[',
+          "20270102-032000-gate-pr193-10b91e41c5": '{"missed":[{"step":"duo-open rain"}]}',
+          "20270102-040000-gate-pr193-249494d221": passed,
+          "20270102-050000-10b91e41c5": passed,
         },
       });
       assert.equal(ran.exitCode, 0, ran.stderr);

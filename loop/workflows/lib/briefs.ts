@@ -406,7 +406,7 @@ const globs = (screens: ReadonlyArray<string>) => screens.map((glob) => `\`${glo
 const checkLines = (check: NonNullable<Build["check"]>, repo: string) => {
   const label = `${ASKS_CHECK}${check.name}`;
   return [
-    `The check \`${check.name}\` walks the app on a machine of the owner's and takes pictures that no box can. A pull request that can't change them passes it by itself. On any other, put its label once your change is pushed and has the newest base: \`gh api repos/${repo}/issues/NUMBER/labels -f 'labels[]=${label}'\`. Leave the label on: every later push is then walked too. A walk can take hours, and a push stops the one before, so push once you are done.`,
+    `The check \`${check.name}\` walks the app on a machine of the owner's and takes pictures that no box can. A pull request that can't change them passes it by itself. On any other, put its label on as soon as the pull request is open: \`gh api repos/${repo}/issues/NUMBER/labels -f 'labels[]=${label}'\`. Then push once more, with the newest base merged in, or an empty commit if nothing is left to push: where the app itself has to be built for a draft, only a push with the label on starts that. Leave the label on, so that every later push is walked too. A walk can take hours, and a push stops the one before, so push only when you are done.`,
     ...(check.guide === undefined
       ? []
       : [

@@ -90,6 +90,10 @@ describe("wordsOf", () => {
     );
     assert.equal(wordsOf(before), wordsOf(now));
     assert.notEqual(wordsOf(before), wordsOf(now.replace("seeds", "bulbs")));
+    // A label with a line break goes on in the next line.
+    const broken = snapshot('@e1 text "Rain', '  is near" (1,2)', '@e2 text "Dry" (3,4)');
+    assert.notEqual(wordsOf(broken), wordsOf(broken.replace("near", "far")));
+    assert.notEqual(wordsOf(broken), wordsOf(broken.replace("Dry", "Wet")));
   });
 });
 

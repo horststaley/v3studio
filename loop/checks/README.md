@@ -15,9 +15,9 @@ Put the label `loop-check:NAME` on the pull request, `NAME` being the check's na
 gh api repos/OWNER/REPO/issues/NUMBER/labels -f 'labels[]=loop-check:x86Sim'
 ```
 
-A box's builder can do that with its own token. A check with a `skip` command answers every pull request,
-also without the label: one that it has nothing to do for passes within minutes, and any other is told to
-add the label. The status has the check's name, and says:
+A box's builder can do that with its own token. A check with a `skip` command answers every pull request from
+the repository's own branches, also without the label: one that it has nothing to do for passes within
+minutes, and any other is told to add the label. The status has the check's name, and says:
 
 | Status  | Its words                           | What it means                                                                           |
 | ------- | ----------------------------------- | --------------------------------------------------------------------------------------- |

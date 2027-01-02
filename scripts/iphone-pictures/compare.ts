@@ -224,7 +224,10 @@ export const wordsOf = (snapshot: string) => {
   const words: string[] = [];
   let app = false;
   for (const line of snapshot.split("\n")) {
-    if (!line.startsWith("@")) app = line.startsWith("app ") && !line.startsWith("app com.apple.");
+    // Any other line goes on with the words of the one before.
+    if (/^(device|app|system|status bar|home screen|ocr)\b/.test(line)) {
+      app = line.startsWith("app ") && !line.startsWith("app com.apple.");
+    }
     // Read from the pixels, or a key, or a word the keyboard suggests.
     else if (app && !/ \[ocr\]|^@e\d+ key |^@e\d+ button( "[^" ]*")? \(\d+,\d+\)$/.test(line)) {
       words.push(

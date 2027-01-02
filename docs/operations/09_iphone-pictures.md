@@ -56,8 +56,9 @@ scripts/iphone-pictures/pictures.sh check <commit> --builds-of <branch>
 
 ## A pull request, before it merges
 
-Every pull request gets the status `iPhone check`. [The check service](../../loop/checks/README.md)
-makes it, once it is [set up](#the-service):
+Every pull request from this repository's own branches gets the status `iPhone check`; one from a
+fork gets none. [The check service](../../loop/checks/README.md) makes it, once it is [set
+up](#the-service):
 
 - **A pull request that can't change the apps passes by itself,** within minutes. It touches only files
   listed in `scripts/iphone-pictures/cannot-change-the-apps.txt`.
@@ -69,17 +70,16 @@ makes it, once it is [set up](#the-service):
 
 1. Add [steps of its own](#steps-of-its-own) for each page that you add or change, so that it is in the
    pictures.
-2. Push, with the newest main merged in. Then put the label on, and leave it on:
+2. Put the label on as soon as the pull request is open, and leave it on:
 
    ```sh
    gh api repos/horststaley/v3studio/issues/NUMBER/labels -f 'labels[]=loop-check:iPhone check'
    ```
 
-   A walk can take some hours and one goes at a time, so push when you are done, not in between.
-
-3. If you changed the app's native parts, push once more after that, an empty commit if need be. Fork CI
-   builds a draft's native parts only at a push with the label on. Until there is a build, the status
-   says that it waits for one.
+3. Then push once more, with the newest main merged in, or an empty commit if nothing is left to push. If
+   the change has native parts of its own, they need a simulator build, and for a draft Fork CI starts one
+   only at a push with the label on. Until there is a build, the status says that it waits for one. A walk
+   can take some hours and one goes at a time, so push when you are done, not in between.
 4. Read a walk that failed. Its status links to the page with its files, a commit that no branch has.
    Fetch single files, as the whole page can be 150 MB:
 
@@ -100,11 +100,11 @@ makes it, once it is [set up](#the-service):
 
 ### Which pictures differ
 
-The walk compares its pictures with those of main's last walk: the newest walk on this machine whose
-pull request has merged, at the commit that merged. `differs.txt` lists the pictures that differ, and
-`differs/` has each of them with main's beside it, this pull request's first. The list starts with the
-steps that were missed, then the pictures main has none of, then those that changed. With no walk of
-main's on the machine, every picture counts as different.
+The walk compares its pictures with those of main's last walk: the newest walk on this machine that
+passed and whose pull request has merged, at the commit that merged. `differs.txt` lists the
+pictures that differ, and `differs/` has each of them with main's beside it, this pull request's
+first. The list starts with the steps that were missed, then the pictures main has none of, then
+those that changed. With no walk of main's on the machine, every picture counts as different.
 
 Two walks of the same commit are never the same to the last pixel: ages and times move on, a cursor
 blinks, a scroll bar fades. So `compare.ts` lets small differences pass. A picture counts as changed
