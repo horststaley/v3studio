@@ -690,6 +690,41 @@ for one in "$@"; do case "$one" in ARISTOTLE_INSTRUCTIONS=*) printf '%s\n' "$one
     expect(NodeFS.existsSync(NodePath.join(folder, "owned"))).toBe(false);
   });
 
+  it("lists no changed lines that are more than a command can take, in any language", () => {
+    const folder = scratch();
+    const git = (...args: ReadonlyArray<string>) =>
+      NodeChildProcess.execFileSync(
+        "git",
+        ["-c", "user.name=A", "-c", "user.email=a@b.test", ...args],
+        { cwd: folder, encoding: "utf8" },
+      ).trim();
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "one");
+    const base = git("rev-parse", "HEAD");
+    // Fewer than 60,000 characters, and more than 128 KB.
+    const deep = `src/${Array.from({ length: 10 }, () => "環".repeat(80)).join("/")}`;
+    NodeFS.mkdirSync(NodePath.join(folder, "loop", deep), { recursive: true });
+    const files = Array.from({ length: 65 }, (_, n) => `${deep}/${n}.c`);
+    for (const file of files) NodeFS.writeFileSync(NodePath.join(folder, "loop", file), "a\n");
+    git("add", ".");
+    git("commit", "-qm", "two");
+    const listed = `Verifying 65 file(s):\n${files.map((file) => `  ${file}\n`).join("")}`;
+    NodeFS.writeFileSync(NodePath.join(folder, "dry"), listed);
+    program(
+      folder,
+      "docker",
+      `case "$*" in *--dry-run*) cat "${folder}/dry"; exit 0 ;; esac
+for one in "$@"; do case "$one" in ARISTOTLE_INSTRUCTIONS=*) printf '%s\n' "$one" > "${folder}/asked" ;; esac; done
+`,
+    );
+    // As GitHub's machines have it: in it a character isn't a byte.
+    const ran = runs(REVIEWS, folder, { ...reviewing(folder), BASE: base, LC_ALL: "C.UTF-8" });
+    expect(ran.code, ran.public).toBe(0);
+    expect(NodeFS.readFileSync(NodePath.join(folder, "asked"), "utf8")).toMatch(
+      /Changed lines:\n\(too many to list\)\n$/,
+    );
+  });
+
   it.each([
     "This change touched no verifiable source file matching src. Nothing to do.",
     "This change touched only source files matching src that a --blackbox line in aristotle.f leaves out of the upload: src/a.v. Nothing to do.",

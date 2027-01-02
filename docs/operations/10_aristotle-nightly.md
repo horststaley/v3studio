@@ -230,7 +230,8 @@ jobs:
           ARISTOTLE_API_KEY: ${{ secrets.ARISTOTLE_API_KEY }}
         run: |
           projects() { docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle list "$@" --limit 100 --json; }
-          # All that are at work, and the newest, as one that still waits for its turn isn't among the first.
+          # All that are at work, and the newest, as one that still waits for its turn isn't among the first. Such a one
+          # with 100 newer projects of the account is missed, and two nights then go at once.
           if ! { projects --status RUNNING && projects; } > "$RUNNER_TEMP/projects" 2> /dev/null; then
             echo "::error::Aristotle didn't say whether an earlier night is still going, so this one starts no review."
             exit 1
@@ -288,8 +289,8 @@ jobs:
               done)
             fi
           fi
-          # One variable holds 128 KB at most.
-          [ "${#changed}" -le 60000 ] || changed="(too many to list)"
+          # One variable holds 128 KB at most, whatever number of characters that is.
+          [ "$(printf %s "$changed" | wc -c)" -le 60000 ] || changed="(too many to list)"
           instructions="Don't state properties for every function in the files above. State at most $PROPERTIES in all, the
           most important first: memory safety, bounds, overflow, and what a caller relies on. State them only of functions
           that hold a changed line, listed below by file, and of callers of those whose use of them changed. State none of
