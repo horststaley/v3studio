@@ -13,6 +13,7 @@ export function decide(
   full: boolean,
 ): {
   affected: Array<string>;
+  everything: boolean;
   outputs: {
     build: boolean;
     desktop_launch: boolean;

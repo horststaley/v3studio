@@ -339,6 +339,15 @@ const ciAt = async (
   head: string,
   labels?: ReadonlyArray<string>,
 ): Promise<CiRead> => {
+  // Read before the checks: a job that waits for another has no check yet, so a suite that isn't done
+  // may still add some.
+  const suites = (await ok(call, `/commits/${head}/check-suites?per_page=100`)) as {
+    readonly total_count: number;
+    readonly check_suites: ReadonlyArray<{
+      readonly status: string | null;
+      readonly app?: { readonly slug?: string } | null;
+    }>;
+  };
   const runs = (await ok(call, `/commits/${head}/check-runs?filter=latest&per_page=100`)) as {
     readonly total_count: number;
     readonly check_runs: ReadonlyArray<CheckRun>;
@@ -348,6 +357,7 @@ const ciAt = async (
     readonly statuses: ReadonlyArray<CommitStatus>;
   };
   if (
+    suites.total_count > suites.check_suites.length ||
     runs.total_count > runs.check_runs.length ||
     combined.total_count > combined.statuses.length
   ) {
@@ -356,8 +366,12 @@ const ciAt = async (
       failed: [],
     };
   }
+  const ci = ciOf(head, runs.check_runs, combined.statuses, labels);
+  const going = suites.check_suites.some(
+    ({ app, status }) => app?.slug === "github-actions" && status !== "completed",
+  );
   return {
-    ci: ciOf(head, runs.check_runs, combined.statuses, labels),
+    ci: going ? { ...ci, state: "pending" } : ci,
     failed: failedJobs(runs.check_runs, combined.statuses),
   };
 };
