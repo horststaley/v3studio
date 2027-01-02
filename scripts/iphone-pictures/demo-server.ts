@@ -30,7 +30,7 @@ export interface Demo {
 
 /**
  * A server with made-up projects, threads and tickets, a dispatcher with its background runs, and
- * fourteen questions waiting, until the scope closes.
+ * sixteen questions waiting, until the scope closes.
  */
 export const startDemo = Effect.fn("startDemo")(
   function* (port: number) {

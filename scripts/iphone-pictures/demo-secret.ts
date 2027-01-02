@@ -5,6 +5,8 @@ import { ScenarioError } from "../scenarios/shell.ts";
 import { clock } from "./demo-dispatcher.ts";
 
 const THREAD = "seed-order";
+const BULBS = "bulb-order";
+const RENEW = "shop-password";
 
 const change = (dbPath: string, make: (db: NodeSqlite.DatabaseSync) => void) =>
   Effect.try({
@@ -61,22 +63,34 @@ export const addThread = (
     }),
   );
 
-/** A thread in which an agent needs a login. */
-export const addSeedOrder = (dbPath: string, project: string) =>
-  addThread(dbPath, project, {
+/** Threads in which an agent needs a login: to type somewhere, for a new account, and a new password. */
+export const addSeedOrder = Effect.fn("addSeedOrder")(function* (dbPath: string, project: string) {
+  yield* addThread(dbPath, project, {
     id: THREAD,
     title: "Order the spring seeds",
     text: "Please order the seeds for spring.",
   });
+  // Below the others, whose rows an open Duo's list must have room for.
+  yield* addThread(dbPath, project, {
+    id: BULBS,
+    title: "Order the tulip bulbs",
+    text: "Please order the tulip bulbs, from the shop with the red ones.",
+    minutes: 1520,
+  });
+  yield* addThread(dbPath, project, {
+    id: RENEW,
+    title: "Renew the shop's password",
+    text: "The garden shop wants a new password. Please see to it.",
+    minutes: 1530,
+  });
+});
 
-/** Its private card, with a field of each kind. A server that starts closes the cards it finds. */
+/** Their private cards, the first with a field of each kind. A server that starts closes the cards it finds. */
 export const askForLogin = (dbPath: string) =>
   Effect.flatMap(clock, (minutesAgo) =>
     change(dbPath, (db) => {
       const at = minutesAgo(1499);
-      const card = {
-        id: `${THREAD}-card`,
-        threadId: THREAD,
+      const common = {
         runId: null,
         nodeId: null,
         providerThreadId: null,
@@ -85,11 +99,15 @@ export const askForLogin = (dbPath: string) =>
         parentItemId: null,
         ordinal: 100,
         status: "waiting",
-        title: "Sign in to the seed shop",
         startedAt: at,
         completedAt: null,
         updatedAt: at,
         type: "secret_request",
+        secretStatus: "pending",
+      };
+      const seeds = {
+        threadId: THREAD,
+        title: "Sign in to the seed shop",
         label: "Sign in to the seed shop",
         reason: "To order the seeds on your list.",
         url: "https://seeds.example.com/login",
@@ -100,12 +118,43 @@ export const askForLogin = (dbPath: string) =>
           { name: "code", label: "One-time code", kind: "code" },
           { name: "key", label: "API key", kind: "key", optional: true },
         ],
-        secretStatus: "pending",
       };
-      db.prepare(
+      const bulbs = {
+        threadId: BULBS,
+        title: "Bulb shop",
+        label: "Bulb shop",
+        reason: "The bulb shop takes orders only from an account, and there is none yet.",
+        fields: [],
+        login: {
+          name: "Bulb shop",
+          sites: ["bulbs.example.com"],
+          userName: "ana@example.com",
+          needs: ["password", "setupKey"],
+          signIn: { tab: "tab-1", site: "bulbs.example.com" },
+        },
+      };
+      const renew = {
+        threadId: RENEW,
+        title: "Garden shop",
+        label: "Garden shop",
+        reason: "The shop asks for a new password at the next sign-in.",
+        fields: [],
+        login: {
+          name: "Garden shop",
+          sites: ["shop.example.com"],
+          userName: "ana@example.com",
+          needs: ["password"],
+        },
+      };
+      const insert = db.prepare(
         `INSERT INTO orchestration_v2_projection_turn_items (
            turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json
          ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      ).run(card.id, THREAD, card.ordinal, card.type, card.status, at, JSON.stringify(card));
+      );
+      for (const asked of [seeds, bulbs, renew]) {
+        const card = { ...common, ...asked, id: `${asked.threadId}-card` };
+        const { id, threadId, ordinal, type, status } = card;
+        insert.run(id, threadId, ordinal, type, status, at, JSON.stringify(card));
+      }
     }),
   );

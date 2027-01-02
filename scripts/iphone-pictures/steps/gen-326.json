@@ -1,0 +1,28 @@
+[
+  {
+    "name": "ask-login",
+    "press": ["control:Needs you", "Order the tulip bulbs"],
+    "shows": "control:Make a strong password"
+  },
+  {
+    "name": "ask-login-made",
+    "press": ["control:Needs you", "Order the tulip bulbs", "control:Make a strong password"],
+    "shows": "Made on this device."
+  },
+  {
+    "name": "ask-login-once",
+    "press": ["control:Needs you", "Order the tulip bulbs"],
+    "shows": "control:Save, and let it sign in once",
+    "on": ["duo-folded", "pro-upright"]
+  },
+  {
+    "name": "ask-login-chat",
+    "press": ["control:Chats", "Order the tulip bulbs"],
+    "shows": "An agent asks for a login"
+  },
+  {
+    "name": "ask-login-replace",
+    "press": ["control:Needs you", "Renew the shop's password"],
+    "shows": "control:Replace its password or key"
+  }
+]
