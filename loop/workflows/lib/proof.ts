@@ -854,18 +854,25 @@ interface Known {
   readonly name: string;
 }
 
-/** Those of `known` that `listed` doesn't have as refuted any more, and how each reads now. */
+/**
+ * Those of `known` that `listed` doesn't have as refuted any more, and how each reads now. One whose
+ * status this doesn't know may be refuted still.
+ */
 const takenBack = (known: ReadonlyArray<Known>, listed: ReadonlyArray<Standing>) => {
   const now = new Map(listed.map((property) => [idOf(property), property.outcome]));
   return known.flatMap(({ id, name }) => {
     const outcome = now.get(id) ?? null;
-    return outcome === "refuted" ? [] : [{ id, name, now: outcome }];
+    return outcome === "refuted" || outcome === "unknown" ? [] : [{ id, name, now: outcome }];
   });
 };
 
+/** The most refuted properties one message has: it is kept in the store until it is read. */
+const TOLD = 50;
+
 /**
  * What a look at a run under way found that its dispatcher wasn't `told`: what it refuted since the
- * project `stood` as it did before the run, and what it takes back; undefined for neither.
+ * project `stood` as it did before the run, `more` of them than it gives, and what it takes back;
+ * undefined for neither.
  */
 export const refutedNews = (
   told: ReadonlyArray<Known>,
@@ -882,7 +889,8 @@ export const refutedNews = (
   if (found.length + back.length === 0) return undefined;
   const gone = new Set(back.map(({ id }) => id));
   return {
-    found,
+    found: found.slice(0, TOLD),
+    more: Math.max(0, found.length - TOLD),
     back,
     told: [
       ...told.filter(({ id }) => !gone.has(id)),
@@ -1009,9 +1017,12 @@ const dayTime = (iso: string, zone: string | undefined) => {
   })}`;
 };
 
-/** Aristotle's words in quotes that nothing in them closes, with what wouldn't show spelled out. */
+/** Aristotle's words in quotes that nothing in them closes. */
 const inQuotes = (text: string) =>
-  `“${spelled(text.replace(/\s+/g, " ").trim()).replace(/[“”„‟]/g, '"')}”`;
+  `“${text
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[“”„‟]/g, '"')}”`;
 
 /** How a property stands, in a word or two; null for one that is no longer listed. */
 export const standingWord = (outcome: Property["outcome"] | null) =>

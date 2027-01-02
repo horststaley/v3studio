@@ -160,6 +160,8 @@ export const WakeEvent = Schema.Struct({
           paths: Schema.Array(Schema.String),
         }),
       ),
+      /** How many more it refuted at that look. */
+      more: Schema.optional(Schema.Number),
       /** `now` is how it stands, in the loop's own words. */
       back: Schema.Array(Schema.Struct({ name: Schema.String, now: Schema.String })),
       /** What it has cost so far, in the loop's own words. */
@@ -676,7 +678,7 @@ const NIGHTLY =
 
 /** The most of one text of a refuted property, which the look at it has cut already. */
 const REFUTED_MOST = 2_000;
-const refuting = ({ of, found, back, cost }: NonNullable<WakeEvent["refuted"]>) => {
+const refuting = ({ of, found, more: over = 0, back, cost }: NonNullable<WakeEvent["refuted"]>) => {
   // Whole while they fit, then by name: one event over the server's limit would never go.
   let room = WORDS_MOST;
   const fits = (text: string) => (room -= text.length) >= 0;
@@ -689,15 +691,16 @@ const refuting = ({ of, found, back, cost }: NonNullable<WakeEvent["refuted"]>) 
   room = WORDS_MOST / 5;
   const names = found.slice(whole.length).map(({ name }) => quote(name));
   const named = names.filter(fits);
-  const left = names.length - named.length;
+  const left = names.length - named.length + over;
   const gone = back.map(({ name, now }) => `${quote(name)} (now ${now})`);
+  room = WORDS_MOST / 5;
   const told = gone.filter(fits);
   const more = (number: number) => (number === 0 ? "" : ` and ${number} more`);
   return [
     `, in ${of} that is still going,`,
     found.length === 0
       ? ""
-      : ` says it refuted ${found.length === 1 ? "a property" : `${found.length} properties`}.${whole.join("")}${names.length === 0 ? "" : ` By name only, as this message is full: ${named.join(", ")}${more(left)}.`}`,
+      : ` says it refuted ${found.length + over === 1 ? "a property" : `${found.length + over} properties`}.${whole.join("")}${names.length + over === 0 ? "" : ` By name only, as this message is full: ${named.join(", ")}${more(left)}.`}`,
     back.length === 0
       ? ""
       : `${found.length === 0 ? "" : " It also"} took back that it refuted ${told.join(", ")}${more(gone.length - told.length)}.`,

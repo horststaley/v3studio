@@ -2493,6 +2493,7 @@ describe("what the Workflows tab shows of a proof", () => {
       expect.stringMatching(/^At \d\d:\d\d UTC, of 3 properties: 1 proved, 2 still open\.$/),
       expect.stringMatching(/^By then the run had taken .+\.$/),
       expect.stringMatching(/^The numbers last changed at .*\d\d:\d\d UTC\.$/),
+      "Its other properties: “push_in_bounds” (still open), “pop_in_bounds” (proved), “terminates” (still open)",
     ]);
     expect(named(ended, "proof/1/result").points).toEqual([
       "Refuted: push_in_bounds. Aristotle found: head = 8 writes data[8] [removed]",

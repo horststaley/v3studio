@@ -22,6 +22,7 @@ import {
   proofPrompt,
   proveTask,
   refutedLater,
+  refutedNews,
   refutedPoints,
   replyOutcome,
   resultComment,
@@ -566,6 +567,29 @@ describe("how a proof reads in the Workflows tab", () => {
     expect(wholes(30, []).at(-1)).toMatch(/^Also refuted: “p\d+”, /);
     // None at all says nothing of claims.
     expect(waitingTask(["src/a.c"], progressOf([], [], AT), undefined).points).toHaveLength(1);
+  });
+
+  it("tells each refuted one once, and takes none back for a status it doesn't know", () => {
+    const refuted = (id: string) => ({
+      ...standing(id, "refuted"),
+      refutation: { states: "", why: "", at: null, paths: [] },
+    });
+    const first = refutedNews([], [refuted("1"), refuted("2")], [{ id: "2", mark: "refuted" }])!;
+    expect(first.found.map(({ id }) => id)).toEqual(["1"]);
+    expect(refutedNews(first.told, [refuted("1")], [])).toBeUndefined();
+    const unknown = [standing("1", "unknown")];
+    expect(refutedNews(first.told, unknown, [])).toBeUndefined();
+    expect(progressOf(unknown, [], AT, [], progressOf([refuted("1")], [], AT)).back).toEqual([]);
+    expect(refutedNews(first.told, [standing("1", "proved")], [])).toMatchObject({
+      found: [],
+      back: [{ id: "1", now: "proved" }],
+      told: [],
+    });
+    expect(refutedNews(first.told, [], [])!.back).toMatchObject([{ id: "1", now: null }]);
+    // However many at one look, a message is kept small, and all count as told.
+    const many = Array.from({ length: 1_000 }, (_, at) => refuted(`${at}`));
+    const news = refutedNews([], many, [])!;
+    expect([news.found.length, news.more, news.told.length]).toEqual([50, 950, 1_000]);
   });
 
   it("says what it has cost so far, and whose cost that is", () => {

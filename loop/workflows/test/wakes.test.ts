@@ -91,7 +91,24 @@ describe("waking a project's dispatcher", () => {
     expect(text.length).toBeLessThan(120_000);
     expect(text).toContain('says it refuted 60 properties. (1) "p0", says: ');
     expect(text).toContain("By name only, as this message is full: ");
-    expect(text).toContain('"p59"');
+    expect(text).toContain('"p59".');
+    const fuller = {
+      ...event,
+      id: "r/4",
+      status: null,
+      pauses: 0,
+      refuted: { ...refuted, more: 7 },
+    };
+    const over = wakeText("example", [fuller], { going: 1, number: 1 });
+    expect(over).toContain("says it refuted 67 properties. ");
+    expect(over).toContain('"p59" and 7 more.');
+    // What it took back is named however full the rest is.
+    const named = found.map((one) => ({ ...one, name: `${one.name}${"x".repeat(250)}` }));
+    const all = Array.from({ length: 100 }, (_, at) => ({ name: `b${at}`, now: "proved" }));
+    const both = { ...fuller, refuted: { ...refuted, found: named, back: all } };
+    const full = wakeText("example", [both], { going: 1, number: 1 });
+    expect(full).toMatch(/ and \d+ more\. It also took back that it refuted "b0" \(now proved\), /);
+    expect(full.length).toBeLessThan(120_000);
   });
 
   it("tells what a proof took back, and that none of it is checked", () => {

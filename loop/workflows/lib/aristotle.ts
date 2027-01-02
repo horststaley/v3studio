@@ -9,6 +9,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
+import { spelled } from "./briefs.ts";
 import { scrub, sendable, startOf } from "./proof.ts";
 
 export interface AristotleConfig {
@@ -704,22 +705,23 @@ export const propertiesOf = (config: AristotleConfig, project: string) =>
 
 // The most of each of a refutation's texts, so that one fits two points of a step.
 const REFUTED_MAX = { name: 160, states: 800, why: 1500, path: 200, paths: 5 } as const;
+/** Aristotle's words without secrets, what wouldn't show spelled out, and only then cut. */
+const words = (given: string, max: number) => cut(spelled(scrub(given)), max);
 const refutationOf = (declaration: unknown): Refutation => {
   const file = text(field(declaration, "source_file"));
   const line = field(declaration, "source_line");
   const paths = field(declaration, "artifact_paths");
-  const said = (words: string, max: number) => cut(scrub(words), max);
   return {
-    states: said(text(field(declaration, "description")), REFUTED_MAX.states),
-    why: said(text(field(declaration, "evidence_message")), REFUTED_MAX.why),
+    states: words(text(field(declaration, "description")), REFUTED_MAX.states),
+    why: words(text(field(declaration, "evidence_message")), REFUTED_MAX.why),
     at:
       file === ""
         ? null
-        : said(`${file}${typeof line === "number" ? `:${line}` : ""}`, REFUTED_MAX.path),
+        : words(`${file}${typeof line === "number" ? `:${line}` : ""}`, REFUTED_MAX.path),
     paths: (Array.isArray(paths) ? paths : [])
       .filter((path): path is string => typeof path === "string" && path !== "")
       .slice(0, REFUTED_MAX.paths)
-      .map((path) => said(path, REFUTED_MAX.path)),
+      .map((path) => words(path, REFUTED_MAX.path)),
   };
 };
 
@@ -738,7 +740,7 @@ export const standing = (config: AristotleConfig, project: string) =>
           const outcome = STATUSES[Number(field(each, "status"))] ?? "unknown";
           return {
             ...marked(each),
-            name: cut(scrub(text(field(each, "name"))), REFUTED_MAX.name),
+            name: words(text(field(each, "name")), REFUTED_MAX.name),
             ...(outcome === "refuted" ? { refutation: refutationOf(each) } : {}),
             outcome,
             updated: Number.isFinite(updated) ? new Date(updated).toISOString() : null,

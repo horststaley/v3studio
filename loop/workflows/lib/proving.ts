@@ -1020,6 +1020,13 @@ const amend = (
       : { ...records, [job.at]: { ...record, ...changed } };
   });
 
+/** `tells`, with any failure of it only logged: a proof never waits or stops for who hears of it. */
+const aside = <A, E, R>(tells: Effect.Effect<A, E, R>) => {
+  const failed = () =>
+    Effect.logWarning("What a running proof refuted or cost couldn't be kept or told");
+  return tells.pipe(Effect.asVoid, Effect.catch(failed), Effect.catchDefect(failed));
+};
+
 /** What a job is called where its dispatcher reads of it. */
 const OF: Readonly<Record<proof.Purpose, string>> = {
   proof: "a proof",
@@ -1029,7 +1036,8 @@ const OF: Readonly<Record<proof.Purpose, string>> = {
 /**
  * Tells the project's dispatcher, in one message, what `listed` has refuted or taken back since it was
  * told last. The message is kept before it is queued, and what comes next waits until it is, so a
- * step run again, or a dispatcher not there yet, neither loses nor repeats any of it.
+ * step run again, or a dispatcher not there yet, neither loses nor repeats any of it while the run
+ * goes on. Once it ended, its checked result takes the place of one that still waits.
  */
 const tellRefuted = Effect.fn("tellRefuted")(function* (
   ctx: Proving,
@@ -1072,6 +1080,7 @@ const tellRefuted = Effect.fn("tellRefuted")(function* (
       refuted: {
         of: OF[job.purpose],
         found: news.found.map(({ id: _, ...found }) => found),
+        ...(news.more === 0 ? {} : { more: news.more }),
         back: news.back.map(({ name, now }) => ({ name, now: proof.standingWord(now) })),
         cost: proof.costLine(cost),
       },
@@ -1100,16 +1109,16 @@ const lookAt = Effect.fn("lookAt")(function* (
   );
   if (cost !== null) {
     const at = yield* nowIso;
-    yield* amend(ctx, job, () => ({ cost: { ...cost, at } }));
+    yield* aside(amend(ctx, job, () => ({ cost: { ...cost, at } })));
   }
   if (listed === null) return undefined;
-  yield* tellRefuted(ctx, job, listed, before, cost);
+  yield* aside(tellRefuted(ctx, job, listed, before, cost));
   return { listed, cost };
 });
 
 /** What may `note`, and `lookAt` the proof, on its way to an `A`. */
 type Looking<A> =
-  ReturnType<typeof lookAt> extends Effect.Effect<infer _, infer E, infer R>
+  ReturnType<typeof note | typeof lookAt> extends Effect.Effect<infer _, infer E, infer R>
     ? Effect.Effect<A, E, R>
     : never;
 

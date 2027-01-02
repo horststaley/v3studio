@@ -297,6 +297,16 @@ describe("what a proof that is going has refuted", () => {
     expect(points.find((point) => point.startsWith("Also refuted: "))).toContain("“p29”");
   });
 
+  it("never stops the proof, whatever goes wrong as its dispatcher is told", async () => {
+    const ended = await runTicket(
+      scenario({ task: going([[refuted("a")]]), watcherLost: "proof/1/ask" }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.run.pauses).toBe(0);
+    expect(waits(ended)[1]!.title).toBe("Aristotle: 1 refuted");
+    expect(news(ended)).toEqual([]);
+  });
+
   it("waits, in order, for a dispatcher whose watcher hasn't looked yet", async () => {
     const { rewrites: _, ...unwatched } = scenario({
       task: going([[refuted("a")], [refuted("b")]]),

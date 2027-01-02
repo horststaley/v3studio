@@ -260,6 +260,8 @@ export interface Scenario {
    * that head. Its news is in `World.news`.
    */
   readonly rewrites?: (at: string) => ReadonlyArray<Rewrite> | undefined;
+  /** From this question on, what the store holds for the dispatcher's watcher can't be read. */
+  readonly watcherLost?: string;
   readonly warden?: Partial<WardenScript>;
   /** Changes to the project's entry. */
   readonly project?: Record<string, unknown>;
@@ -1345,6 +1347,9 @@ export const runTicket = async (scenario: Scenario) => {
   }
   /** Sends what `scenario.tells` has for `at`, once. */
   const tell = Effect.fn("test.tell")(function* (runId: string, at: string) {
+    if (at === scenario.watcherLost && server !== undefined) {
+      yield* Effect.orDie(server.storeSet(keys.dispatcherWatched("example"), "unreadable"));
+    }
     yield* rewrite(at);
     const message = toldAt.has(at) ? undefined : scenario.tells?.(at);
     if (message === undefined || server === undefined) return;
@@ -1463,8 +1468,8 @@ export const runTicket = async (scenario: Scenario) => {
         if (ENDED.includes(run.status)) {
           if (scenario.rewrites !== undefined) {
             const [watched] = yield* workflows.stored(keys.dispatcherWatched("example"));
-            const { queue } = watched!.value as unknown as {
-              readonly queue: ReadonlyArray<{ readonly event: World["news"][number] }>;
+            const { queue = [] } = watched!.value as unknown as {
+              readonly queue?: ReadonlyArray<{ readonly event: World["news"][number] }>;
             };
             world.news = queue.map(({ event }) => event);
           }

@@ -83,6 +83,39 @@ describe("Aristotle's CLI, as the client reads it", () => {
     }),
   );
 
+  it.live("cuts what it says of a refuted property once all that hides in it is spelled out", () =>
+    Effect.gen(function* () {
+      const hidden = "\u202e".repeat(5_000);
+      const run = yield* started([
+        {
+          ...proved,
+          hold: true,
+          progress: [
+            [
+              {
+                name: `p${hidden}`,
+                outcome: "refuted",
+                states: hidden,
+                evidence_message: hidden,
+                at: `src/${hidden}.c`,
+                paths: Array.from({ length: 9 }, () => hidden),
+              },
+            ],
+          ],
+        },
+      ]);
+      yield* aristotle.watch(run.config, run.project, run.task, 1000);
+      const [only] = (yield* aristotle.standing(run.config, run.project))!;
+      const { states, why, at, paths } = only!.refutation!;
+      expect([only!.name, states, why, at!].map(({ length }) => length)).toEqual([
+        160, 800, 1_500, 200,
+      ]);
+      expect(paths.map(({ length }) => length)).toEqual([200, 200, 200, 200, 200]);
+      expect(JSON.stringify(only)).not.toContain("\u202e");
+      expect(why).toMatch(/^<U\+202E><U\+202E>.*…$/);
+    }),
+  );
+
   it.live.each([
     ["the site has no such page", undefined, null],
     ["it lists no run yet", {}, null],

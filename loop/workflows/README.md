@@ -286,7 +286,9 @@ maintainer could get wrong:
   fails or stops on it before the run ends and its result is checked. The project's dispatcher is told
   once of each, those of one look in one message, and once of each that Aristotle takes back
   (`tellRefuted` in `lib/proving.ts`); a change of the numbers alone is told to nobody. The proof's record keeps what
-  was told, with a message that isn't queued yet, so a restart neither repeats nor loses one. What an
+  was told, with a message that isn't queued yet, so a restart neither repeats nor loses one; once the
+  proof ended, its checked result takes the place of one that still waits. A failure to keep or tell any
+  of this is only logged, and the proof goes on. What an
   earlier run refuted in the same project, and this one hasn't changed, is marked so and never told
   as new. Like all a running proof says, none of this goes to GitHub, the ticket or an agent's brief.
 - No command of Aristotle's CLI says what a run costs. `costSoFar` in `lib/aristotle.ts` asks the page
