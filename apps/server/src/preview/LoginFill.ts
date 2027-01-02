@@ -407,7 +407,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values, stored) {
     );
     const run = codes.length > 0 ? boxRun(codes[0], codes.length > 1 ? codes : candidates) : [];
     const whole = codes.length > 0 && codes.every((input) => run.includes(input));
-    return { username, password, repeat: signUp[1] ?? null, oneTimeCode: whole ? codes[0] : null, codeRun: whole ? run : [] };
+    return { username, password, repeat: signUp[1] ?? null, signUp: signUp.length > 0, oneTimeCode: whole ? codes[0] : null, codeRun: whole ? run : [] };
   };
   const fields = choose();
   // Focus runs the page's handlers, which can change, move, repurpose or add fields: the page is
@@ -449,16 +449,32 @@ const FILL_LOGIN_SCRIPT = `function (expected, values, stored) {
     // like submitting it or clearing the boxes away, is the page taking it.
     return true;
   };
-  // A new password goes into both of its fields or, where the page doesn't take the repeat, neither.
-  const setPassword = (input, value) => {
-    if (!setValue(input, value, "password")) return false;
-    // Typing into the first may have brought up the repeat, or a new one, on either side of it.
-    candidates = recollect();
-    const now = choose();
-    const kind = now.repeat === input ? "password" : "repeat";
-    const repeat = now.repeat ? now[kind] : fields.repeat;
-    if (!repeat || setValue(repeat, value, kind)) return true;
-    clear([input]);
+  // A password goes into its field, a new one into its repeat as well or, where the page doesn't
+  // take it there, into neither. Typing can bring up the repeat or put a new field in the place of
+  // either, so the page is read again after each, a few times at most.
+  const setPassword = (value) => {
+    const typed = [];
+    const holds = (input) => typed.includes(input) || input.value === value;
+    let inBoth = false;
+    for (let now = fields, turn = 0; turn < 5; turn += 1) {
+      // A page that has gone on from signing up, or to it, asks for something else.
+      const live = now.signUp === fields.signUp ? [now.password, now.repeat].filter(Boolean) : [];
+      const next = live.find((input) => !holds(input));
+      if (!next) {
+        if (fields.repeat && !inBoth && live.length < 2) break;
+        // A copy that the page made of a filled field is hidden from the agent's snapshot too.
+        for (const input of live) if (!typed.includes(input)) marks.add(new WeakRef(input));
+        return true;
+      }
+      if (!setValue(next, value, next === now.password ? "password" : "repeat")) break;
+      typed.push(next);
+      inBoth = live.length === 2 && live.every(holds);
+      candidates = recollect();
+      now = choose();
+    }
+    if (typed.length === 0) return false;
+    const { password, repeat } = choose();
+    clear([...new Set([...typed, password, repeat])].filter((input) => input && holds(input)));
     refusedNow = true;
     return false;
   };
@@ -472,7 +488,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values, stored) {
     covers = stored === true && kind !== "username";
     const done =
       kind === "oneTimeCode" ? setCode(field, value)
-      : kind === "password" ? setPassword(field, value)
+      : kind === "password" ? setPassword(value)
       : setValue(field, value, kind);
     if (done) filled.push(kind);
     else if (refusedNow) refused.push(kind);
