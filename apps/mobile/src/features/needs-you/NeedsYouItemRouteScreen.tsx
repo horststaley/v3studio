@@ -39,7 +39,8 @@ export function NeedsYouItemRouteScreen(props: StaticScreenProps<NeedsYouItemPar
   return props.route.params.walk === true && walk !== null ? (
     <WalkScreen />
   ) : (
-    <ItemScreen {...props} />
+    // A second push gives this page another card, which must not show what was written on the first.
+    <ItemScreen key={props.route.params.item} {...props} />
   );
 }
 
