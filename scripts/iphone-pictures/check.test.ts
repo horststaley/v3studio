@@ -713,6 +713,22 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("opens nothing more while what a page wants gone is still there", () =>
+    Effect.gen(function* () {
+      const pages = yield* own(
+        `[{ "name": "next", "press": ["control:Chats", "One", { "gone": "Title" }, "Two"], "shows": "Title" }]`,
+      );
+      const passed = yield* walk(() => false, { pages });
+      assert.deepEqual(passed.missed, []);
+      assert.include(passed.calls, "ax-action activate Two");
+      const { calls, missed } = yield* walk((call) => call.includes("expect Title --gone"), {
+        pages,
+      });
+      assert.equal(missed[0]?.step, "duo-open next");
+      assert.notInclude(calls, "ax-action activate Two");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect.each([
     ["no page", "[]"],
     ["a page that shows nothing", `[{ "name": "a", "press": ["control:Settings"] }]`],
