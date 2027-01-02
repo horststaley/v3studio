@@ -26,7 +26,6 @@ import {
   Combobox,
   ComboboxEmpty,
   ComboboxItem,
-  ComboboxList,
   ComboboxPopup,
   ComboboxSearchInput,
   ComboboxTrigger,
@@ -39,6 +38,7 @@ import {
   NumberFieldIncrement,
   NumberFieldInput,
 } from "../ui/number-field";
+import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { useNowMs } from "./WorkflowQuestionCard";
 
@@ -125,24 +125,34 @@ export function PickedZone({ field, value, disabled, onChange }: PickedProps) {
   const gt = useGT();
   const m = useMessages();
   const [open, setOpen] = useState(false);
+  /** Whether the list is drawn: also while it closes, so that it doesn't empty before it is gone. */
+  const [drawn, setDrawn] = useState(false);
   const [query, setQuery] = useState("");
+  const combobox = useVirtualizedCombobox();
   const now = useNowMs();
   const used = typeof value === "string" ? value.trim() : "";
   const device = new Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const choices = open ? zoneChoices(field, value, device, query, m) : [];
-  const byZone = new Map(choices.map((choice) => [choice.zone, choice]));
+  const choices = drawn ? zoneChoices(field, value, device, query, m) : [];
   const items = choices.map(({ zone }) => zone);
   const label = used === "" ? gt`None` : zoneName(used);
   return (
     <Combobox
       items={items}
       filteredItems={items}
+      filter={null}
+      autoHighlight
+      virtualized
       value={used}
-      inputValue={query}
-      onInputValueChange={setQuery}
       open={open}
+      onItemHighlighted={(zone, details) => combobox.onItemHighlighted(open, zone, details)}
       onOpenChange={(next) => {
         setOpen(next);
+        if (next) setDrawn(true);
+        else combobox.clearHighlight();
+      }}
+      onOpenChangeComplete={(next) => {
+        if (next) return;
+        setDrawn(false);
         setQuery("");
       }}
       disabled={disabled}
@@ -159,17 +169,27 @@ export function PickedZone({ field, value, disabled, onChange }: PickedProps) {
         <span className="truncate">{label}</span>
         <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
       </ComboboxTrigger>
-      <ComboboxPopup align="start" className="w-72">
-        <ComboboxSearchInput placeholder={gt`Search`} />
+      <ComboboxPopup align="start" className="w-72 overflow-hidden">
+        <ComboboxSearchInput
+          placeholder={gt`Search`}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
         <ComboboxEmpty>
           <T>No matches</T>
         </ComboboxEmpty>
-        <ComboboxList>
-          {(zone: string) => {
-            const choice = byZone.get(zone);
+        {/* A zone's time is worked out only for the rows on the screen. */}
+        <VirtualizedComboboxList
+          items={items}
+          controller={combobox}
+          estimatedItemSize={44}
+          searchQuery={query}
+          extraData={{ choices, now }}
+          renderItem={(zone, index) => {
+            const choice = choices[index];
             if (choice === undefined) return null;
             return (
-              <div key={zone} role="presentation">
+              <>
                 {choice.heading === null ? null : (
                   <div
                     role="presentation"
@@ -178,7 +198,12 @@ export function PickedZone({ field, value, disabled, onChange }: PickedProps) {
                     {choice.heading}
                   </div>
                 )}
-                <ComboboxItem value={zone}>
+                <ComboboxItem
+                  index={index}
+                  aria-posinset={index + 1}
+                  aria-setsize={items.length}
+                  value={zone}
+                >
                   <span className="block min-w-0">
                     <span className="block break-words">{zoneName(zone)}</span>
                     <span className="block text-xs text-muted-foreground">
@@ -188,10 +213,10 @@ export function PickedZone({ field, value, disabled, onChange }: PickedProps) {
                     </span>
                   </span>
                 </ComboboxItem>
-              </div>
+              </>
             );
           }}
-        </ComboboxList>
+        />
       </ComboboxPopup>
     </Combobox>
   );

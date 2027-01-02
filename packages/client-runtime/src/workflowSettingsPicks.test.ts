@@ -134,6 +134,9 @@ describe("a site", () => {
     expect([takesSitesUnder(sites), takesSitesUnder(whole)]).toEqual([true, false]);
     expect(problem("docs.example.com", [], whole)).toBeNull();
     expect(problem("GitHub.com", [], whole)).toBe("github.com can't be on this list.");
+    expect(problem("localhost")).toBe("localhost can't be on this list.");
+    // A name cut short gets the example of a whole one.
+    expect(problem("docs")).toContain("such as docs.example.com");
     for (const typed of ["*.example.com", "https://github.com/a"]) {
       expect(problem(typed, [], whole)).toBe(
         "Write the site's name alone, such as docs.example.com, without https:// and without a page.",

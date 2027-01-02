@@ -149,7 +149,7 @@ describe("the picked settings", () => {
       {
         title: "Time zone",
         optional: false,
-        zones: ["Asia/Kolkata", "Europe/Paris"],
+        zones: [...new Set([...Intl.supportedValuesOf("timeZone"), "Asia/Kolkata"])],
         default: "UTC",
       },
       "US/Pacific",
@@ -160,6 +160,8 @@ describe("the picked settings", () => {
       .element(page.getByRole("option", { name: /^US\/Pacific.*In use now/ }))
       .toBeVisible();
     await expect.element(page.getByRole("option", { name: /^UTC.*The server/ })).toBeVisible();
+    // Of some four hundred, only those near the ones on the screen are drawn.
+    expect(page.getByRole("option").elements().length).toBeLessThan(60);
     await userEvent.fill(page.getByPlaceholder("Search"), "kolk");
     await expect
       .element(page.getByRole("option", { name: /^US\/Pacific/ }))

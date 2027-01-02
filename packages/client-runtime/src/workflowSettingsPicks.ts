@@ -80,9 +80,9 @@ export const nextTime = (words: ReadonlyArray<string>): string | null => {
 /** A site as it is stored. */
 export const siteName = (typed: string) => typed.trim().toLowerCase();
 
-/** A site's name, or `*.` and a name, whether or not a field takes it. */
+/** A site's name, or `*.` and a name, whether or not a field takes it. Of one word, only localhost. */
 const SITE =
-  /^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+  /^(?:\*\.)?(?:localhost|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?)$/;
 
 /** Whether `field` takes a name with every site under it, such as `*.example.com`. */
 export const takesSitesUnder = (field: WorkflowSettingsField): boolean =>
