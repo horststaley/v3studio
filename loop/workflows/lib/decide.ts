@@ -175,6 +175,60 @@ export const ciOf = (
   return { head, state, failing, ...(waiting.length > 0 ? { waiting } : {}) };
 };
 
+/**
+ * Where check `name` stands on a head, as the warden's gate counts it: every one of that name, the
+ * latest in each suite, has to succeed, and a skipped one never did.
+ */
+export const lastCheckOf = (
+  name: string,
+  runs: ReadonlyArray<CheckRun>,
+  statuses: ReadonlyArray<CommitStatus>,
+) => {
+  const all = [
+    ...runs
+      .filter((run) => run.name === name)
+      .map((run) =>
+        run.status !== "completed"
+          ? "running"
+          : run.conclusion === "success"
+            ? "passed"
+            : runFailed(run)
+              ? "failed"
+              : "skipped",
+      ),
+    ...statuses
+      .filter((status) => status.context === name)
+      .map(({ state }) =>
+        state === "pending" ? "running" : state === "success" ? "passed" : "failed",
+      ),
+  ];
+  return (
+    (["running", "failed", "skipped", "passed"] as const).find((one) => all.includes(one)) ??
+    "absent"
+  );
+};
+
+export interface ActionsJob {
+  readonly id: number;
+  readonly conclusion: string | null;
+  readonly steps?: ReadonlyArray<unknown>;
+}
+
+/**
+ * The jobs of the last checks' run that fault no one: when job `check`, which reports them, failed
+ * only because others were cancelled before they did anything, those and itself. Else none.
+ */
+export const neverBegan = (
+  check: number,
+  jobs: ReadonlyArray<ActionsJob>,
+): ReadonlyArray<number> => {
+  const idle = (job: ActionsJob) =>
+    job.conclusion === "cancelled" && (job.steps ?? []).length === 0;
+  const unpassed = jobs.filter((job) => !PASSED.has(job.conclusion ?? ""));
+  const others = unpassed.filter((job) => job.id !== check);
+  return others.every(idle) && unpassed.some(idle) ? unpassed.map((job) => job.id) : [];
+};
+
 export type AfterReviews =
   | { readonly kind: "approved" }
   | { readonly kind: "moved" }

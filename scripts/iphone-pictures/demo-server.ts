@@ -135,6 +135,7 @@ export const startDemo = Effect.fn("startDemo")(
     yield* askForLogin(dbPath);
     yield* linear.bringOver(port);
     // First, so they stand below what the other pictures look for.
+    for (const kind of ["last-waiting", "last-passed", "last-missing"]) yield* ask(kind, kind);
     yield* start("demo-site", { kind: "ssh", project: garden }, "site-ssh");
     for (const kind of ["done", "going", "card"]) {
       yield* start("demo-paid", { kind, project: garden }, `paid-${kind}`);
@@ -172,6 +173,7 @@ export const startDemo = Effect.fn("startDemo")(
       "site",
       "paused",
       "prove",
+      "last/1/card",
       "spec",
       "login",
       "key",

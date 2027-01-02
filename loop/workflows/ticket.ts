@@ -51,6 +51,7 @@ import {
 } from "./lib/dispatcherActions.ts";
 import { takeBackUnowned } from "./lib/dispatcherQuestions.ts";
 import { experimentWorkflow } from "./lib/experiment.ts";
+import { FOLDS } from "./lib/folds.ts";
 import * as github from "./lib/github.ts";
 import * as keys from "./lib/keys.ts";
 import { loginWorkflow } from "./lib/loginUse.ts";
@@ -214,6 +215,7 @@ const cleanup = Effect.fn("cleanup")(function* (
   yield* messages.atEnd(end.id);
   yield* followsTicket(end.id).delete;
   yield* store.entry(keys.proofStarts(end.id), Schema.Array(Schema.String)).delete;
+  yield* store.entry(keys.lastChecksAsked(end.id), Schema.String).delete;
   yield* store.entry(keys.proofLooks(end.id), Schema.Record(Schema.String, Schema.Number)).delete;
   yield* proving.leaveTurns(end.id);
   const kept = worktreesOf(end.id);
@@ -731,6 +733,19 @@ export const ticket = workflow(
     ) {
       const group = words.round(round);
       const who = (reviewer: string) => reviewerWord.get(reviewer) ?? reviewer;
+      const last = p.last_checks;
+      // Whoever put it on: no push may start the costly checks, which run on a version about to merge.
+      if (last !== undefined) {
+        yield* step(
+          `${name}/label`,
+          {
+            returns: Schema.Void,
+            retry: { times: 3, schedule: Schedule.exponential("10 seconds") },
+            label: { title: "Taking the last checks' label off", group, ...kept },
+          },
+          github.takeLabelOff(p.github, p.repo, number, last.label),
+        );
+      }
       const fixed = yield* agent(name, {
         ...builderOf(p),
         workspace: { type: "worktree", baseRef: branch, startFromOrigin: true },
@@ -767,6 +782,9 @@ export const ticket = workflow(
     const stillRunning = (ci: Ci, round: number) =>
       stopWith(["CI didn't finish in time", ...(ci.waiting ?? [])].join(". "), `ci/${round}`);
     const always = p.pictures?.check?.name;
+    // The last checks hold up no round before their label: whoever started them sooner.
+    const early =
+      p.last_checks === undefined ? undefined : { check: p.last_checks.check, due: false };
     /** Reads CI on the PR's head once. `known` to have passed already, it says so no second time. */
     const readCi = (name: string, round: number, known = false, logsSoFar = false) =>
       step(
@@ -780,7 +798,12 @@ export const ticket = workflow(
             bookkeeping: (read) => read.state === "pending" || (known && read.state === "passing"),
           },
         },
-        github.ciOn(p.github, p.repo, number, { always, logsSoFar, conflicts: beside }),
+        github.ciOn(p.github, p.repo, number, {
+          always,
+          last: early,
+          logsSoFar,
+          conflicts: beside,
+        }),
       );
     /**
      * Polls CI on the PR's head, in steps `<name>/<poll>` after the last one in `at`, until it's no
@@ -902,6 +925,7 @@ export const ticket = workflow(
           why,
           change,
           note: words.mergeNote(change.points.length, ticketText.changes !== undefined),
+          lastChecks: p.last_checks !== undefined,
           links: [...proving.mergeLinks(proofs, head), ...checkLinks(head)],
           timeout: span(p.timeouts.question),
         },
@@ -1002,11 +1026,129 @@ export const ticket = workflow(
     // reviewed, gated or merged again, and what they last asked to change.
     const returned = new Set<string>();
     let wanted = "";
+    // What a round's last checks came to so far, which numbers their steps: they are looked at again
+    // before each merge question and each gate. `passed` is the head they passed on.
+    const lastAt = { round: 0, looks: 0, labels: 0, cards: 0, passed: "" };
+    /**
+     * Has the project's last checks run on `head`, which every reviewer approved and whose own tests
+     * passed: puts their label on once nothing runs there and their check isn't there yet, and looks
+     * for that check until it passed. Null once it did, else what the round does about the head.
+     */
+    const lastChecks = Effect.fn("lastChecks")(function* (
+      round: number,
+      head: string,
+      asks: { readonly label: string; readonly check: string },
+    ) {
+      const group = words.round(round);
+      const folds = FOLDS ? { section: words.LAST_CHECKS } : {};
+      if (lastAt.round !== round) Object.assign(lastAt, { round, looks: 0, labels: 0, cards: 0 });
+      const nth = (name: string, at: number) => `last/${round}/${name}${at === 1 ? "" : `/${at}`}`;
+      const passedBefore = lastAt.passed === head;
+      // Since the label went on, as costly checks can queue for hours.
+      let looks = 0;
+      let asked = false;
+      let cancelled = false;
+      for (;;) {
+        const known: boolean = cancelled;
+        const waits = (read: Ci) =>
+          read.head === head &&
+          (read.state === "pending" || (read.state === "passing" && read.last !== "passed"));
+        const look = `last/${round}/${++lastAt.looks}`;
+        const ci: Ci = yield* step(
+          look,
+          {
+            returns: Ci,
+            label: {
+              title: "Looking at the last checks",
+              group,
+              ...folds,
+              outcome: words.lastChecksOutcome(p.base),
+              bookkeeping: (read) =>
+                waits(read)
+                  ? known || read.last !== "cancelled"
+                  : passedBefore && read.head === head && read.state === "passing",
+            },
+          },
+          github.ciOn(p.github, p.repo, number, {
+            always,
+            last: { check: asks.check, due: true },
+            conflicts: true,
+          }),
+        );
+        looks++;
+        if (ci.state === "closed") return yield* stop(`${pr} was closed`);
+        if (ci.head !== head) return "moved" as const;
+        if (ci.state === "failing") return { failing: ci.failing, logs: ci.logs };
+        if (ci.state === "conflict") {
+          // The look read the PR before its checks: a push or retarget since isn't the builder's.
+          return (yield* recheck(`recheck/${look}`, round, head)) ?? ("conflict" as const);
+        }
+        if (!waits(ci)) {
+          lastAt.passed = head;
+          return null;
+        }
+        cancelled = ci.last === "cancelled";
+        // GitHub keeps one that was skipped on the head, so what a new label starts can't make up for it.
+        const skipped = ci.state === "passing" && ci.last === "skipped";
+        // While anything runs, that can be the checks' own run, whose last job has no check yet.
+        if (!asked && !skipped && ci.state === "passing") {
+          const name = nth("label", ++lastAt.labels);
+          yield* step(
+            name,
+            {
+              returns: Schema.Void,
+              retry: { times: 3, schedule: Schedule.exponential("10 seconds") },
+              label: {
+                title: "Asking GitHub for the last checks",
+                group,
+                ...folds,
+                outcome: () => "Asked GitHub for the last checks",
+              },
+            },
+            Effect.gen(function* () {
+              const now = yield* github.labelsOn(p.github, p.repo, number);
+              // The next look says what became of it.
+              if (now.state !== "open" || now.head !== head) return;
+              const begun = store.entry(keys.lastChecksAsked(run.id), Schema.String);
+              const on = now.labels.some((one) => one.toLowerCase() === asks.label.toLowerCase());
+              if (on) {
+                // This step's own, from a try that a restart cut off: its checks have been asked for.
+                if (Option.getOrNull(yield* begun.get) === name) return;
+                // Anyone else's, or an older version's: GitHub starts nothing for a label already on.
+                yield* github.takeLabelOff(p.github, p.repo, number, asks.label);
+              }
+              yield* begun.set(name);
+              yield* github.putLabelOn(p.github, p.repo, number, asks.label);
+            }),
+          );
+          asked = true;
+          looks = 0;
+        }
+        if (skipped || looks >= p.ci.polls) {
+          const card = nth("card", ++lastAt.cards);
+          const missing = words.lastChecksMissing(ci, asks);
+          const again = yield* cards.lastChecks(
+            card,
+            { ticket: facts.displayKey, ...missing, timeout: span(p.timeouts.question) },
+            { title: "Asks you whether to ask for the last checks again", group, ...folds },
+          );
+          if (!again) return yield* stopWith("the last checks didn't come through", card);
+          asked = false;
+          looks = 0;
+          continue;
+        }
+        yield* sleep(`${look}/wait`, span(p.ci.poll), {
+          label: { title: words.lastChecksWait(ci), group, ...folds, ...kept },
+        });
+      }
+    });
     /**
      * What came of `head`'s tests since they passed: null where they still do. A check can run
-     * again while a proof runs or a card is open, which takes hours or days.
+     * again while a proof runs or a card is open, which takes hours or days. A project's last checks
+     * are looked at with them, and have to stand as passed too.
      */
     const testsSince = Effect.fn(function* (round: number, head: string, looks: { last: number }) {
+      if (p.last_checks !== undefined) return yield* lastChecks(round, head, p.last_checks);
       if (!beside) return null;
       const ci = yield* ciOf(`ci/${round}`, round, looks, "again", head);
       if (ci.state === "closed") return yield* stop(`${pr} was closed`);
@@ -1095,6 +1237,7 @@ export const ticket = workflow(
                   base: p.base,
                   run: run.id,
                   method: p.merge_method,
+                  lastCheck: p.last_checks?.check,
                 },
                 said === undefined ? askGate : Effect.succeed(said),
                 (name) => warden.holdsOn(p.warden, name),
@@ -1109,7 +1252,7 @@ export const ticket = workflow(
             }),
           );
           // The next look finds it, and says what changed.
-          if (landed.outcome === "ticket") continue;
+          if (landed.outcome === "ticket" || landed.outcome === "last") continue;
           if (landed.outcome === "merged") return "merged" as const;
           if (landed.outcome === "moved") return "moved" as const;
           if (landed.outcome === "conflict") return "conflict" as const;
@@ -1273,6 +1416,30 @@ export const ticket = workflow(
       }
       return false;
     });
+    /** What the round does about a `head` that can't merge as it is after all. */
+    const sendOn = Effect.fn("sendOn")(function* (
+      came: "moved" | "conflict" | FailedChecks,
+      round: number,
+      head: string,
+    ) {
+      if (came === "moved") {
+        pending = "moved";
+        return;
+      }
+      last =
+        came === "conflict"
+          ? `${pr} conflicts with ${p.base}`
+          : `CI failed: ${came.failing.join("; ")}`;
+      yield* sendBack(
+        `fix/${round}`,
+        came === "conflict"
+          ? { kind: "conflict", base: p.base }
+          : { kind: "ci", failing: came.failing, logs: came.logs },
+        round,
+        head,
+      );
+      pending = "fix";
+    });
     /**
      * Sends a round's `findings` to the builder, with the `checks` that failed by then. What it says
      * it can't settle from its box goes to the owner, whose answer every later agent gets.
@@ -1355,7 +1522,11 @@ export const ticket = workflow(
             for (;;) {
               yield* Effect.sleep(span(p.ci.poll));
               const read = yield* Effect.option(
-                github.ciOn(p.github, p.repo, number, { always, conflicts: true }),
+                github.ciOn(p.github, p.repo, number, {
+                  always,
+                  last: early,
+                  conflicts: true,
+                }),
               );
               if (Option.isNone(read)) continue;
               if (read.value.head !== head) return null;
@@ -1723,6 +1894,19 @@ export const ticket = workflow(
           continue;
         }
       }
+      if (p.last_checks !== undefined) {
+        // Before the costly checks, which a head about to change has no use for.
+        if (yield* heldByMessages(`messages/${round}/last`, round, head, false)) continue;
+        if (yield* ticketChanged(`ticket/${round}/last`, round, { approved: false })) {
+          reviewAgain();
+          continue;
+        }
+        const came = yield* lastChecks(round, head, p.last_checks);
+        if (came !== null) {
+          yield* sendOn(came, round, head);
+          continue;
+        }
+      }
       const held = yield* screensSeen(round, head);
       if (held === "moved") {
         pending = "moved";
@@ -1738,10 +1922,7 @@ export const ticket = workflow(
           messages.leaveMerge(run.id),
         );
       }
-      if (landed === "moved") {
-        pending = "moved";
-        continue;
-      }
+      if (landed === "merged") break;
       if (landed === "changed") {
         reviewAgain();
         continue;
@@ -1750,24 +1931,7 @@ export const ticket = workflow(
         yield* sendBackForOwner(round, head, landed.sentBack);
         continue;
       }
-      if (typeof landed === "object") {
-        last = `CI failed: ${landed.failing.join("; ")}`;
-        yield* sendBack(
-          `fix/${round}`,
-          { kind: "ci", failing: landed.failing, logs: landed.logs },
-          round,
-          head,
-        );
-        pending = "fix";
-        continue;
-      }
-      if (landed === "conflict") {
-        last = `${pr} conflicts with ${p.base}`;
-        yield* sendBack(`fix/${round}`, { kind: "conflict", base: p.base }, round, head);
-        pending = "fix";
-        continue;
-      }
-      break;
+      yield* sendOn(landed, round, head);
     }
 
     // Moved once: a step run again after a crash finds the ticket already there.

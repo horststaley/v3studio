@@ -134,6 +134,10 @@ export const Ci = Schema.Struct({
   waiting: Schema.optional(Schema.Array(Schema.String)),
   /** GitHub hasn't worked out yet whether the PR conflicts with its base. */
   unsure: Schema.optional(Schema.Literal(true)),
+  /** Where the check that reports the project's last checks stands. Absent for a project without them. */
+  last: Schema.optional(
+    Schema.Literals(["absent", "running", "passed", "failed", "skipped", "cancelled"]),
+  ),
   /** Last, as a long result is shown cut. Absent unless checks failed, and from an older read. */
   logs: Schema.optional(Schema.Array(JobLog)),
   /**
@@ -155,6 +159,8 @@ export const Landed = Schema.Union([
   Schema.Struct({ outcome: Schema.Literal("conflict") }),
   /** The owner approved a newer text of the ticket since the reviews. */
   Schema.Struct({ outcome: Schema.Literal("ticket") }),
+  /** The project's last checks don't stand as passed any more, as when one ran again since. */
+  Schema.Struct({ outcome: Schema.Literal("last") }),
   /** GitHub refused while checks on the head, such as those leaving draft started, still run. */
   Schema.Struct({ outcome: Schema.Literal("checks"), why: Schema.String }),
   /** `gate` when it was the gate, asked again, that refused. */

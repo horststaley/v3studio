@@ -19,6 +19,7 @@ import {
   ticketValues,
 } from "./briefs.ts";
 import * as cards from "./cards.ts";
+import { FOLDS } from "./folds.ts";
 import * as github from "./github.ts";
 import * as keys from "./keys.ts";
 import * as proof from "./proof.ts";
@@ -56,18 +57,6 @@ const WATCH_BEFORE = "20 minutes";
  * it. One without them, as before its update, runs the proof all the same and shows less.
  */
 const SHOWS = typeof T3.link === "function";
-/**
- * Whether the server's labels take `section`, which folds a proof into one row: a label is checked
- * as its step is made, and this one never runs. Without it a proof's steps are rows of their own.
- */
-const FOLDS = (() => {
-  try {
-    const label = { section: { text: "A proof", stopped: "It stopped" } };
-    return Effect.isEffect(step("folds", { returns: Schema.Void, label }, Effect.void));
-  } catch {
-    return false;
-  }
-})();
 /** The link to a proof's page on Aristotle, on the run, its steps and the merge question. */
 const PAGE = "The run on Aristotle";
 /** Links the running step to the proof's page, if its address is known. */

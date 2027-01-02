@@ -7,7 +7,9 @@ import {
   ciOf,
   gateDescription,
   gateStatusProblem,
+  lastCheckOf,
   movesToStarted,
+  neverBegan,
   NO_PICTURES_LINE,
   NOT_LOOKED_LINE,
   notOurs,
@@ -182,6 +184,51 @@ describe("ciOf", () => {
       ciOf(A, [done("Lint", "success")], [{ context: "loop/gate", state: "pending" }]).state,
     ).toBe("passing");
     expect(ciOf(A, [], [{ context: "loop/gate", state: "success" }]).state).toBe("pending");
+  });
+});
+
+describe("lastCheckOf", () => {
+  const ran = (conclusion: string | null, name = "Last checks") => ({
+    name,
+    status: conclusion === null ? "in_progress" : "completed",
+    conclusion,
+  });
+  it("counts the project's own check alone, and every one of that name", () => {
+    const of = (...runs: Array<ReturnType<typeof ran>>) => lastCheckOf("Last checks", runs, []);
+    expect(of(ran("failure", "Test"), ran("success", "last checks"))).toBe("absent");
+    expect(of(ran("success"))).toBe("passed");
+    expect(of(ran("success"), ran(null))).toBe("running");
+    expect(of(ran("success"), ran("failure"))).toBe("failed");
+    expect(of(ran("success"), ran("cancelled"))).toBe("failed");
+  });
+  it("never takes a skipped one for a pass, as the warden's gate doesn't", () => {
+    const both = [ran("success"), ran("skipped")];
+    expect(lastCheckOf("Last checks", both, [])).toBe("skipped");
+    expect(lastCheckOf("Last checks", [ran("neutral")], [])).toBe("skipped");
+  });
+  it("reads one that another service reports as a commit status", () => {
+    const of = (state: string) => lastCheckOf("Farm", [], [{ context: "Farm", state }]);
+    expect(["pending", "success", "failure"].map(of)).toEqual(["running", "passed", "failed"]);
+  });
+});
+
+describe("neverBegan", () => {
+  const job = (id: number, conclusion: string, steps = 0) => ({
+    id,
+    conclusion,
+    steps: Array.from({ length: steps }, () => ({})),
+  });
+  it("faults no one for jobs cancelled before they did anything, nor for the one reporting them", () => {
+    expect(
+      neverBegan(9, [job(1, "success", 4), job(2, "cancelled"), job(9, "failure", 2)]),
+    ).toEqual([2, 9]);
+    expect(neverBegan(9, [job(1, "skipped"), job(9, "cancelled")])).toEqual([9]);
+  });
+  it("leaves the builder a job that failed, was cut off at work, or failed in reporting", () => {
+    for (const other of [job(3, "failure", 4), job(3, "cancelled", 4), job(3, "timed_out", 4)]) {
+      expect(neverBegan(9, [job(2, "cancelled"), other, job(9, "failure", 2)])).toEqual([]);
+    }
+    expect(neverBegan(9, [job(1, "success", 4), job(9, "failure", 2)])).toEqual([]);
   });
 });
 

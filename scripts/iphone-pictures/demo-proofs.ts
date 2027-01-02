@@ -1,5 +1,6 @@
 // Stand-ins for GitHub and for Aristotle's command, with a made-up repository and made-up
-// projects: enough for the page that picks an Aristotle project for each code folder.
+// projects: enough for the page that picks an Aristotle project for each code folder, and the label
+// and the check of a project's last checks.
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -21,6 +22,10 @@ const FILES = [
   "planner/src/season.rs",
   "web/index.ts",
 ];
+
+const LABELS = ["beds", "last-checks", "loop", "watering"];
+const CHECKS = ["Build", "Last checks", "Lint", "Test"];
+const named = (names: ReadonlyArray<string>) => names.map((name) => ({ name }));
 
 const project = (digit: string, name: string, day: string) => ({
   project_id: `${digit.repeat(8)}-0000-4000-8000-${digit.repeat(12)}`,
@@ -48,6 +53,10 @@ export const PROVED = {
 const answer = (url: string): readonly [status: number, body: object] => {
   if (url.endsWith("/access_tokens")) return [201, { token: "made-up" }];
   if (url.includes("/git/ref/heads/")) return [200, { object: { sha: HEAD } }];
+  if (url.includes("/labels?")) return [200, named(LABELS)];
+  if (url.includes("/pulls?")) return [200, [{ head: { sha: HEAD } }]];
+  if (url.includes("/check-runs?")) return [200, { check_runs: named(CHECKS) }];
+  if (url.includes("/status?")) return [200, { statuses: [] }];
   if (!url.includes("/git/trees/")) return [404, { message: "Not Found" }];
   const tree = FILES.map((path) => ({ path, mode: "100644", type: "blob", sha: HEAD }));
   return [200, { truncated: false, tree }];

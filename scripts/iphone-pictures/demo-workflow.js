@@ -1,5 +1,6 @@
 // The runs on the demo server, which loads this from its workflows folder and hands it these globals.
 /* global T3, Effect, Schema, SUMMARY_END, SUMMARY_START, cardPoints, dispatcherSteps, experimentBody, loopCards, loginBody, mergeNote, readSummary, siteCard */
+/* global lastWords */
 const { workflow, ask, sleep, step, subject, title, wait } = T3;
 
 const Demo = Schema.Struct({
@@ -45,6 +46,18 @@ const askMerge = (ticket, title, pull, { why = "", description = "", points = []
     timeout: "7 days",
   });
 
+/** A version that everyone approved, and the label on it for the last checks. */
+const askedLastChecks = Effect.gen(function* () {
+  yield* said("ci/1", 1, "CI passed");
+  yield* said("review/1", 1, "Both reviewers approved");
+  yield* did("last/1/label", {
+    title: "Asking GitHub for the last checks",
+    group: "Round 1",
+    section: lastWords.LAST_CHECKS,
+    outcome: () => "Asked GitHub for the last checks",
+  });
+});
+
 /** A description as the builder's brief asks for it. */
 const described = (changes, unsure) =>
   [
@@ -82,6 +95,7 @@ export const demo = workflow(
       proofPaused: "Proof paused",
       proofLate: "Proof still running",
       access: "Let a GitHub App in",
+      lastChecks: "Last checks missing",
     },
   },
   Effect.fn(function* ({ kind, project, ticket: known }) {
@@ -288,6 +302,43 @@ export const demo = workflow(
         },
         links: [{ label: "Open garden-loop on GitHub", url: "https://example.com/garden-loop" }],
       });
+    } else if (kind === "last-waiting") {
+      yield* ticket(project, "DEMO-34", "Test the pumps before the season");
+      yield* askedLastChecks;
+      yield* forever("last/1/2/wait", {
+        title: lastWords.lastChecksWait({ last: "running" }),
+        group: "Round 1",
+        section: lastWords.LAST_CHECKS,
+      });
+    } else if (kind === "last-passed") {
+      yield* ticket(project, "DEMO-35", "Draw the beds to scale");
+      yield* askedLastChecks;
+      yield* did("last/1/2", {
+        title: "Looking at the last checks",
+        group: "Round 1",
+        section: lastWords.LAST_CHECKS,
+        outcome: () => lastWords.lastChecksOutcome("main")({ state: "passing", last: "passed" }),
+      });
+      yield* forever("gate/1/1", { title: "Checking whether it may merge", group: "Round 1" });
+    } else if (kind === "last-missing") {
+      yield* ticket(project, "DEMO-36", "Count the seeds left");
+      yield* askedLastChecks;
+      yield* loopCards.lastChecks(
+        "last/1/card",
+        {
+          ticket: "DEMO-36",
+          ...lastWords.lastChecksMissing(
+            { state: "passing", last: "absent" },
+            { label: "last-checks", check: "Last checks" },
+          ),
+          timeout: "7 days",
+        },
+        {
+          title: "Asks you whether to ask for the last checks again",
+          group: "Round 1",
+          section: lastWords.LAST_CHECKS,
+        },
+      );
     } else if (kind === "advised") {
       yield* ticket(project, "DEMO-24", "Remind me to sow");
       yield* askMerge("DEMO-24", "Remind me to sow", 24);

@@ -48,7 +48,7 @@ import {
 import { loadDefinitions } from "../../../apps/server/src/workflows/WorkflowRuntime.ts";
 import * as keys from "../lib/keys.ts";
 import type { WakeEvent } from "../lib/wakes.ts";
-import { branchOf } from "../lib/decide.ts";
+import { type ActionsJob, branchOf } from "../lib/decide.ts";
 import * as Workflows from "../../../apps/server/src/workflows/Workflows.ts";
 import type { WorkflowRun } from "../../../apps/server/src/workflows/WorkflowStore.ts";
 
@@ -89,6 +89,8 @@ export interface PullState {
   base: string;
   /** Conflicts with its base, until the next push. */
   conflicted?: boolean;
+  /** A check that its base requires, which GitHub holds the merge for until it passed there. */
+  requires?: string;
   /** Its description. */
   body?: string;
   draft?: boolean;
@@ -188,6 +190,14 @@ export class GitHubState {
   failsFile: ((ref: string) => boolean) | undefined;
   /** Each workflow file's runs on GitHub Actions, newest first, and whether GitHub still starts it. */
   readonly workflows = new Map<string, { state: string; runs: Array<ActionsRun> }>();
+  /** The jobs of a run of GitHub Actions, for one that a job is looked up in. */
+  readonly jobs: Array<ReadonlyArray<ActionsJob>> = [];
+  /** The repository's labels. */
+  repoLabels: Array<string> = [];
+  /** Each label put on a PR or taken off it, in order; one already on, or not on, is none. */
+  readonly labelled: Array<string> = [];
+  /** What GitHub starts for a label put on a PR, before it answers. */
+  onLabel: ((pull: PullState, label: string) => unknown) | undefined;
 
   /** The builder's push: the PR's branch moves to `head`. */
   push(number: number, head: string) {
@@ -738,6 +748,13 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
         updated_at: new Date((run.changed ?? run.at) + 60_000).toISOString(),
         repository: { full_name: REPO },
       });
+      const looked = /^jobs\/(\d+)$/.exec(actions);
+      const inRun = state.jobs.findIndex((jobs) =>
+        jobs.some(({ id }) => id === Number(looked?.[1])),
+      );
+      if (looked !== null && inRun !== -1) return send(200, { run_id: 9000 + inRun });
+      const ofRun = state.jobs[Number(/^runs\/(\d+)\/jobs$/.exec(actions)?.[1]) - 9000];
+      if (ofRun !== undefined) return send(200, { total_count: ofRun.length, jobs: ofRun });
       const file = /^workflows\/([^/]+)(\/runs)?$/.exec(actions);
       const found = state.workflows.get(file?.[1] ?? "");
       if (found !== undefined) {
@@ -783,8 +800,9 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
     if (path === "/pulls" && request.method === "GET") {
       const page = Number(url.searchParams.get("page") ?? "1");
       // Newest first and 100 a page, as the client asks.
+      const from = url.searchParams.get("head");
       const listed = [...state.pulls.values()]
-        .filter((pull) => url.searchParams.get("head") === `${REPO.split("/")[0]}:${pull.headRef}`)
+        .filter((pull) => from === null || from === `${REPO.split("/")[0]}:${pull.headRef}`)
         .toSorted((a, b) => b.number - a.number)
         .slice((page - 1) * 100, page * 100);
       // A listed PR has no `merged`, only when it was.
@@ -806,6 +824,11 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
       if (pull === undefined) return send(404, { message: "Not Found" });
       const unknown = state.unknown.get(pull.number) ?? 0;
       if (unknown > 0) state.unknown.set(pull.number, unknown - 1);
+      const blocked =
+        pull.requires !== undefined &&
+        !(state.checks.get(pull.head) ?? []).some(
+          ({ name, conclusion }) => name === pull.requires && conclusion === "success",
+        );
       return send(200, {
         number: pull.number,
         node_id: `PR_${pull.number}`,
@@ -814,7 +837,14 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
         merged: pull.merged,
         merged_at: pull.merged ? "2026-12-16T00:00:00Z" : null,
         merge_commit_sha: pull.merged ? sha(`merged ${pull.head}`) : null,
-        mergeable_state: unknown > 0 ? "unknown" : pull.conflicted === true ? "dirty" : "clean",
+        mergeable_state:
+          unknown > 0
+            ? "unknown"
+            : pull.conflicted === true
+              ? "dirty"
+              : blocked
+                ? "blocked"
+                : "clean",
         body: pull.body ?? null,
         labels: (pull.labels ?? []).map((name) => ({ name })),
         html_url: `https://github.com/${REPO}/pull/${pull.number}`,
@@ -960,6 +990,33 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
         encoding: "base64",
         content: Buffer.from(file).toString("base64"),
       });
+    }
+    if (path === "/labels") {
+      const page = Number(url.searchParams.get("page") ?? "1");
+      return send(
+        200,
+        state.repoLabels.slice((page - 1) * 100, page * 100).map((name) => ({ name })),
+      );
+    }
+    match = /^\/issues\/(\d+)\/labels(?:\/(.+))?$/.exec(path);
+    if (match !== null) {
+      const pull = state.pulls.get(Number(match[1]));
+      if (pull === undefined) return send(404, { message: "Not Found" });
+      const on = pull.labels ?? [];
+      if (request.method === "DELETE") {
+        const label = decodeURIComponent(match[2]!);
+        if (!on.includes(label)) return send(404, { message: "Label does not exist" });
+        pull.labels = on.filter((one) => one !== label);
+        state.labelled.push(`off ${label}`);
+      } else {
+        for (const label of (JSON.parse(body) as { labels: Array<string> }).labels) {
+          if (on.includes(label)) continue;
+          pull.labels = [...(pull.labels ?? []), label];
+          state.labelled.push(`on ${label}`);
+          await state.onLabel?.(pull, label);
+        }
+      }
+      return send(200, []);
     }
     match = /^\/issues\/(\d+)\/comments$/.exec(path);
     if (match !== null) {
@@ -1127,7 +1184,7 @@ export const ENDED: ReadonlyArray<WorkflowRun["status"]> = [
   "paused",
 ];
 const QUESTION =
-  /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}(\/\d+)?|stuck\/\d+|unsettled\/\d+|blocked\/\d+|unchanged\/\d+|refused\/\d+\/\d+|(proof\/\d+|spec)\/(ask(\/\d+)?|lost|absent(\/\d+)?|late\/\d+|paused\/\d+|owner\/\d+|look(\/\d+)?(\/again\/\d+)?\/late))$/;
+  /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}(\/\d+)?|stuck\/\d+|unsettled\/\d+|blocked\/\d+|unchanged\/\d+|refused\/\d+\/\d+|last\/\d+\/card(\/\d+)?|(proof\/\d+|spec)\/(ask(\/\d+)?|lost|absent(\/\d+)?|late\/\d+|paused\/\d+|owner\/\d+|look(\/\d+)?(\/again\/\d+)?\/late))$/;
 
 let lifetimes = 0;
 

@@ -49,6 +49,9 @@ export const textDigest = (text: { readonly title: string; readonly body: string
 /** The ticket comments a run has posted, or is posting, by step. */
 export const commented = (runId: string) => `loop/commented/${runId}/`;
 
+/** The step that is putting the label for the last checks on, so one run again knows its own. */
+export const lastChecksAsked = (runId: string) => `loop/last-checks/${runId}/`;
+
 /** Marks a comment a step posted, so the step run again finds it and posts nothing. */
 export const commentMarker = (runId: string, step: string) => `<!-- loop ${runId} ${step} -->`;
 

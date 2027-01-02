@@ -745,6 +745,64 @@ describe("proving in the app", () => {
   });
 });
 
+describe("the last checks in the app", () => {
+  const named = (last_label?: string, last_check?: string) =>
+    savedAs((values) => ({ ...values, last_label, last_check }));
+
+  it.effect("are read for a run only where both parts are named", () =>
+    Effect.gen(function* () {
+      settingsWith({});
+      expect(yield* readProject(declared(), "example")).not.toHaveProperty("last_checks");
+      expect(yield* readProject(named("", " "), "example")).not.toHaveProperty("last_checks");
+      const { last_checks } = yield* readProject(named("last-checks", "Last checks"), "example");
+      expect(last_checks).toEqual({ label: "last-checks", check: "Last checks" });
+    }),
+  );
+
+  it("ask for the part that is missing", () => {
+    settingsWith({});
+    const problems = (label: string, check: string) => LOOP.check(named(label, check).now());
+    expect(problems("last-checks", "Last checks")).toEqual([]);
+    expect(problems("last-checks", "")).toMatchObject([{ entry: "example", field: "last_check" }]);
+    expect(problems("", "Last checks")).toMatchObject([{ entry: "example", field: "last_label" }]);
+  });
+
+  it.live("offer what GitHub has, the saved check too, and nothing when it doesn't answer", () =>
+    Effect.gen(function* () {
+      const github = yield* Effect.acquireRelease(Effect.promise(fakeGitHub), (made) =>
+        Effect.sync(made.close),
+      );
+      github.state.repoLabels = ["last-checks", "loop"];
+      const choices = (repo: string, config: object) => {
+        settingsWith({ repo }, {}, { github: config });
+        const values = {
+          shared: {},
+          entries: { example: { on: true, values: { repo, last_check: "Farm" } } },
+        };
+        return Effect.promise(async () => {
+          const shown = await LOOP.outside(values, {
+            stored: async () => [],
+            completed: async () => false,
+            thread: async () => undefined,
+          });
+          return shown.entries["example"]?.choices;
+        });
+      };
+      const offered = yield* choices(REPO, github.config);
+      expect(offered).toMatchObject({
+        last_label: [{ value: "last-checks" }, { value: "loop" }],
+        last_check: [{ value: "Farm", label: "Farm" }],
+      });
+      const unread = yield* choices("owner/elsewhere", {
+        ...github.config,
+        api: "http://127.0.0.1:9",
+      });
+      expect(unread).not.toHaveProperty("last_label");
+      expect(unread).not.toHaveProperty("last_check");
+    }),
+  );
+});
+
 describe("picking a code folder and its Aristotle project", () => {
   const picking = Effect.fn("picking")(function* (
     use: (
