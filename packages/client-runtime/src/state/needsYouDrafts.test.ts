@@ -35,11 +35,17 @@ describe("a started answer in Needs you", () => {
     });
     const items = Atom.make([{ key: rain }, { key: beds }]).pipe(Atom.keepAlive);
     const whole = Atom.make(true).pipe(Atom.keepAlive);
-    const draftAtom = createNeedsYouDrafts({ itemsAtom: items, listIsWhole: () => whole });
+    const { draftAtom, begunAtom, leaveAtom } = createNeedsYouDrafts({
+      itemsAtom: items,
+      listIsWhole: () => whole,
+    });
     const closeCard = registry.mount(draftAtom(rain));
     registry.set(draftAtom(rain), draft);
     return {
       read: (key: string) => registry.get(draftAtom(key)),
+      begun: (key: string) => registry.get(begunAtom(key)),
+      answered: (key: string) => registry.set(draftAtom(key), null),
+      leave: (key: string) => registry.set(leaveAtom, [key]),
       list: (keys: ReadonlyArray<string>) =>
         registry.set(
           items,
@@ -69,6 +75,27 @@ describe("a started answer in Needs you", () => {
     // A thread's item comes back under the same key when the thread asks something new.
     list([beds, rain]);
     expect(read(rain)).toBeNull();
+  });
+
+  it("is still there to read once its card went away without an answer from here", () => {
+    const { begun, closeCard, list, read } = drafts();
+    closeCard();
+    list([beds]);
+    expect([read(rain), begun(rain), begun(beds)]).toEqual([null, draft, null]);
+  });
+
+  it("is still there to read when its request was answered before its card went away", () => {
+    const { begun, leave, list, read } = drafts();
+    leave(rain);
+    list([beds]);
+    expect([read(rain), begun(rain)]).toEqual([null, draft]);
+  });
+
+  it("leaves nothing to read once it was sent, also when its card went away first", () => {
+    const { answered, begun, list } = drafts();
+    list([beds]);
+    answered(rain);
+    expect(begun(rain)).toBeNull();
   });
 
   it("stays when the list loses its question only because the connection did", () => {

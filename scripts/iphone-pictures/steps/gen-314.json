@@ -1,15 +1,5 @@
 [
   {
-    "name": "only-you",
-    "press": ["control:Needs you"],
-    "shows": "Only you can do"
-  },
-  {
-    "name": "only-you-card",
-    "press": ["control:Needs you", "Let the GitHub App garden-loop"],
-    "shows": "control:Stop waiting"
-  },
-  {
     "name": "skipped",
     "press": ["control:Needs you", "Merge DEMO-12", "control:Skip"],
     "shows": "control:Skip",
@@ -27,6 +17,17 @@
     "press": ["control:Needs you", "Merge DEMO-12", "control:Skip"],
     "shows": "Merge DEMO-12",
     "gone": "control:Merge it",
-    "on": ["duo-open-turned"]
+    "on": ["duo-open"]
+  },
+  {
+    "name": "only-you",
+    "press": ["control:Needs you"],
+    "shows": "Only you can do",
+    "on": ["duo-folded", "duo-open-turned", "pro-upright"]
+  },
+  {
+    "name": "only-you-card",
+    "press": ["control:Needs you", "Let the GitHub App garden-loop"],
+    "shows": "control:Stop waiting"
   }
 ]

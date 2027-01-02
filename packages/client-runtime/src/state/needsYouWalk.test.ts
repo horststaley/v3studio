@@ -39,13 +39,9 @@ function walking(...waiting: ReadonlyArray<NeedsYouItem>) {
   });
   const items = Atom.make<ReadonlyArray<NeedsYouItem>>(waiting).pipe(Atom.keepAlive);
   const whole = Atom.make(true).pipe(Atom.keepAlive);
-  const draftAtom = createNeedsYouDrafts({ itemsAtom: items, listIsWhole: () => whole });
-  const { walkAtom, wordsAtom } = createNeedsYouWalk({
-    itemsAtom: items,
-    listIsWhole: () => whole,
-    draftAtom,
-  });
-  const looks = [registry.mount(walkAtom), registry.mount(wordsAtom)];
+  const { draftAtom } = createNeedsYouDrafts({ itemsAtom: items, listIsWhole: () => whole });
+  const walkAtom = createNeedsYouWalk({ itemsAtom: items, listIsWhole: () => whole, draftAtom });
+  const look = registry.mount(walkAtom);
   const walk = () => registry.get(walkAtom)!;
   return {
     open: (at: NeedsYouItem) => registry.set(walkAtom, { type: "open", key: at.key }),
@@ -59,14 +55,13 @@ function walking(...waiting: ReadonlyArray<NeedsYouItem>) {
     written: (at: NeedsYouItem): NeedsYouDraft | null => registry.get(draftAtom(at.key)),
     /** Every page that shows the walk closes, as between a folded phone's two pages. */
     unmount: () => {
-      for (const look of looks) look();
+      look();
       for (const cleanUp of cleanUps.splice(0)) cleanUp();
     },
     walk,
-    words: () => registry.get(wordsAtom),
     opened: () => needsYouOpenKey(walk()),
     place: () => {
-      const { place, total } = needsYouPlace(walk(), registry.get(items));
+      const { place, total } = needsYouPlace(walk());
       return `${place} of ${total}`;
     },
     canSkip: () => needsYouCanSkip(walk(), registry.get(items)),
@@ -145,6 +140,20 @@ describe("going from one waiting card to the next", () => {
     expect([app.opened(), app.place()]).toEqual(["early", "3 of 3"]);
   });
 
+  it("takes new cards as they come, and still counts one that went away again", () => {
+    const app = walking(rain);
+    app.open(rain);
+    app.list(rain, frost);
+    app.list(rain, beds, frost);
+    app.list(rain, beds);
+    expect(app.place()).toBe("1 of 3");
+    app.list(rain, beds, frost);
+    app.skip();
+    expect([app.opened(), app.place()]).toEqual(["frost", "2 of 3"]);
+    app.skip();
+    expect([app.opened(), app.place()]).toEqual(["beds", "3 of 3"]);
+  });
+
   it("passes over a card that was answered elsewhere, without counting down", () => {
     const app = walking(rain, beds, frost);
     app.open(rain);
@@ -168,15 +177,11 @@ describe("going from one waiting card to the next", () => {
     app.open(rain);
     app.write(rain, "Wait for spring");
     app.list(beds);
-    expect([app.opened(), app.written(rain), app.words()]).toEqual([
-      "rain",
-      null,
-      "Wait for spring",
-    ]);
+    expect([app.opened(), app.written(rain)]).toEqual(["rain", null]);
     app.unmount();
-    expect([app.words(), needsYouUnderWay(app.walk())]).toEqual(["Wait for spring", true]);
+    expect([app.opened(), needsYouUnderWay(app.walk())]).toEqual(["rain", true]);
     app.skip();
-    expect([app.opened(), app.words()]).toEqual(["beds", ""]);
+    expect(app.opened()).toBe("beds");
   });
 
   it("stays on a card that the list lacks only because its server isn't connected", () => {

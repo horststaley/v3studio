@@ -24,22 +24,30 @@ import { useEffect, useEffectEvent } from "react";
 import { isElectron } from "~/env";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { isEditableFocused } from "../../lib/editableFocus";
-import { surfaceShortcutKey } from "../../lib/surfaceShortcutKey";
 import { cn } from "../../lib/utils";
 import { useEnvironments } from "../../state/environments";
-import { needsYou, needsYouDraftAtom, needsYouWalkAtom } from "../../state/needsYou";
+import {
+  needsYou,
+  needsYouBegunAtom,
+  needsYouDraftAtom,
+  needsYouWalkAtom,
+} from "../../state/needsYou";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
-import { Kbd } from "../ui/kbd";
 import { ScrollArea } from "../ui/scroll-area";
 import { SidebarInset } from "../ui/sidebar";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { Evidence } from "../workflows/WorkflowInbox";
 import { WorkflowAnswerDrafts, WorkflowQuestionCard } from "../workflows/WorkflowQuestionCard";
 import { NeedsYouList } from "./NeedsYouList";
-import { NeedsYouOpenCard } from "./NeedsYouOpenCard";
+import {
+  NeedsYouGone,
+  NeedsYouOpenCard,
+  NeedsYouSkip,
+  needsYouRests,
+  useNeedsYouStood,
+} from "./NeedsYouOpenCard";
 import { NeedsYouThreadCard } from "./NeedsYouThreadCard";
 import { useNeedsYouProjectTitle } from "./useNeedsYouProjectTitle";
 
@@ -161,27 +169,6 @@ function ThreadPane({
   );
 }
 
-/** S skips to the next card, where no field, menu or dialog takes the key. */
-function useSkipKey(skip: (() => void) | null) {
-  const skipFromKey = useEffectEvent((event: KeyboardEvent) => {
-    if (skip === null || event.defaultPrevented || event.isComposing || event.repeat) return;
-    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    if (surfaceShortcutKey(event) !== "s" || isEditableFocused(event.target)) return;
-    // An open dialog or menu keeps its keys, wherever the focus is.
-    if (document.querySelector(FLOATING) !== null) return;
-    event.preventDefault();
-    skip();
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- document keydown listener for the Skip key while the page is open
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => skipFromKey(event);
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, []);
-}
-const FLOATING =
-  '[data-open][data-slot$="popup"]:not([data-slot="toast-popup"], [data-slot="tooltip-popup"]), [data-context-menu="true"]';
-
 export function NeedsYouPage() {
   const gt = useGT();
   const navigate = useNavigate();
@@ -202,8 +189,12 @@ export function NeedsYouPage() {
     search.item === walkKey && !isNotified
       ? undefined
       : items.find((item) => item.key === search.item);
+  // A card opened from elsewhere, whose answer was begun here when it went away.
+  const begun = useAtomValue(needsYouBegunAtom(search.item ?? ""));
+  const held =
+    linked === undefined && search.item !== walkKey && begun !== null ? search.item : undefined;
   const first =
-    wide && linked === undefined && needsYouWalkOver(walk)
+    wide && linked === undefined && held === undefined && needsYouWalkOver(walk)
       ? needsYouFirst(items, walk)?.key
       : undefined;
   const begin = useEffectEvent((key: string) => step({ type: "open", key, byItself: true }));
@@ -216,18 +207,19 @@ export function NeedsYouPage() {
     search.item !== undefined &&
     search.item !== walkKey &&
     linked === undefined &&
+    held === undefined &&
     !isNotified &&
     walk !== null &&
     walk.cards.slice(0, walk.at).includes(search.item);
   const followed =
     behind || (linked === undefined && search.item !== undefined && search.item === walkKey);
   const walking =
-    linked !== undefined || (!wide && (walkKey === undefined || !followed))
+    linked !== undefined || held !== undefined || (!wide && (walkKey === undefined || !followed))
       ? null
       : first === undefined
         ? walk
         : needsYouWalkFrom(items, first, true, walk);
-  const openKey = linked?.key ?? needsYouOpenKey(walking);
+  const openKey = linked?.key ?? held ?? needsYouOpenKey(walking);
   const open = items.find((item) => item.key === openKey);
   const show = (key: string | undefined, replace = false) =>
     void navigate({ to: "/needs-you", search: key === undefined ? {} : { item: key }, replace });
@@ -238,7 +230,12 @@ export function NeedsYouPage() {
   });
   // Beside the list, a card that nobody picked gets into the address once it is past the first or begun.
   const catchUp =
-    behind || (wide && linked === undefined && search.item !== walkKey && needsYouUnderWay(walk));
+    behind ||
+    (wide &&
+      linked === undefined &&
+      held === undefined &&
+      search.item !== walkKey &&
+      needsYouUnderWay(walk));
   const catchUpAddress = useEffectEvent(() => show(walkKey, true));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the address follows a walk that went on with no press here: typing on its first card, or a card in the address that is gone
   useEffect(() => {
@@ -246,8 +243,8 @@ export function NeedsYouPage() {
   }, [catchUp]);
   const canSkip = walking !== null && needsYouCanSkip(walking, items);
   const skip = () => step({ type: "next" });
-  useSkipKey(canSkip ? skip : null);
-  const place = walking === null || openKey === undefined ? null : needsYouPlace(walking, items);
+  const stood = useNeedsYouStood(walking);
+  const place = walking === null || openKey === undefined ? null : needsYouPlace(walking);
   const listProps = {
     items,
     unlisted,
@@ -262,12 +259,18 @@ export function NeedsYouPage() {
       if (!followed) show(key);
     },
   };
+  /** Back to where the notification was pressed, unless the person has left the card meanwhile. */
+  const goBack = (key: string) => {
+    const goes = router.state.location.state.notifiedCard === key && router.history.canGoBack();
+    if (goes) router.history.back();
+    return goes;
+  };
   const answered = (item: NeedsYouItem) => {
     step({ type: "answered", item });
-    // Back to where the notification was pressed, unless the person has left the card meanwhile.
-    if (router.state.location.state.notifiedCard === item.key && router.history.canGoBack()) {
-      router.history.back();
-    }
+    goBack(item.key);
+  };
+  const leaveHeld = (key: string) => {
+    if (!goBack(key)) show(undefined, true);
   };
   const openThread = (environmentId: EnvironmentId, threadId: string) =>
     void navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
@@ -338,25 +341,24 @@ export function NeedsYouPage() {
                   )}
                   {canSkip ? (
                     <div className="ms-auto">
-                      <Button
-                        size="compact"
-                        variant="ghost"
-                        aria-keyshortcuts="S"
-                        // The second click of a double one would skip a card nobody has seen.
-                        onClick={(event) => (event.detail > 1 ? undefined : skip())}
-                      >
-                        <T context="button, goes to the next card">Skip</T>
-                        <Kbd aria-hidden>S</Kbd>
-                      </Button>
+                      <NeedsYouSkip resting={needsYouRests(walking, stood)} onSkip={skip} />
                     </div>
                   ) : null}
                 </div>
                 <ScrollArea key={openKey} className="min-h-0 flex-1">
                   <div className="max-w-[72ch] px-5 py-4">
-                    {walking === null ? (
+                    {held !== undefined ? (
+                      <NeedsYouGone itemKey={held} canSkip={false} onNext={() => leaveHeld(held)} />
+                    ) : walking === null ? (
                       card
                     ) : (
-                      <NeedsYouOpenCard walk={walking} item={open} canSkip={canSkip} onNext={skip}>
+                      <NeedsYouOpenCard
+                        walk={walking}
+                        item={open}
+                        stood={stood}
+                        canSkip={canSkip}
+                        onNext={skip}
+                      >
                         {card}
                       </NeedsYouOpenCard>
                     )}

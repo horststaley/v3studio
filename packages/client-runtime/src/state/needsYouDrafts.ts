@@ -15,12 +15,17 @@ export type NeedsYouDraft =
       readonly answers: Readonly<Record<string, PendingUserInputDraftAnswer>>;
     };
 
-type NeedsYouDrafts = ReadonlyMap<string, NeedsYouDraft>;
+interface Kept {
+  readonly draft: NeedsYouDraft;
+  /** Its card stopped waiting with no answer from here: kept only to show what was written. */
+  readonly left: boolean;
+}
+type NeedsYouDrafts = ReadonlyMap<string, Kept>;
 
 function withDraft(drafts: NeedsYouDrafts, itemKey: string, draft: NeedsYouDraft | null) {
   const next = new Map(drafts);
   if (draft === null) next.delete(itemKey);
-  else next.set(itemKey, draft);
+  else next.set(itemKey, { draft, left: false });
   return next;
 }
 
@@ -40,32 +45,50 @@ export function createNeedsYouDrafts(input: {
     Atom.keepAlive,
     Atom.withLabel("needs-you:drafts"),
   );
+  /** Ends the drafts of these items, which were answered or withdrawn somewhere else. */
+  const leaveAtom = Atom.writable(
+    () => null,
+    (ctx, itemKeys: ReadonlyArray<string>) => {
+      const next = new Map(ctx.get(draftsAtom));
+      for (const key of itemKeys) {
+        const kept = next.get(key);
+        if (kept !== undefined) next.set(key, { ...kept, left: true });
+      }
+      ctx.set(draftsAtom, next);
+    },
+  );
   const answeredAtom = Atom.make((get) => {
-    const drafts = get(draftsAtom);
-    if (drafts.size === 0) return [];
+    const drafts = [...get(draftsAtom)].filter(([, { left }]) => !left);
+    if (drafts.length === 0) return [];
     const waiting = new Set(get(input.itemsAtom).map((item) => item.key));
-    return [...drafts.keys()].filter((key) => !waiting.has(key) && get(input.listIsWhole(key)));
+    return drafts
+      .map(([key]) => key)
+      .filter((key) => !waiting.has(key) && get(input.listIsWhole(key)));
   });
   const dropAnsweredAtom = Atom.make((get) => {
     get.subscribe(answeredAtom, (answered) => {
-      if (answered.length === 0) return;
-      const drafts = get.once(draftsAtom);
-      get.set(
-        draftsAtom,
-        answered.reduce((left, key) => withDraft(left, key, null), drafts),
-      );
+      if (answered.length > 0) get.set(leaveAtom, answered);
     });
   }).pipe(Atom.keepAlive, Atom.withLabel("needs-you:drop-answered-drafts"));
-  return Atom.family((itemKey: string) =>
+  const draftAtom = Atom.family((itemKey: string) =>
     Atom.writable(
       (get): NeedsYouDraft | null => {
         get(dropAnsweredAtom);
-        return get(draftsAtom).get(itemKey) ?? null;
+        const kept = get(draftsAtom).get(itemKey);
+        return kept === undefined || kept.left ? null : kept.draft;
       },
       (ctx, draft: NeedsYouDraft | null) =>
         ctx.set(draftsAtom, withDraft(ctx.get(draftsAtom), itemKey, draft)),
     ),
   );
+  /** The answer begun on an item, also once the item no longer waits: null once one was sent. */
+  const begunAtom = Atom.family((itemKey: string) =>
+    Atom.make((get): NeedsYouDraft | null => {
+      get(dropAnsweredAtom);
+      return get(draftsAtom).get(itemKey)?.draft ?? null;
+    }),
+  );
+  return { draftAtom, begunAtom, leaveAtom };
 }
 
 /** Whether a thread's draft is for a request that is no longer pending. */
@@ -80,11 +103,13 @@ export const draftIsResolved = (
  */
 export const dropResolvedDrafts = (
   registry: AtomRegistry.AtomRegistry,
-  draftAtom: ReturnType<typeof createNeedsYouDrafts>,
+  drafts: Pick<ReturnType<typeof createNeedsYouDrafts>, "draftAtom" | "leaveAtom">,
 ) =>
   onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds }) => {
-    const draft = draftAtom(needsYouThreadKey(environmentId, threadId));
-    if (draftIsResolved(registry.get(draft), pendingRequestIds)) registry.set(draft, null);
+    const key = needsYouThreadKey(environmentId, threadId);
+    if (draftIsResolved(registry.get(drafts.draftAtom(key)), pendingRequestIds)) {
+      registry.set(drafts.leaveAtom, [key]);
+    }
   });
 
 /** The draft left once a request's answer is taken: the thread's next question can have one by then. */

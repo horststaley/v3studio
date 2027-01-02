@@ -19,13 +19,14 @@ export const needsYou = createNeedsYouAtoms({
   shellStatusAtom: environmentShell.statusAtom,
 });
 
-export const needsYouDraftAtom = createNeedsYouDrafts({
+const drafts = createNeedsYouDrafts({
   itemsAtom: needsYou.itemsAtom,
   listIsWhole: needsYou.listIsWholeAtom,
 });
-dropResolvedDrafts(appAtomRegistry, needsYouDraftAtom);
+export const { draftAtom: needsYouDraftAtom, begunAtom: needsYouBegunAtom } = drafts;
+dropResolvedDrafts(appAtomRegistry, drafts);
 
-export const { walkAtom: needsYouWalkAtom, wordsAtom: needsYouWordsAtom } = createNeedsYouWalk({
+export const needsYouWalkAtom = createNeedsYouWalk({
   itemsAtom: needsYou.itemsAtom,
   listIsWhole: needsYou.listIsWholeAtom,
   draftAtom: needsYouDraftAtom,

@@ -20,7 +20,10 @@ export interface Demo {
   readonly address: string;
   /** A new one-time code; its failure never says what the command printed. */
   readonly pairingCode: Effect.Effect<string, ScenarioError>;
-  /** Asks the question that the walk answers; each key asks it once. */
+  /**
+   * Asks the question that the walk answers; each key asks it once. It takes back one that still waits,
+   * as after a missed step: with two, the next card after the one would be the other.
+   */
   readonly askMerge: (
     key: string,
   ) => Effect.Effect<unknown, ScenarioError, ChildProcessSpawner.ChildProcessSpawner>;
@@ -153,24 +156,31 @@ export const startDemo = Effect.fn("startDemo")(
       "advised",
       "The reminder names no plant, so a bed with three kinds gets the same line three times.",
     ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
-    for (const name of ["late", "paused", "prove", "spec", "login", "key", "setup"]) {
+    // The walk asks DEMO-12 again after each answer: below all of these, a Duo's list has no room for it.
+    for (const name of [
+      "design",
+      "naming",
+      "frost",
+      "advised",
+      "late",
+      "paused",
+      "prove",
+      "spec",
+      "login",
+      "key",
+      "setup",
+    ]) {
       yield* askedLast(dbPath, name).pipe(
         Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }),
       );
     }
 
-    return {
-      address: `127.0.0.1:${port}`,
-      pairingCode: Effect.tryPromise({
-        try: () => issuePairingCredential(baseDir),
-        // Not the cause, which may hold the code.
-        catch: () => new ScenarioError({ message: "The demo server gave no pairing code." }),
-      }),
-      askMerge: (key) => ask("merge", key),
-      withdrawAll: run("node", cli("workflow", "questions", "--json", "--base-dir", baseDir)).pipe(
+    const withdraw = (which: (name: string) => boolean) =>
+      run("node", cli("workflow", "questions", "--json", "--base-dir", baseDir)).pipe(
         Effect.flatMap(({ stdout }) => decodeQuestions(stdout)),
-        Effect.flatMap(
+        Effect.flatMap((waiting) =>
           Effect.forEach(
+            waiting.filter(({ name }) => which(name)),
             ({ runId, name }) =>
               run(
                 "node",
@@ -180,7 +190,18 @@ export const startDemo = Effect.fn("startDemo")(
           ),
         ),
         Effect.mapError((error) => new ScenarioError({ message: String(error) })),
-      ),
+      );
+
+    return {
+      address: `127.0.0.1:${port}`,
+      pairingCode: Effect.tryPromise({
+        try: () => issuePairingCredential(baseDir),
+        // Not the cause, which may hold the code.
+        catch: () => new ScenarioError({ message: "The demo server gave no pairing code." }),
+      }),
+      askMerge: (key) =>
+        withdraw((name) => name === "merge").pipe(Effect.andThen(ask("merge", key))),
+      withdrawAll: withdraw(() => true),
       refillLogins: loginStore.refill,
     } satisfies Demo;
   },

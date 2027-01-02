@@ -1,4 +1,5 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
+import { draftWords } from "@t3tools/client-runtime/state/needs-you-drafts";
 import {
   NEEDS_YOU_REST_MS,
   needsYouCanSkip,
@@ -13,7 +14,7 @@ import { AccessibilityInfo, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { cn } from "../../lib/cn";
-import { needsYou, needsYouWalkAtom, needsYouWordsAtom } from "../../state/needs-you";
+import { needsYou, needsYouBegunAtom, needsYouWalkAtom } from "../../state/needs-you";
 import { NeedsYouCard, useNeedsYouTitle } from "./NeedsYouCard";
 
 /** Whether `opening` has stood for as long as a card that opened by itself takes no press. */
@@ -35,7 +36,7 @@ export function useNeedsYouWalkCard(walk: NeedsYouWalk | null) {
   const key = needsYouOpenKey(walk);
   const stood = useStood(walk === null || key === undefined ? null : `${walk.at} ${key}`);
   if (walk === null || key === undefined) return null;
-  const { place, total } = needsYouPlace(walk, items);
+  const { place, total } = needsYouPlace(walk);
   return {
     key,
     walk,
@@ -49,16 +50,30 @@ export function useNeedsYouWalkCard(walk: NeedsYouWalk | null) {
   };
 }
 
+/** What had been typed on a card that no longer waits. */
+export function NeedsYouWritten({ itemKey }: { readonly itemKey: string }) {
+  const words = draftWords(useAtomValue(needsYouBegunAtom(itemKey)));
+  return words === "" ? null : (
+    <View className="gap-1 px-8">
+      <Text className="text-xs text-foreground-muted">
+        <T>What you had written:</T>
+      </Text>
+      <Text selectable className="text-sm text-foreground">
+        {words}
+      </Text>
+    </View>
+  );
+}
+
 /** The open card of a walk from one waiting card to the next. */
 export function NeedsYouWalkCard(props: {
   readonly open: NonNullable<ReturnType<typeof useNeedsYouWalkCard>>;
   /** Not under another page or tab, where a second card of the same walk can be. */
   readonly shown: boolean;
 }) {
-  const { item, walk, canSkip, resting, stood } = props.open;
+  const { item, key, walk, canSkip, resting, stood } = props.open;
   const gt = useGT();
   const [, step] = useAtom(needsYouWalkAtom);
-  const words = useAtomValue(needsYouWordsAtom);
   const title = useNeedsYouTitle(item);
   const passed =
     walk.passed === null || !stood
@@ -88,16 +103,7 @@ export function NeedsYouWalkCard(props: {
           actionLabel={canSkip ? gt`Next card` : gt`Done`}
           onAction={() => step({ type: "next" })}
         />
-        {words === "" ? null : (
-          <View className="gap-1 px-8">
-            <Text className="text-xs text-foreground-muted">
-              <T>What you had written:</T>
-            </Text>
-            <Text selectable className="text-sm text-foreground">
-              {words}
-            </Text>
-          </View>
-        )}
+        <NeedsYouWritten itemKey={key} />
       </View>
     );
   }

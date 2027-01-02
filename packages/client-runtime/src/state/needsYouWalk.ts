@@ -1,8 +1,7 @@
-import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 
 import { needsYouInOrder, type NeedsYouItem } from "./needsYou.ts";
-import { answerStarted, draftWords, type NeedsYouDraft } from "./needsYouDrafts.ts";
+import { answerStarted, type NeedsYouDraft } from "./needsYouDrafts.ts";
 
 /** How long a card that opened by itself takes no press, so a double tap can't answer it too. */
 export const NEEDS_YOU_REST_MS = 500;
@@ -76,32 +75,35 @@ export function needsYouWalkFrom(
   };
 }
 
-/** The cards that wait and aren't in the walk yet: new ones, and a thread that asks again. */
-const joining = (walk: NeedsYouWalk, items: ReadonlyArray<NeedsYouItem>) =>
-  needsYouInOrder(items).filter((item) =>
-    item.key in walk.answered ? !isAnswered(walk, item) : !walk.cards.includes(item.key),
-  );
+/** The walk with the cards at its end that wait and aren't in it yet: new ones, and a thread that asks again. */
+function joined(walk: NeedsYouWalk, items: ReadonlyArray<NeedsYouItem>): NeedsYouWalk {
+  const joining = needsYouInOrder(items)
+    .filter((item) =>
+      item.key in walk.answered ? !isAnswered(walk, item) : !walk.cards.includes(item.key),
+    )
+    .map((item) => item.key);
+  if (joining.length === 0) return walk;
+  return {
+    ...walk,
+    cards: [...walk.cards, ...joining],
+    answered: Object.fromEntries(
+      Object.entries(walk.answered).filter(([key]) => !joining.includes(key)),
+    ),
+  };
+}
 
 /** The next card that still waits, new ones last; past the end when there is none. */
 function nextCard(
-  walk: NeedsYouWalk,
+  before: NeedsYouWalk,
   items: ReadonlyArray<NeedsYouItem>,
   passed: string | null = null,
 ): NeedsYouWalk {
-  const joined = joining(walk, items).map((item) => item.key);
-  const cards = [...walk.cards, ...joined];
-  const answered = Object.fromEntries(
-    Object.entries(walk.answered).filter(([key]) => !joined.includes(key)),
-  );
-  const waiting = new Set(
-    items.filter((item) => answered[item.key] !== item.since).map((item) => item.key),
-  );
-  const next = cards.findIndex((key, index) => index > walk.at && waiting.has(key));
+  const walk = joined(before, items);
+  const waiting = new Set(items.filter((item) => !isAnswered(walk, item)).map((item) => item.key));
+  const next = walk.cards.findIndex((key, index) => index > walk.at && waiting.has(key));
   return {
     ...walk,
-    cards,
-    answered,
-    at: next === -1 ? cards.length : next,
+    at: next === -1 ? walk.cards.length : next,
     byItself: true,
     started: false,
     passed,
@@ -127,15 +129,10 @@ export interface NeedsYouPlace {
   readonly total: number;
 }
 
-export function needsYouPlace(
-  walk: NeedsYouWalk,
-  items: ReadonlyArray<NeedsYouItem>,
-): NeedsYouPlace {
-  return {
-    place: walk.at < walk.waited ? ((walk.first + walk.at) % walk.waited) + 1 : walk.at + 1,
-    total: walk.cards.length + joining(walk, items).length,
-  };
-}
+export const needsYouPlace = (walk: NeedsYouWalk): NeedsYouPlace => ({
+  place: walk.at < walk.waited ? ((walk.first + walk.at) % walk.waited) + 1 : walk.at + 1,
+  total: walk.cards.length,
+});
 
 /** Whether another card waits that Skip could go to, in this walk or the next. */
 export const needsYouCanSkip = (walk: NeedsYouWalk, items: ReadonlyArray<NeedsYouItem>) =>
@@ -179,6 +176,11 @@ export function createNeedsYouWalk(input: {
     return isStarted(items, key, get) ? "started" : "waiting";
   });
   const followAtom = Atom.make((get) => {
+    // At once, so the total counts a card that goes away again, and the cards stand as they came.
+    get.subscribe(input.itemsAtom, (items) => {
+      const walk = get.once(stateAtom);
+      if (walk !== null && !needsYouWalkOver(walk)) get.set(stateAtom, joined(walk, items));
+    });
     get.subscribe(openCardAtom, (card) => {
       const walk = get.once(stateAtom);
       const key = needsYouOpenKey(walk);
@@ -194,14 +196,7 @@ export function createNeedsYouWalk(input: {
       });
     });
   }).pipe(Atom.keepAlive, Atom.withLabel("needs-you:walk-follow"));
-  // A draft is dropped once its card stops waiting, and its words stay in sight until the person goes on.
-  const writtenAtom = Atom.make((get) => {
-    const key = get(openKeyAtom);
-    const draft = key === undefined ? null : get(input.draftAtom(key));
-    const before = Option.getOrNull(get.self<{ key: string | undefined; words: string }>());
-    return draft === null && before?.key === key ? before : { key, words: draftWords(draft) };
-  }).pipe(Atom.keepAlive, Atom.withLabel("needs-you:walk-written"));
-  const walkAtom = Atom.writable(
+  return Atom.writable(
     (get): NeedsYouWalk | null => {
       get(followAtom);
       return get(stateAtom);
@@ -225,9 +220,4 @@ export function createNeedsYouWalk(input: {
       );
     },
   ).pipe(Atom.withLabel("needs-you:walk"));
-  return {
-    walkAtom,
-    /** What has been typed on the open card, also once it no longer waits. */
-    wordsAtom: Atom.make((get) => get(writtenAtom)?.words ?? ""),
-  };
 }

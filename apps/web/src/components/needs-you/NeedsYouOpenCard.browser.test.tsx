@@ -6,15 +6,21 @@ import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
 import { serverEnvironment } from "../../state/server";
 import { WorkflowQuestionCard } from "../workflows/WorkflowQuestionCard";
-import { NeedsYouOpenCard } from "./NeedsYouOpenCard";
+import {
+  NeedsYouOpenCard,
+  NeedsYouSkip,
+  needsYouRests,
+  useNeedsYouStood,
+} from "./NeedsYouOpenCard";
 
 const garden = EnvironmentId.make("garden");
-const items = ["Show the rain?", "Name the beds?"].map((title, minute) =>
+const items = ["Show the rain?", "Name the beds?", "Cover the frost?"].map((title, minute) =>
   needsYouQuestionItem(garden, {
     runId: title,
     name: "ask",
@@ -29,7 +35,7 @@ const items = ["Show the rain?", "Name the beds?"].map((title, minute) =>
 async function openFirst(refuses = false) {
   await using stack = new AsyncDisposableStack();
   const registry = AtomRegistry.make();
-  const { walkAtom } = createNeedsYouWalk({
+  const walkAtom = createNeedsYouWalk({
     itemsAtom: Atom.make(items),
     listIsWhole: () => Atom.make(true),
     draftAtom: () => Atom.make(null),
@@ -47,8 +53,11 @@ async function openFirst(refuses = false) {
   function OpenCard() {
     const [walk, step] = useAtom(walkAtom);
     const item = items.find((each) => each.key === needsYouOpenKey(walk));
+    const stood = useNeedsYouStood(walk);
+    const skip = () => step({ type: "next" });
     return walk === null || item === undefined ? null : (
-      <NeedsYouOpenCard walk={walk} item={item} canSkip onNext={() => step({ type: "next" })}>
+      <NeedsYouOpenCard walk={walk} item={item} stood={stood} canSkip onNext={skip}>
+        <NeedsYouSkip resting={needsYouRests(walk, stood)} onSkip={skip} />
         <WorkflowQuestionCard
           key={item.key}
           environmentId={garden}
@@ -83,6 +92,18 @@ describe("NeedsYouOpenCard", () => {
     expect(app.answer).toHaveBeenCalledOnce();
     await yes.click();
     expect(app.answer).toHaveBeenCalledTimes(2);
+  });
+
+  it("skips one card with S pressed twice, until the next card's buttons work", async () => {
+    await using app = await openFirst();
+    await userEvent.keyboard("ss");
+    await expect
+      .element(app.screen.getByRole("status"))
+      .toHaveTextContent("Name the beds? The buttons work now.");
+    await userEvent.keyboard("s");
+    await expect
+      .element(app.screen.getByRole("heading", { name: "Cover the frost?" }))
+      .toBeVisible();
   });
 
   it("stays on a card whose answer the server refuses", async () => {

@@ -24,7 +24,7 @@ import { serverEnvironment } from "../../state/server";
 import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { NeedsYouCard } from "./NeedsYouCard";
-import { NeedsYouWalkCard, useNeedsYouWalkCard } from "./NeedsYouWalkCard";
+import { NeedsYouWalkCard, NeedsYouWritten, useNeedsYouWalkCard } from "./NeedsYouWalkCard";
 
 export type NeedsYouItemParams = {
   /** The item's key, as the Needs you list names it, or a question's asking ID from a push. */
@@ -157,6 +157,9 @@ function ItemScreen({ route }: StaticScreenProps<NeedsYouItemParams>) {
   const looking = lookupFor !== null && lookup?.for !== lookupFor;
   const item =
     listed ?? (lookup !== null && lookup.for === lookupFor ? lookup.item : null) ?? undefined;
+  // A push names a question by its asking ID, and what was typed on it is kept by its key.
+  const [itemKey, setItemKey] = useState(route.params.item);
+  if (item !== undefined && item.key !== itemKey) setItemKey(item.key);
   const waiting = useAtomValue(needsYou.countAtom);
   // Hidden from navigation, the list has no tab to open.
   const hasList = useEnabledNavigationTabs().includes("needsYou");
@@ -191,6 +194,7 @@ function ItemScreen({ route }: StaticScreenProps<NeedsYouItemParams>) {
             actionLabel={waiting > 0 && hasList ? gt`See what still waits` : undefined}
             onAction={() => selectTab("needsYou")}
           />
+          <NeedsYouWritten itemKey={itemKey} />
         </ScreenNotice>
       ) : (
         <KeyboardScrollView
