@@ -720,7 +720,12 @@ it.effect("the Studio chat is listed, takes only its owner's words and stays in 
       attachments: ReadonlyArray<ChatAttachment>,
       by: Pick<
         Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
-        "fromSignedInApp" | "createdBy" | "scheduledTaskId"
+        | "fromSignedInApp"
+        | "createdBy"
+        | "scheduledTaskId"
+        | "notification"
+        | "delegatedCompletion"
+        | "idleCompaction"
       > = { fromSignedInApp: true, createdBy: "user" },
     ) =>
       orchestrator.dispatch({
@@ -734,12 +739,32 @@ it.effect("the Studio chat is listed, takes only its owner's words and stays in 
         creationSource: "web",
         ...by,
       });
-    // A command-line token or a client that may not change settings, a schedule, and an agent.
+    // A command-line token or a client that may not change settings, a schedule, an agent, and a
+    // notice of the server's, which can quote another.
     for (const [id, by] of [
       ["client", { createdBy: "user" }],
       ["schedule", { createdBy: "user", scheduledTaskId: ScheduledTaskId.make("nightly") }],
       ["system", { createdBy: "system", scheduledTaskId: ScheduledTaskId.make("nightly") }],
       ["agent", { createdBy: "agent" }],
+      [
+        "notice",
+        {
+          createdBy: "agent",
+          notification: { source: { kind: "system" }, outcome: "unknown", summary: "A notice" },
+        },
+      ],
+      [
+        "task",
+        {
+          createdBy: "agent",
+          delegatedCompletion: {
+            parentRunId: RunId.make("run:studio"),
+            generation: 1,
+            taskIds: [NodeId.make("task:studio")],
+          },
+        },
+      ],
+      ["claimed", { createdBy: "user", idleCompaction: "onReturn" }],
     ] as const) {
       const error = yield* Effect.flip(send(`message:studio-${id}`, [], by));
       assert.include(String((error as { readonly cause?: unknown }).cause), "only an app you");

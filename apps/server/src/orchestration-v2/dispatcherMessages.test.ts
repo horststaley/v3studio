@@ -33,6 +33,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { ownerTurnOf } from "../workflows/http.ts";
 import { KeyValues, layerKeyValues } from "../workflows/stepServices.ts";
 import * as WorkflowSettings from "../workflows/WorkflowSettings.ts";
+import { isNotForStudio } from "./dispatcherMessages.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
@@ -309,6 +310,35 @@ describe("a message in a dispatcher's chat", () => {
       expect((yield* chat()).runs).toHaveLength(1);
     }).pipe(Effect.provide(layer)),
   );
+
+  it("lets into the Studio chat its owner, its workflow, and what goes on with its own work", () => {
+    const runId = RunId.make("run-studio");
+    const server = { createdBy: "agent", creationSource: "server" } as const;
+    const notification = {
+      source: { kind: "system" },
+      outcome: "updated",
+      summary: "Done",
+    } as const;
+    for (const message of [
+      { createdBy: "user", fromSignedInApp: true },
+      { createdBy: "system", creationSource: "server" },
+      { ...server, idleCompaction: "onReturn" },
+      { ...server, restartContinuationOfRunId: runId, notification },
+      { ...server, usageLimitContinuationOfRunId: runId },
+      { ...server, steerFollowUpOfRunId: runId },
+      { createdBy: "agent", creationSource: "provider", notification },
+    ] as const) {
+      expect(isNotForStudio(message)).toBe(false);
+    }
+    for (const message of [
+      { ...server, notification },
+      { ...server, delegatedCompletion: { parentRunId: runId, generation: 1, taskIds: [] } },
+      { createdBy: "user", creationSource: "provider", notification },
+      { createdBy: "user", steerFollowUpOfRunId: runId },
+    ] as const) {
+      expect(isNotForStudio(message)).toBe(true);
+    }
+  });
 
   it.effect("is no part of the history a new session of the dispatcher is given", () =>
     Effect.gen(function* () {

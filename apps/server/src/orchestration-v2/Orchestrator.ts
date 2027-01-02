@@ -20519,7 +20519,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 text: guestSend.text,
                 context: { version: 1 as const, records: [], guest: guestSend.guest },
               };
-        yield* refuseOthersToStudio(command, thread, DispatcherMessages.isFromAnother(dispatched));
+        yield* refuseOthersToStudio(command, thread, DispatcherMessages.isNotForStudio(dispatched));
         if (DispatcherMessages.waitsForWake(thread, dispatched)) {
           waiting = yield* keepForDispatcher(dispatched, thread, events);
           break;
@@ -21581,6 +21581,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (senderThreadId === undefined || senderThreadId === threadId) continue;
       const sender = yield* projectionStore.getThreadShell(senderThreadId);
       if (sender === null || sender.archivedAt !== null) continue;
+      // It steers no thread, and would refuse the notice.
+      if (sender.workflowRun?.role === "studio") continue;
       const key = `${threadId}:${message.id}`;
       yield* dispatchWithReceipt({
         type: "message.dispatch",
