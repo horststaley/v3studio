@@ -13,7 +13,7 @@ import { startLogins } from "./demo-logins.ts";
 import { adviseOn, askedLast, encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
 import { giveChat, startWork } from "./demo-dispatcher.ts";
 import { lengthenChats } from "./demo-long-chats.ts";
-import { addSeedOrder, addThread, askForLogin } from "./demo-secret.ts";
+import { addLoginThreads, addSeedOrder, addThread, askForLogin, askToSave } from "./demo-secret.ts";
 import { waterTicket } from "./demo-tickets.ts";
 
 export interface Demo {
@@ -117,6 +117,7 @@ export const startDemo = Effect.fn("startDemo")(
       // Below the seed order, which an open Duo's list has no room for further down.
       minutes: 1510,
     });
+    yield* addLoginThreads(dbPath, garden);
     yield* lengthenChats(dbPath);
     yield* serve;
     yield* askForLogin(dbPath);
@@ -154,6 +155,7 @@ export const startDemo = Effect.fn("startDemo")(
         Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }),
       );
     }
+    yield* askToSave(dbPath);
 
     return {
       address: `127.0.0.1:${port}`,
