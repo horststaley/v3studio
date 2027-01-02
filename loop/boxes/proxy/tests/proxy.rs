@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use loop_proxy::config::{Config, ConfigFile};
 use loop_proxy::http::MAX_HEAD;
@@ -1724,7 +1724,17 @@ fn a_connection_taken_as_the_session_ends_waits_a_second_or_so_for_its_head() {
     let r = rig(1, 1);
     let session = Arc::new(r.session(now() + 3600));
     session.finish();
+    // Taken late in a second of the clock, its head comes in the next.
+    while SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .subsec_millis()
+        < 900
+    {
+        thread::sleep(Duration::from_millis(5));
+    }
     let mut c = r.connect_to(Arc::clone(&session));
+    thread::sleep(Duration::from_millis(300));
     c.write_all(b"GET http://anthropic.loop.internal/v1/models HTTP/1.1\r\n\r\n")
         .unwrap();
     let answer = read_all(c);

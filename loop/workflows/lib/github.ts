@@ -16,6 +16,7 @@ import {
 } from "./decide.ts";
 import { LOG_READ_BYTES, logEnd, logShare } from "./logs.ts";
 import type { Ci, Gate, JobLog, Landed, Pull } from "./schemas.ts";
+import { readSummary } from "./summary.ts";
 import { gateRefusal } from "./words.ts";
 
 export interface GitHubConfig {
@@ -180,7 +181,7 @@ export const appOn = async (config: GitHubConfig, repo: string) => {
 };
 
 /** Runs `use` with a client for `repo` holding a fresh token, as one effect a step can run. */
-const withRepo = <A>(
+export const withRepo = <A>(
   config: GitHubConfig,
   repo: string,
   use: (
@@ -205,7 +206,8 @@ const withRepo = <A>(
     catch: (error) => (error instanceof Error ? error : new Error(String(error))),
   });
 
-const ok = async (
+/** What GitHub answers at `path`; any other answer than 200 fails. */
+export const ok = async (
   call: (method: string, path: string) => Promise<{ status: number; json: unknown }>,
   path: string,
 ) => {
@@ -286,11 +288,20 @@ export const pullsFrom = (config: GitHubConfig, repo: string, branches: Readonly
  * Where CI stands on the PR's head now: its check runs and the latest status of each context.
  * GitHub runs no CI on a PR that conflicts with its base, so pending CI on one is a conflict.
  * GitHub works that out a moment after a push: until it has, CI just reads as pending.
+ * It has the description's summary wherever a review can come next, with `conflicts` also before CI ended.
  */
 export const ciOn = Effect.fn("ciOn")(function* (
   config: GitHubConfig,
   repo: string,
   number: number,
+  also: {
+    /** A check that answers every PR, so one that has no status yet is waited for. */
+    readonly always?: string | undefined;
+    /** The logs of what failed so far, while other checks still run. */
+    readonly logsSoFar?: boolean;
+    /** A conflict on a head whose checks passed too, as when its base has moved since. */
+    readonly conflicts?: boolean;
+  } = {},
 ) {
   const read = yield* withRepo(config, repo, async (call): Promise<CiRead> => {
     const json = await readPullWith(call, number);
@@ -298,16 +309,23 @@ export const ciOn = Effect.fn("ciOn")(function* (
     if (pull.state !== "open") {
       return { ci: { head: pull.head, state: "closed", failing: [] }, failed: [] };
     }
-    const at = await ciAt(
-      call,
-      pull.head,
-      json.labels?.map((label) => label.name),
-    );
-    return at.ci.state === "pending" && json.mergeable_state === "dirty"
+    const labels = json.labels?.map((label) => label.name) ?? [];
+    const at = await ciAt(call, pull.head, labels, also.always);
+    const begun =
+      at.ci.state === "passing" || (also.conflicts === true && at.ci.state === "pending");
+    const told = begun ? { ...at, ci: { ...at.ci, summary: readSummary(json.body ?? "") } } : at;
+    if (at.ci.state !== "pending" && !(also.conflicts === true && at.ci.state === "passing")) {
+      return told;
+    }
+    return json.mergeable_state === "dirty"
       ? { ...at, ci: { ...at.ci, state: "conflict" } }
-      : at;
+      : json.mergeable_state === "unknown"
+        ? { ...told, ci: { ...told.ci, unsure: true } }
+        : told;
   });
-  if (read.ci.state !== "failing" || read.failed.length === 0) return read.ci;
+  const logs =
+    read.ci.state === "failing" || (also.logsSoFar === true && read.ci.state === "pending");
+  if (!logs || read.failed.length === 0) return read.ci;
   return { ...read.ci, logs: yield* logsOf(config, repo, read.failed) } satisfies Ci;
 });
 
@@ -320,7 +338,17 @@ const ciAt = async (
   call: (method: string, path: string) => Promise<{ status: number; json: unknown }>,
   head: string,
   labels?: ReadonlyArray<string>,
+  always?: string,
 ): Promise<CiRead> => {
+  // Read before the checks: a job that waits for another has no check yet, so a suite that isn't done
+  // may still add some.
+  const suites = (await ok(call, `/commits/${head}/check-suites?per_page=100`)) as {
+    readonly total_count: number;
+    readonly check_suites: ReadonlyArray<{
+      readonly status: string | null;
+      readonly app?: { readonly slug?: string } | null;
+    }>;
+  };
   const runs = (await ok(call, `/commits/${head}/check-runs?filter=latest&per_page=100`)) as {
     readonly total_count: number;
     readonly check_runs: ReadonlyArray<CheckRun>;
@@ -330,6 +358,7 @@ const ciAt = async (
     readonly statuses: ReadonlyArray<CommitStatus>;
   };
   if (
+    suites.total_count > suites.check_suites.length ||
     runs.total_count > runs.check_runs.length ||
     combined.total_count > combined.statuses.length
   ) {
@@ -338,8 +367,12 @@ const ciAt = async (
       failed: [],
     };
   }
+  const ci = ciOf(head, runs.check_runs, combined.statuses, labels, always);
+  const going = suites.check_suites.some(
+    ({ app, status }) => app?.slug === "github-actions" && status !== "completed",
+  );
   return {
-    ci: ciOf(head, runs.check_runs, combined.statuses, labels),
+    ci: going ? { ...ci, state: "pending" } : ci,
     failed: failedJobs(runs.check_runs, combined.statuses),
   };
 };

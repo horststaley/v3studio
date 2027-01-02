@@ -52,6 +52,12 @@ export const commented = (runId: string) => `loop/commented/${runId}/`;
 /** Marks a comment a step posted, so the step run again finds it and posts nothing. */
 export const commentMarker = (runId: string, step: string) => `<!-- loop ${runId} ${step} -->`;
 
+/** What the builder's summary for the owner stands between in a pull request's description. */
+export const SUMMARY_START = "<!-- loop summary -->";
+export const SUMMARY_END = "<!-- loop summary/end -->";
+/** The most characters a merge card shows of each part of it. */
+export const SUMMARY_LIMITS = { changes: 700, unsure: 400 } as const;
+
 /** The proof starts a run has sent, or is sending, by step, so one run again never sends twice. */
 export const proofStarts = (runId: string) => `loop/proof-starts/${runId}/`;
 

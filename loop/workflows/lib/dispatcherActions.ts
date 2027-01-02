@@ -14,7 +14,7 @@ import * as github from "./github.ts";
 import * as keys from "./keys.ts";
 import { dispatchersOf, type Loop, readProject } from "./projects.ts";
 import { sameText } from "./sameText.ts";
-import { afterAnswer } from "./sites.ts";
+import { afterAnswer, overSsh, siteCard } from "./sites.ts";
 import { ENDINGS, GOING, going, type Listed, ofAnotherProject } from "./wakes.ts";
 import * as warden from "./warden.ts";
 
@@ -595,13 +595,16 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         site: Schema.String,
         /** Why the dispatcher wants it, in its own words. */
         why: Schema.String,
+        /** Over SSH, which is asked for apart from https. */
+        ssh: Schema.optional(Schema.Boolean),
         replaces: Replaces,
       }),
       asks: { site: "Allow a site" },
       listed: "background",
     },
-    Effect.fn(function* ({ projectId, site, why, replaces }, run) {
-      yield* T3.title(`Site: ${site}`);
+    Effect.fn(function* ({ projectId, site, why, ssh = false, replaces }, run) {
+      const what = ssh ? overSsh(site) : site;
+      yield* T3.title(`Site: ${what}`);
       const who = yield* acting({ projectId });
       if (who === null) {
         return yield* stop("Only a project's dispatcher, while it is on, asks for sites");
@@ -612,7 +615,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
         Effect.map(
           T3.runs({
             workflow: SITES,
-            keyPrefix: `${keys.dispatcherSites(projectId)}${site}/`,
+            keyPrefix: `${keys.dispatcherSites(projectId)}${site}${ssh ? ":ssh" : ""}/`,
             status: GOING,
           }),
           // Newest first: the oldest going one asks, but for the one this replaces.
@@ -622,36 +625,24 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
           },
         ),
       );
-      if (another) return yield* stop(`The owner has a card for ${site} already`);
+      if (another) return yield* stop(`The owner has a card for ${what} already`);
       const card = ask("site", {
         kind: "site",
         label: { title: "Asking the owner to allow the site" },
-        title: `Let ${who.name}'s dispatcher reach ${site}?`,
-        choices: [
-          { value: "Allow this site", description: `It may use ${site} from now on.` },
-          {
-            value: "Allow all sites from now on",
-            description:
-              "It may use every public site without asking, except those you said no to.",
-          },
-          { value: "No", description: `${site} stays closed, and it can't ask again.` },
-        ],
-        data: {
-          body: `It says why: ${inline(spelled(why))}\n\nA site you allow could receive this project's code. You can change your answer in the project's workflow settings.`,
-        },
+        ...siteCard({ name: who.name, site, why, ssh }),
         timeout: PROPOSAL_WAITS,
       });
       const answer = yield* inPlace(run, "site", card, { replaces });
       if (Option.isNone(answer)) {
         return yield* unanswered(run, "site", {
-          ranOut: `The owner didn't answer within ${PROPOSAL_WAITS}, so ${site} stays closed`,
-          takenBack: `It was taken back before the owner answered, so ${site} stays closed`,
+          ranOut: `The owner didn't answer within ${PROPOSAL_WAITS}, so ${what} stays closed`,
+          takenBack: `It was taken back before the owner answered, so ${what} stays closed`,
         });
       }
       const by = answer.value;
       if (typeof by.answeredBySession !== "string" || by.answeredBySession === "") {
         return {
-          text: `${site} stays closed: the answer came from no app the owner signed in to`,
+          text: `${what} stays closed: the answer came from no app the owner signed in to`,
         };
       }
       const change = SITE_ANSWERS[by.choice];
@@ -673,7 +664,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
           yield* loop.save(
             (settings) => {
               const entry = settings.entries[now.name];
-              const after = afterAnswer(entry, projectId, site, change);
+              const after = afterAnswer(entry, projectId, site, change, ssh);
               made.after = after;
               if (entry === undefined || after === undefined) return settings;
               return {
@@ -682,19 +673,19 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
               };
             },
             by,
-            `Answered a card about ${site}`,
+            `Answered a card about ${what}`,
           );
           return made.after === undefined ? { refused: OFF } : { shut: made.after.shut };
         }),
       );
-      if ("refused" in saved) return { text: `${site} stays closed: ${saved.refused}` };
-      if (change === "no") return { text: `The owner said no to ${site}` };
-      const allowed = `The owner allowed ${change === "all" ? "all sites from now on" : site}`;
+      if ("refused" in saved) return { text: `${what} stays closed: ${saved.refused}` };
+      if (change === "no") return { text: `The owner said no to ${what}` };
+      const allowed = `The owner allowed ${change === "all" ? "all sites from now on" : what}`;
       return {
         text:
           saved.shut === null
             ? allowed
-            : `${allowed}, but ${site} stays closed: the settings still refuse ${saved.shut}`,
+            : `${allowed}, but ${what} stays closed: the settings still refuse ${saved.shut}`,
       };
     }),
   );

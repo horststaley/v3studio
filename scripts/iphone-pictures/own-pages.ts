@@ -20,7 +20,7 @@ const OwnPage = Schema.Struct({
   name: Schema.String.check(Schema.isMaxLength(20), Schema.isPattern(/^[a-z][a-z0-9-]*$/)),
   press: Schema.TupleWithRest(
     Schema.Tuple([Schema.Literals(TABS.map((tab) => `control:${tab}`))]),
-    [Target],
+    [Schema.Union([Target, Schema.Struct({ gone: Target })])],
   ),
   shows: Target,
   gone: Schema.optionalKey(Target),

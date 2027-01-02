@@ -5,6 +5,7 @@ import {
   dispatcherEntryIn,
   isSiteName,
   sitesOf,
+  sshStandingOf,
   standingOf,
   USUAL_SITES,
 } from "./dispatcherSites.ts";
@@ -73,7 +74,34 @@ describe("a dispatcher's sites", () => {
       all: false,
       allowed: USUAL_SITES,
       refused: ["https://b.example.com"],
+      ssh: [],
+      sshRefused: [],
     });
+  });
+
+  it("opens over SSH only a site the owner named for it, and never GitHub", () => {
+    const overSsh = (values: Parameters<typeof sitesOf>[0], site: string) =>
+      sshStandingOf(sitesOf(values), site);
+    const values = {
+      dispatcher_all_sites: true,
+      dispatcher_sites: "*.example.com",
+      dispatcher_sites_refused: "*.example.net",
+      dispatcher_ssh_sites:
+        "Git.example.com, *.example.org ssh.github.com github.com git.example.net shut.example.com",
+      dispatcher_ssh_sites_refused: "shut.example.com",
+    };
+    expect(sitesOf(values).ssh).toEqual(["git.example.com", "git.example.net"]);
+    expect(overSsh(values, "git.example.com")).toBe("allowed");
+    for (const site of ["example.com", "a.git.example.com", "a.example.org", "github.com"]) {
+      expect(overSsh(values, site), site).toBe("unasked");
+    }
+    // A No to the site closes SSH too; a No to SSH leaves https as it was.
+    expect(overSsh(values, "git.example.net")).toBe("refused");
+    expect(overSsh(values, "shut.example.com")).toBe("refused");
+    expect(standing(values, "shut.example.com")).toBe("allowed");
+    expect(standing({ dispatcher_ssh_sites: "git.example.com" }, "git.example.com")).toBe(
+      "unasked",
+    );
   });
 
   it("takes one site's whole name to ask for", () => {

@@ -310,12 +310,14 @@ export type WorkflowStepRepository = typeof WorkflowStepRepository.Type;
 
 /**
  * The internet sites a project's dispatcher may reach. A name stands for that site alone, and
- * `*.` before one for it and every site under it. `refused` wins over `allowed` and `all`.
+ * `*.` before one for it and every site under it. `refused` wins over the others.
  */
 export const WorkflowDispatcherSites = Schema.Struct({
   all: Schema.Boolean,
   allowed: Schema.Array(Schema.String),
   refused: Schema.Array(Schema.String),
+  /** The sites open over SSH, each for itself alone: neither `all` nor `allowed` opens one so. */
+  ssh: Schema.Array(Schema.String),
 });
 export type WorkflowDispatcherSites = typeof WorkflowDispatcherSites.Type;
 
@@ -365,6 +367,24 @@ export const WorkflowRunStepNames = Schema.Struct({
   steps: Schema.Array(Schema.String),
 });
 export type WorkflowRunStepNames = typeof WorkflowRunStepNames.Type;
+
+/**
+ * What a merge question's `data.change` tells a person to judge it by. It is information alone:
+ * nothing acts on it. Each text is one line an agent wrote, to be shown as it is, never as Markdown.
+ */
+export const WorkflowMergeChange = Schema.Struct({
+  /** The builder's words from the pull request; null when it holds no summary that can be read. */
+  summary: Schema.NullOr(
+    Schema.Struct({
+      changes: Schema.String,
+      /** What isn't certain; null when the builder named nothing. */
+      unsure: Schema.NullOr(Schema.String),
+    }),
+  ),
+  /** The reviewers' points that don't hold the merge, each after its reviewer's name. */
+  points: Schema.Array(Schema.String),
+});
+export type WorkflowMergeChange = typeof WorkflowMergeChange.Type;
 
 /** A question a run asked. Answer it with a signal to its run and name that names its `asking`. */
 export const WorkflowQuestion = Schema.Struct({

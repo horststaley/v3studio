@@ -1,5 +1,5 @@
 // The runs on the demo server, which loads this from its workflows folder and hands it these globals.
-/* global T3, Effect, Schema, dispatcherSteps, experimentBody, loopCards, loginBody */
+/* global T3, Effect, Schema, SUMMARY_END, SUMMARY_START, cardPoints, dispatcherSteps, experimentBody, loopCards, loginBody, mergeNote, readSummary, siteCard */
 const { workflow, ask, sleep, step, subject, title, wait } = T3;
 
 const Demo = Schema.Struct({
@@ -27,30 +27,36 @@ const ticket = (projectId, key, name, known) =>
 const did = (name, label, value = null) =>
   step(name, { returns: Schema.Json, label }, Effect.succeed(value));
 const forever = (name, label) => wait(name, { returns: Schema.Json, label });
+/** A step at work, where `forever` only waits. */
+const working = (name, label) => step(name, { returns: Schema.Json, label }, Effect.never);
 
-/** A merge question as the loop asks it, whose third answer sends the version back. */
-const askMerge = (name, ticket, pull) =>
-  ask(name, {
-    kind: "merge",
-    title: `Merge ${ticket}?`,
-    choices: [
-      {
-        value: "Merge",
-        description: "CI passed and every reviewer approved. Merges exactly this version.",
-      },
-      { value: "Hold", description: "Don't merge it; the run stops." },
-      {
-        value: "Send it back",
-        description: "Type what to change. Then everything is checked again.",
-        requireReason: true,
-      },
-    ],
-    data: {
-      head: String(pull).repeat(20),
-      body: `Merge demo/garden#${pull} into main at ${String(pull).repeat(20)}`,
-      advice: { choice: "Send it back" },
-    },
+/** A merge question, asked and worded by the loop's own code from a pull request's description. */
+const askMerge = (ticket, title, pull, { why = "", description = "", points = [] } = {}) =>
+  loopCards.merge({
+    pr: `demo/garden#${pull}`,
+    base: "main",
+    head: String(pull).repeat(20),
+    asking: 1,
+    ticket,
+    title,
+    why,
+    change: { summary: readSummary(description), points: cardPoints(points) },
+    note: mergeNote(points.length, false),
+    timeout: "7 days",
   });
+
+/** A description as the builder's brief asks for it. */
+const described = (changes, unsure) =>
+  [
+    SUMMARY_START,
+    "### What changes",
+    "",
+    changes,
+    ...(unsure === undefined ? [] : ["", "### What isn't certain", "", unsure]),
+    SUMMARY_END,
+    "",
+    "The rest is for who reads the code.",
+  ].join("\n");
 
 const said = (name, round, text, points = []) =>
   step(
@@ -75,28 +81,21 @@ export const demo = workflow(
       prove: "Prove part of a pull request",
       proofPaused: "Proof paused",
       proofLate: "Proof still running",
+      access: "Let a GitHub App in",
     },
   },
   Effect.fn(function* ({ kind, project, ticket: known }) {
     if (kind === "merge") {
       yield* ticket(project, "DEMO-12", "Show the week's rain on the garden page");
-      yield* ask("merge", {
-        kind: "merge",
-        title: "Merge DEMO-12, the week's rain on the garden page?",
-        choices: [
-          {
-            value: "Merge it",
-            description: "Both reviewers found nothing and every check passed.",
-          },
-          {
-            value: "Not yet",
-            description: "Leave the pull request open and tell the builder why.",
-            requireReason: true,
-          },
+      yield* askMerge("DEMO-12", "Show the week's rain on the garden page", 12, {
+        description: described(
+          "The garden page now shows how much rain fell on each of the last seven days, with the total under the chart. A day without a reading says so instead of showing zero. The old line with only today's rain is gone.",
+          "Nobody has seen the chart with a month of heavy rain, so its tallest bars may look cramped.",
+        ),
+        points: [
+          "Reviewer 1 (Kimi): The total could say that it leaves out days without a reading.",
+          "Reviewer 2 (DeepSeek): On a narrow phone the names of the days nearly touch.",
         ],
-        data: {
-          body: "## What it changes\n\nThe garden page shows rain for the last seven days, with a bar for each day.\n\n- Days without a reading say so instead of showing zero.\n- The total is under the chart.\n\n## Checks\n\n2 reviews, no findings. 214 tests pass.",
-        },
       });
     } else if (kind === "design") {
       yield* ticket(project, "DEMO-15", "Water the beds by weather", known);
@@ -123,11 +122,19 @@ export const demo = workflow(
         group: "Round 1",
         outcome: () => "Reviewer 1 asked for 2 changes",
       });
-      yield* forever("review/2", {
-        title: "Reviewer 1 is reviewing",
-        group: "Round 2",
-        waiting: [{ title: "Reviewer 2", note: "Waits for reviewer 1" }],
-      });
+      const together = "A review while the tests run";
+      yield* Effect.all(
+        [
+          working("ci/2", { title: "The tests are running", group: "Round 2", together }),
+          working("review/2", {
+            title: "Reviewer 1 is reviewing",
+            group: "Round 2",
+            together,
+            waiting: [{ title: "Reviewer 2", note: "Waits for reviewer 1" }],
+          }),
+        ],
+        { concurrency: "unbounded" },
+      );
     } else if (kind === "build") {
       yield* ticket(project, "DEMO-22", "Print the bed labels");
       yield* did("plan", { title: "Planning the work", outcome: () => "Ready to build" });
@@ -141,7 +148,12 @@ export const demo = workflow(
       ]);
       yield* said("ci/2", 2, "CI passed");
       yield* said("review/2", 2, "Both reviewers approved");
-      yield* askMerge("frost", "DEMO-21, the frost dates", 21);
+      yield* askMerge("DEMO-21", "Show the frost dates", 21, {
+        why: "You sent an earlier version back.",
+        description: described(
+          "Each bed now shows the first and the last day that frost is likely, with the month's name. A date that is only a guess says so.",
+        ),
+      });
     } else if (kind === "signed") {
       yield* title("Restart the garden's service");
       yield* ask("signed", {
@@ -165,8 +177,9 @@ export const demo = workflow(
         reason: signsIn
           ? "To read which of the open orders are late."
           : "To read the forecast for the beds outside.",
-        thread: "orders",
-        thread_title: "Sort the open orders",
+        // An open Duo's list has no room for the orders, so the key is asked for in the dispatcher's chat.
+        thread: signsIn ? "orders" : "garden-dispatcher",
+        thread_title: signsIn ? "Sort the open orders" : "Garden dispatcher",
         project: "Garden",
         target: signsIn
           ? { tab: "tab-1" }
@@ -258,9 +271,26 @@ export const demo = workflow(
         url: "https://example.com/compost",
         timeout: "7 days",
       });
+    } else if (kind === "access") {
+      yield* title("Set up demo/orchard");
+      yield* ask("access", {
+        kind: "access",
+        title: "Let the GitHub App garden-loop into demo/orchard?",
+        choices: [
+          {
+            value: "Stop waiting",
+            description: "Go on without it. You can start the setup again.",
+          },
+        ],
+        data: {
+          onlyYou: true,
+          body: "The workflows' GitHub App can't reach the repository, so they couldn't merge into it. Open the link, pick the account, and add the repository under the repositories the App may use. This goes on by itself once it is done.",
+        },
+        links: [{ label: "Open garden-loop on GitHub", url: "https://example.com/garden-loop" }],
+      });
     } else if (kind === "advised") {
       yield* ticket(project, "DEMO-24", "Remind me to sow");
-      yield* askMerge("advised", "DEMO-24, the sowing reminders", 24);
+      yield* askMerge("DEMO-24", "Remind me to sow", 24);
     } else {
       yield* ticket(project, "GLASS-3", "Name the beds");
       yield* ask("naming", {
@@ -353,6 +383,25 @@ export const watcher = workflow(
   Effect.fn(function* () {
     yield* title("Watching the garden's tickets");
     yield* forever("news", { title: "Waiting for news" });
+  }),
+);
+
+/** A dispatcher's card for SSH to a site, in the loop's own words. */
+export const site = workflow(
+  "demo-site",
+  { version: 1, title: "A site for a dispatcher", payload: Demo, asks: { site: "Allow a site" } },
+  Effect.fn(function* () {
+    yield* title("Site: SSH to packages.example.org");
+    yield* subject({ threadId: "garden-dispatcher" });
+    return yield* ask("site", {
+      kind: "site",
+      ...siteCard({
+        name: "garden",
+        site: "packages.example.org",
+        why: "To publish the seed planner there, as you asked.",
+        ssh: true,
+      }),
+    });
   }),
 );
 

@@ -13,9 +13,11 @@ import {
   notOurs,
   PHONE_LINE,
   picturesHold,
+  roundStands,
+  whoSaw,
 } from "../lib/decide.ts";
 import { verdictOutcome } from "../lib/words.ts";
-import type { Pull, Verdict } from "../lib/schemas.ts";
+import type { Ci, Pull, Verdict } from "../lib/schemas.ts";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -141,6 +143,40 @@ describe("ciOf", () => {
     expect(ciOf(A, lint, [], ["loop-check:@someone", "loop-check:[a](b)"]).state).toBe("passing");
     expect(ciOf(A, lint, [{ context: "Phones", state: "error" }], labels).state).toBe("failing");
   });
+  it("sends a check's own ask for its label back, and waits once the label is on", () => {
+    const label = "loop-check:iPhone check";
+    const description = `Add the label ${label}: this pull request needs a run`;
+    const asks = [{ context: "iPhone check", state: "pending", description }];
+    const lint = [done("Lint", "success")];
+    expect(ciOf(A, lint, asks, ["loop"])).toEqual({
+      head: A,
+      state: "failing",
+      failing: [`iPhone check: ${description}`],
+    });
+    // All the failures of a head go back at once.
+    expect(ciOf(A, [{ name: "Test", status: "queued", conclusion: null }], asks, []).state).toBe(
+      "pending",
+    );
+    const waiting = ["iPhone check: Asked for, and not taken up yet"];
+    expect(ciOf(A, lint, asks, [label])).toMatchObject({ state: "pending", waiting });
+    // Where no labels were read, the check is one that hasn't passed yet.
+    expect(ciOf(A, lint, asks)).toMatchObject({
+      state: "pending",
+      waiting: [`iPhone check: ${description}`],
+    });
+  });
+  it("waits for a check that answers every pull request until it has", () => {
+    const lint = [done("Lint", "success")];
+    expect(ciOf(A, lint, [], [], "iPhone check")).toMatchObject({
+      state: "pending",
+      waiting: ["iPhone check: No answer from its machine yet"],
+    });
+    expect(ciOf(A, lint, [], ["loop-check:iPhone check"], "iPhone check").waiting).toEqual([
+      "iPhone check: Asked for, and not taken up yet",
+    ]);
+    const passed = [{ context: "iPhone check", state: "success" }];
+    expect(ciOf(A, lint, passed, [], "iPhone check").state).toBe("passing");
+  });
   it("leaves the warden's loop/gate out of CI", () => {
     expect(
       ciOf(A, [done("Lint", "success")], [{ context: "loop/gate", state: "pending" }]).state,
@@ -195,6 +231,100 @@ describe("afterReviews", () => {
       kind: "changes",
       findings: [{ reviewer: "second", summary: "asked for changes without naming any" }],
     });
+  });
+  it("sends back only what holds the merge, and small points where changes name nothing else", () => {
+    const sent = (over: Partial<Verdict>) =>
+      afterReviews(A, pull(), both(verdict(), verdict({ verdict: "changes", ...over })));
+    const small = [{ summary: "a long comment" }];
+    expect(sent({ findings: [{ summary: "off by one" }], small })).toEqual({
+      kind: "changes",
+      findings: [{ reviewer: "second", summary: "off by one" }],
+    });
+    expect(sent({ small })).toEqual({
+      kind: "changes",
+      findings: [{ reviewer: "second", summary: "a long comment" }],
+    });
+    expect(afterReviews(A, pull(), both(verdict({ small }), verdict()))).toEqual({
+      kind: "approved",
+    });
+  });
+});
+
+describe("roundStands", () => {
+  const ci = (over: Partial<Ci> = {}): Ci => ({ head: A, state: "pending", failing: [], ...over });
+  const said = (...verdicts: ReadonlyArray<Verdict>) => verdicts.map((one) => ({ verdict: one }));
+  const yes = verdict();
+  const no = verdict({ verdict: "changes", findings: [{ summary: "It rounds twice." }] });
+  const other = verdict({ head: B });
+
+  it("passes a head only with every test passed and every reviewer's approval, all for it", () => {
+    const heads = [A, B];
+    const states = ["pending", "passing", "failing", "closed", "conflict"] as const;
+    const failures = [[], ["Lint: failure"]];
+    // Every list of up to three verdicts, in every order they can come in.
+    const lists: Array<ReadonlyArray<Verdict>> = [[]];
+    for (let at = 0; lists[at]!.length < 3; at++) {
+      for (const one of [yes, no, other]) lists.push([...lists[at]!, one]);
+    }
+    let passed = 0;
+    for (const head of heads) {
+      for (const state of states) {
+        for (const failing of failures) {
+          for (const verdicts of lists) {
+            for (const reviewers of [1, 2, 3]) {
+              if (verdicts.length > reviewers) continue;
+              const stands = roundStands(
+                A,
+                ci({ head, state, failing }),
+                said(...verdicts),
+                reviewers,
+              );
+              const whole =
+                head === A &&
+                state === "passing" &&
+                verdicts.length === reviewers &&
+                verdicts.every((one) => one === yes);
+              expect([stands === "passed", head, state, verdicts.length]).toEqual([
+                whole,
+                head,
+                state,
+                verdicts.length,
+              ]);
+              if (whole) passed++;
+              // No reviewer starts on a head that is gone, conflicts or already failed, nor a next
+              // one once a check failed or a reviewer found something.
+              if (stands === "review") {
+                expect(head).toBe(A);
+                expect(["pending", "passing"]).toContain(state);
+                expect(verdicts.every((one) => one === yes)).toBe(true);
+                if (verdicts.length > 0) expect(failing).toEqual([]);
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(passed).toBe(6);
+  });
+
+  it("starts the first review while the tests run, and the next once it found nothing", () => {
+    expect(roundStands(A, ci(), [], 2)).toBe("review");
+    expect(roundStands(A, ci({ failing: ["Lint: failure"] }), [], 2)).toBe("review");
+    expect(roundStands(A, ci(), said(yes), 2)).toBe("review");
+    expect(roundStands(A, ci({ failing: ["Lint: failure"] }), said(yes), 2)).toBe("wait");
+    expect(roundStands(A, ci(), said(yes, yes), 2)).toBe("wait");
+  });
+
+  it("sends a finding back at once, beside tests that run or failed", () => {
+    for (const state of ["pending", "passing", "failing", "conflict"] as const) {
+      expect(roundStands(A, ci({ state }), said(no), 2)).toBe("changes");
+    }
+  });
+
+  it("drops the round once the head moved or the pull request closed, whatever was found", () => {
+    expect(roundStands(A, ci({ head: B, state: "passing" }), said(yes, yes), 2)).toBe("moved");
+    expect(roundStands(A, ci({ head: B, state: "failing" }), said(no), 2)).toBe("moved");
+    expect(roundStands(A, ci({ state: "closed" }), said(no), 2)).toBe("closed");
   });
 });
 
@@ -306,10 +436,27 @@ describe("a review's outcome", () => {
         verdict({ verdict: "changes", findings: [{ file: "a.ts", line: 3, summary: "off" }] }),
       ),
     ).toEqual({ text: "GPT asked for 1 change", points: ["a.ts:3: off"] });
+    // What it saw in a check's pictures comes after its points.
+    const saw = "The sky turned green.";
+    expect(outcome(verdict({ saw }))).toEqual({
+      text: "GPT approved",
+      points: [`In the pictures: ${saw}`],
+    });
+    expect(
+      outcome(verdict({ verdict: "changes", findings: [{ summary: "off" }], saw })),
+    ).toMatchObject({ points: ["off", `In the pictures: ${saw}`] });
     // An approval's small points are shown, and it stays an approval.
     expect(outcome(verdict({ findings: [{ summary: "naming" }] }))).toEqual({
       text: "GPT approved, with 1 small point that doesn't hold the merge",
       points: ["naming"],
+    });
+    // Beside what it asks for, small points are told apart.
+    const findings = [{ summary: "off" }];
+    expect(
+      outcome(verdict({ verdict: "changes", findings, small: [{ summary: "naming" }] })),
+    ).toEqual({
+      text: "GPT asked for 1 change, and named 1 small point that doesn't hold the merge",
+      points: ["off", "Small: naming"],
     });
   });
 });
@@ -362,6 +509,49 @@ describe("picturesHold", () => {
     expect(held()).toEqual({
       hold: null,
       points: ["KIMI looked at the pictures", "GLM isn't set to look at pictures"],
+    });
+  });
+
+  it("says of a phone change what the project's check has of it, and still asks", () => {
+    const phone = (
+      check: { differ: number; kept: number } | undefined,
+      viewed = ["review/1/kimi"],
+    ) =>
+      held({
+        files: ["apps/mobile/App.tsx"],
+        pictures: 0,
+        // Having seen the builder's pictures says nothing of the check's.
+        check: check && { name: "iPhone check", viewed, ...check },
+      }).hold;
+    expect(phone(undefined)).toBe(PHONE_LINE);
+    expect(phone({ differ: 30, kept: 24 })).toBe(
+      "This changes the phone app: see the iPhone check's pictures below.",
+    );
+    expect(phone({ differ: 30, kept: 24 }, [])).toBe(
+      "This changes the phone app: see the iPhone check's pictures below. No reviewer set to look at pictures saw them.",
+    );
+    expect(phone({ differ: 3, kept: 0 })).toContain("only on its page");
+    expect(phone({ differ: 0, kept: 0 })).toBe(
+      "This changes the phone app, and no picture of the iPhone check looks different.",
+    );
+  });
+
+  it("tells who saw the agents' pictures from who saw the check's", () => {
+    const seen = {
+      viewed: ["before", "both", "check", "earlier", "screens"],
+      shown: [
+        { step: "before", of: "pictures/1/check" },
+        { step: "both", of: "build" },
+        { step: "both", of: "pictures/2/check" },
+        { step: "check", of: "pictures/2/check" },
+        { step: "screens", of: "build" },
+      ],
+    };
+    // One noted before the server told whose it was shown counts as having seen the agents'. One that
+    // was shown only what the check took of an earlier head saw neither.
+    expect(whoSaw(seen, "pictures/2/check")).toEqual({
+      check: ["both", "check"],
+      agents: ["both", "earlier", "screens"],
     });
   });
 

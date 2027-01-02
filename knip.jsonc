@@ -65,8 +65,9 @@
         "scenarios/*.ts",
         "setup-worktree.ts",
         "sign-macos.ts",
-        // iphone-pictures/job.sh runs the first in a container; the demo server loads the others.
+        // job.sh and pictures.sh run the first two in a container; the demo server loads the others.
         "iphone-pictures/check.ts",
+        "iphone-pictures/compare.ts",
         "iphone-pictures/demo-workflow.js",
         "iphone-pictures/demo-setup.js",
         "iphone-pictures/demo-claude.mjs",

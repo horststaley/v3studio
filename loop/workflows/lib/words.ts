@@ -1,9 +1,20 @@
 // How the ticket run's steps read in the apps and `workflow show`. Display alone: a step's name,
 // which replays and the warden key on, never changes for any of this.
 import { answersTo, inline, point, written, type SendBack, type TicketChange } from "./briefs.ts";
+import { named } from "./decide.ts";
 import type { Message } from "./messages.ts";
 import type { Look } from "./ticketChange.ts";
-import type { Answer, Ci, Fixed, Gate, Landed, PicturesCheck, Pull, Verdict } from "./schemas.ts";
+import type {
+  Answer,
+  CheckPictures,
+  Ci,
+  Fixed,
+  Gate,
+  Landed,
+  PicturesCheck,
+  Pull,
+  Verdict,
+} from "./schemas.ts";
 
 type Model = { readonly model: string };
 
@@ -87,22 +98,25 @@ export const lasting = (seconds: number) =>
  * A reviewer's verdict on `head`, as the line under its step: what the round takes from it, as
  * `afterReviews` does, so a verdict on another commit is never read as this one's.
  */
-export const verdictOutcome = (who: string, head: string) => (verdict: Verdict) =>
-  verdict.head !== head
-    ? `${who} reviewed another commit, which counts as changes`
-    : verdict.verdict === "approve"
-      ? verdict.findings.length === 0
-        ? `${who} approved`
-        : {
-            text: `${who} approved, with ${count(verdict.findings.length, "small point that doesn't", "small points that don't")} hold the merge`,
-            points: verdict.findings.map(point),
-          }
-      : verdict.findings.length === 0
-        ? `${who} asked for changes without naming any`
-        : {
-            text: `${who} asked for ${count(verdict.findings.length, "change", "changes")}`,
-            points: verdict.findings.map(point),
-          };
+export const verdictOutcome = (who: string, head: string) => (verdict: Verdict) => {
+  if (verdict.head !== head) return `${who} reviewed another commit, which counts as changes`;
+  const { asks, small } = named(verdict);
+  const beside = count(small.length, "small point that doesn't", "small points that don't");
+  const saw = verdict.saw === undefined ? [] : [`In the pictures: ${verdict.saw}`];
+  const said = (text: string, points: ReadonlyArray<string>) =>
+    points.length + saw.length === 0 ? text : { text, points: [...points, ...saw] };
+  if (verdict.verdict === "approve") {
+    return said(
+      small.length === 0 ? `${who} approved` : `${who} approved, with ${beside} hold the merge`,
+      small.map(point),
+    );
+  }
+  if (asks.length === 0) return said(`${who} asked for changes without naming any`, []);
+  return said(
+    `${who} asked for ${count(asks.length, "change", "changes")}${small.length === 0 ? "" : `, and named ${beside} hold the merge`}`,
+    [...asks.map(point), ...small.map((one) => `Small: ${point(one)}`)],
+  );
+};
 
 type Ticket = { readonly displayKey: string; readonly title: string };
 
@@ -131,7 +145,10 @@ export const reviewsWaiting = (
     .map(({ name }) => ({ title: who(name), note: `Waits for reviewer ${at + 1}` }));
 
 /** What a round's reviews, which run at once, are called together. */
-export const reviewsTogether = (reviews: number) => count(reviews, "review", "reviews");
+export const reviewsTogether = (reviews: number, tests = false) =>
+  !tests
+    ? count(reviews, "review", "reviews")
+    : `${reviews === 1 ? "A review" : `${reviews} reviews`} while the tests run`;
 
 /** Who a refuted property's point is from, as the builder reads it. */
 export const ARISTOTLE = "Aristotle";
@@ -152,16 +169,23 @@ export const fixTask = (why: SendBack, who: (reviewer: string) => string) =>
         : why.kind === "messages"
           ? "Fix what the project's dispatcher asked for before the merge"
           : {
-              text: refutations(why)
-                ? `Fix what Aristotle refuted (${why.findings.length > REFUTED_LISTED ? `more than ${REFUTED_LISTED} properties` : count(why.findings.length, "property", "properties")})`
-                : `Fix what the reviewers found (${count(why.findings.length, "point", "points")})`,
-              points: why.findings.map((finding) => `${who(finding.reviewer)}: ${point(finding)}`),
+              text:
+                refutations(why) && why.checks === undefined
+                  ? `Fix what Aristotle refuted (${why.findings.length > REFUTED_LISTED ? `more than ${REFUTED_LISTED} properties` : count(why.findings.length, "property", "properties")})`
+                  : `Fix what the reviewers found (${count(why.findings.length, "point", "points")})${why.checks === undefined ? "" : " and make the failing tests pass"}`,
+              points: [
+                ...why.findings.map((finding) => `${who(finding.reviewer)}: ${point(finding)}`),
+                ...(why.checks?.failing ?? []),
+              ],
             };
 
+const ANSWERED = {
+  fixed: "Fixed",
+  rejected: "Not a real problem",
+  blocked: "It can't settle this from its box",
+};
 const answerWords = (answer: Answer | undefined) =>
-  answer === undefined
-    ? "No answer."
-    : `${answer.answer === "fixed" ? "Fixed" : "Not a real problem"}. ${answer.reason}`;
+  answer === undefined ? "No answer." : `${ANSWERED[answer.answer]}. ${answer.reason}`;
 
 // The points the server keeps under a step's outcome.
 const POINTS_SHOWN = 12;
@@ -207,7 +231,7 @@ export const fixTitle = (who: string, why: SendBack) =>
         ? `${who} is changing what you sent back`
         : why.kind === "messages"
           ? `${who} is fixing what the dispatcher asked for`
-          : `${who} is fixing ${why.findings.length === 1 ? "it" : "them"}`;
+          : `${who} is fixing ${why.findings.length === 1 ? "it" : "them"}${why.checks === undefined ? "" : " and the failing tests"}`;
 
 /** What a builder step was given of its dispatcher's messages, each to open whole; none, nothing. */
 export const messagesOutcome = (messages: ReadonlyArray<Message>) =>
@@ -282,6 +306,28 @@ export const ciOutcome = (base: string) => (ci: Ci) =>
           : ci.waiting === undefined
             ? "CI is still running"
             : { text: "CI is still running", points: [...ci.waiting] };
+
+/** The tests as they run beside a review: what they came to, if they ended before it did. */
+export const testsOutcome = (read: {
+  readonly outcome: string;
+  readonly value?: Pick<Ci, "state" | "failing"> | null;
+}) =>
+  read.value?.state === "passing"
+    ? "The tests passed"
+    : read.value?.state === "failing"
+      ? { text: "The tests failed", points: read.value.failing }
+      : undefined;
+
+/** The card for points the builder can't settle from its box: each, and why it can't. */
+export const blockedBody = (
+  points: ReadonlyArray<{ readonly point: string; readonly why: string }>,
+) =>
+  points
+    .map(
+      ({ point: asked, why }) =>
+        `A reviewer asked for:\n\n${written(asked)}\n\nWhy the builder can't do it:\n\n${written(why)}`,
+    )
+    .join("\n\n");
 
 // What stops a merge, by the warden's condition, as a refusal reads in words.
 const CONDITIONS = {
@@ -412,6 +458,14 @@ export const picturesOutcome = (checked: PicturesCheck) =>
         ? "It changes no screen"
         : { text: "A reviewer looked at the pictures of its screens", points: checked.points };
 
+/** What came of looking for the pictures that the project's check, `name`, took of a head. */
+export const checkPicturesOutcome = (name: string, base: string) => (read: CheckPictures) =>
+  read.url === null
+    ? `No pictures from the ${name}${read.why === null ? "" : `: ${read.why}`}`
+    : read.differ === 0
+      ? `No picture of the ${name} looks different from ${base}'s`
+      : `Brought ${read.kept === read.differ ? "" : `${read.kept} of `}the ${count(read.differ, "picture", "pictures")} of the ${name} that ${read.differ === 1 ? "differs" : "differ"} from ${base}'s or ${read.differ === 1 ? "has" : "have"} none to compare with`;
+
 export const landedOutcome = (number: number, base: string) => (landed: Landed) => {
   switch (landed.outcome) {
     case "merged":
@@ -473,7 +527,7 @@ export const unsettledBody = (
 export const smallPoints = (points: number) =>
   points === 0
     ? ""
-    : `The reviewers named ${count(points, "small point that doesn't", "small points that don't")} hold the merge: see the round and the PR's Known limits.`;
+    : `The reviewers named ${count(points, "small point that doesn't", "small points that don't")} hold the merge: the pull request's description lists ${points === 1 ? "it" : "them"}.`;
 
 /** What the merge choice says beside what it merges, `changed` when the ticket did in the run. */
 export const mergeNote = (points: number, changed: boolean) =>

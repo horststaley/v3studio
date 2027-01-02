@@ -17,7 +17,7 @@ import { checkOptions } from "./options.ts";
 import { noteReference, type StepReferences, stepReferences } from "./runReferences.ts";
 import type { ExperimentReading, WorkflowDefinition } from "./workflow.ts";
 import { type SubjectInput, subjectReference, WorkflowForge } from "./WorkflowForge.ts";
-import type { PicturesSeen, WorkflowPictures } from "./WorkflowPictures.ts";
+import type { PicturesKept, PicturesSeen, WorkflowPictures } from "./WorkflowPictures.ts";
 import type { StartedRun, WorkflowError, WorkflowInputError } from "./Workflows.ts";
 import type { TicketsMoved } from "./ticketLists.ts";
 import { approvedMove } from "./setupTickets.ts";
@@ -163,10 +163,13 @@ export class Runs extends Context.Service<
   }
 >()("t3/workflows/stepServices/Runs") {}
 
-/** The run's own pictures, from the step that is running: who took each, and who looked. */
+/** The run's own pictures, from the step that is running: who took each and who looked, and more to keep. */
 export class RunPictures extends Context.Service<
   RunPictures,
-  { readonly seen: Effect.Effect<PicturesSeen> }
+  {
+    readonly seen: Effect.Effect<PicturesSeen>;
+    readonly keep: (given: PicturesKept) => Effect.Effect<number>;
+  }
 >()("t3/workflows/stepServices/RunPictures") {}
 
 /** The list of tickets a setup's owner said Yes to, from the step that is running. */
@@ -316,8 +319,14 @@ export const forStep = (
         // A server without pictures has none, and no step was shown any.
         seen:
           pictures === undefined
-            ? Effect.succeed({ pictures: [], viewed: [] })
+            ? Effect.succeed({ pictures: [], viewed: [], shown: [] })
             : pictures.seen(runId).pipe(Effect.provideService(SqlClient.SafeIntegers, false)),
+        keep: Effect.fn("RunPictures.keep")(function* (given) {
+          if (pictures === undefined) return 0;
+          return yield* pictures
+            .keep(runId, name, given)
+            .pipe(Effect.provideService(SqlClient.SafeIntegers, false));
+        }),
       }),
     ),
     Context.merge(stepReferences(store, runId, name)),
@@ -753,3 +762,11 @@ export const generate = <S extends Schema.Top>(request: GenerateRequest<S>) =>
  * one of them. Inside `step` or `onEnd` only: the answer changes.
  */
 export const pictures = Effect.flatMap(RunPictures, (run) => run.seen);
+
+/**
+ * Keeps pictures this step has, such as a check's, among the run's: its page, its reviewers and its
+ * merge question show them. They take the place of all it kept as `from` before, also when there are
+ * none now. At most 24; answers how many were kept. Inside `step` only.
+ */
+export const keepPictures = (given: PicturesKept) =>
+  Effect.flatMap(RunPictures, (run) => run.keep(given));

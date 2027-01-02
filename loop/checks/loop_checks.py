@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Runs the checks that pull requests ask this machine for by a label, and posts each result on GitHub.
 
+A check with a `skip` command answers every pull request: one it has nothing to do for passes without a run.
+
     loop_checks.py [--settings FILE] serve            looks for pull requests until it is stopped
     loop_checks.py [--settings FILE] try CHECK PULL   makes one run now, and posts and sends nothing
 
@@ -29,6 +31,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 LABEL = "loop-check:"  # And the check's name: loop/workflows/lib/decide.ts reads it too.
+ADD = "Add the label "  # And the label: begins the status of a check that waits for it. decide.ts reads it too.
+NEEDS_RUN = 3  # How a check's `skip` command ends when the commit needs a run.
 REFS = "refs/loop-checks"
 LOOK = 60  # Seconds between two looks at GitHub.
 AGAIN = 300  # Seconds until a run that had to wait is tried again.
@@ -69,6 +73,7 @@ class Check:
     private: tuple = ()
     finished: str | None = None
     lock: str | None = None
+    skip: tuple = ()
 
     @property
     def label(self):
@@ -118,6 +123,7 @@ def read_settings(path):
             private=words_of(table, "private"),
             finished=table.pop("finished", None),
             lock=lock and os.path.expanduser(lock),
+            skip=words_of(table, "skip"),
         )
         if table:
             sys.exit(f"{path}: a check has no setting {', '.join(table)}")
@@ -127,6 +133,8 @@ def read_settings(path):
             sys.exit(f"{path}: {check.repo!r} is no repository, as OWNER/NAME")
         if not all(isinstance(part, str) for part in check.command) or "{commit}" not in check.command:
             sys.exit(f"{path}: the command of {check.name} has to be a list of words, {{commit}} among them")
+        if check.skip and "{commit}" not in check.skip:
+            sys.exit(f"{path}: the skip command of {check.name} needs {{commit}} among its words")
         if any((check.repo, check.slug) == (other.repo, other.slug) for other in checks):
             sys.exit(f"{path}: two checks of {check.repo} are called {check.name}")
         checks.append(check)
@@ -200,8 +208,8 @@ def read_pull(repo, number):
     return pull_of(gh(f"repos/{repo}/pulls/{number}")[0])
 
 
-def git(folder, *args, timeout=600, env=None):
-    return call("git", "-C", str(folder), *CREDENTIALS, *args, timeout=timeout, env=env).strip()
+def git(folder, *args, timeout=600, **options):
+    return call("git", "-C", str(folder), *CREDENTIALS, *args, timeout=timeout, **options).strip()
 
 
 class Cleaner:
@@ -303,17 +311,22 @@ def gather(check, pull, head, words, folder, cleaner):
     return public
 
 
+def command_of(words, checkout, head, number=None, out=None):
+    values = {"{commit}": head, "{pull}": str(number), "{out}": str(out)}
+    command = [values.get(word, word) for word in words]
+    if "/" in command[0]:
+        command[0] = str(checkout / command[0])
+    return command
+
+
 class Run:
-    def __init__(self, check, key, head, checkout, folder):
+    def __init__(self, check, key, number, head, checkout, folder):
         self.check, self.key, self.folder = check, key, folder
         self.began = time.time()
         (folder / "out").mkdir(parents=True)
-        command = [{"{commit}": head, "{out}": str(folder / "out")}.get(word, word) for word in check.command]
-        if "/" in command[0]:
-            command[0] = str(checkout / command[0])
         with (folder / "log.txt").open("wb") as output:
             self.process = subprocess.Popen(
-                command,
+                command_of(check.command, checkout, head, number, folder / "out"),
                 cwd=checkout,
                 stdin=subprocess.DEVNULL,
                 stdout=output,
@@ -367,7 +380,8 @@ class Service:
 
     What is asked is read from GitHub at each look. `asked` holds only what GitHub doesn't: by check and pull request,
     the commit, since when, the tries, what its status says, and the result until it is posted and after. `owed` holds
-    the last status of each that is asked for no more, until GitHub has taken it.
+    the last status of each that is asked for no more, until GitHub has taken it. `skips` holds, for a check that
+    answers every pull request, by check, pull request and commit, whether that commit needs no run, and if it was told.
     """
 
     def __init__(self, settings, state):
@@ -389,18 +403,36 @@ class Service:
             kept = {"asked": {}, "owed": []}
         self.asked = {key: entry for key, entry in kept["asked"].items() if self.check_of(key)}
         self.owed = [owed for owed in kept["owed"] if self.check_of(owed["key"])]
+        self.skips = kept.get("skips", {})
 
     def check_of(self, key):
         return self.checks.get(key.rpartition(" ")[0])
 
     def save(self):
         new = self.state / "asked.json.new"
-        new.write_text(json.dumps({"asked": self.asked, "owed": self.owed}, indent=1))
+        new.write_text(json.dumps({"asked": self.asked, "owed": self.owed, "skips": self.skips}, indent=1))
         new.replace(self.state / "asked.json")
 
+    def by_hand(self, check, head):
+        """Whether the commit's status is from a run that someone started by hand: this service's all have a link."""
+        found = self.status_of(check, head)
+        return found is not None and not found.get("target_url")
+
+    def status_of(self, check, head):
+        """The newest status that the commit has by the check's name, or None."""
+        try:
+            listed = gh(f"repos/{check.repo}/commits/{head}/status?per_page=100")[0]["statuses"]
+            return next((status for status in listed if status["context"] == check.name), None)
+        except (IndexError, KeyError, TypeError) as error:
+            raise Trouble("GitHub's answer about a commit's statuses can't be read") from error
+
     def post(self, key, head, state, words, link=None):
+        """Posts a status, but never over one from a run by hand."""
         check, words = self.check_of(key), self.cleaner.text(words)
-        fields = {"state": state, "context": check.name, "description": words[:140], **({"target_url": link} if link else {})}
+        if self.by_hand(check, head):
+            return log(f"{key}, {head[:10]}: has a status from a run by hand, so not posted: {state}, {words}")
+        link = link or f"https://github.com/{check.repo}/pull/{key.rpartition(' ')[2]}"
+        fields = {"state": state, "context": check.name, "description": words[:140], "target_url": link}
         gh(f"repos/{check.repo}/statuses/{head}", *(part for item in fields.items() for part in ("-f", "=".join(item))))
         log(f"{key}, {head[:10]}: {state}, {words}")
 
@@ -418,22 +450,64 @@ class Service:
                     continue
                 asking = {}
                 for number, pull in pulls.items():
+                    key = f"{name} {number}"
+                    taken_up = self.asked.get(key, {}).get("head") == pull.head
+                    if pull.own and check.skip and not taken_up and self.skipped(check, key, pull):
+                        continue
                     if check.label not in pull.labels:
                         continue
                     if pull.own:
-                        asking[f"{name} {number}"] = pull
+                        asking[key] = pull
                     elif (name, number) not in self.forks:
                         self.forks.add((name, number))
                         log(f"{name} {number}: from a fork, so it never runs here")
                 for key in [key for key in self.asked if self.check_of(key) is check]:
-                    if key not in asking:
-                        gone = int(key.rpartition(" ")[2]) not in pulls
-                        self.drop(key, "the pull request was closed" if gone else "its label was taken off")
-                    elif asking[key].head != self.asked[key]["head"]:
+                    pull = pulls.get(int(key.rpartition(" ")[2]))
+                    if pull is None:
+                        self.drop(key, "the pull request was closed")
+                    elif pull.head != self.asked[key]["head"]:
                         self.drop(key, "a newer commit came")
+                    elif key not in asking:
+                        self.drop(key, "its label was taken off")
                 for key, pull in asking.items():
                     self.asked.setdefault(key, {"head": pull.head, "since": time.time(), "tries": 0})
+                # Kept while its pull request is open, as a branch can go back to a commit.
+                for key in [key for key in self.skips if key.startswith(f"{name} ")]:
+                    if int(key.split(" ")[-2]) not in pulls:
+                        del self.skips[key]
         self.save()
+
+    def skipped(self, check, key, pull):
+        """Whether the commit needs no run, which it is told here, as is one that needs the label."""
+        known = self.skips.setdefault(f"{key} {pull.head}", {})
+        try:
+            if "needless" not in known:
+                # A run that is going uses the checkout, so that stays as it is.
+                fresh = self.run is None or self.run.check is not check
+                known["needless"] = self.needless(check, self.checkout(check, fresh), pull.head)
+            if "told" not in known:
+                if known["needless"]:
+                    self.post(key, pull.head, "success", "Nothing to run: no file here changes what this checks")
+                    known["told"] = True
+                elif check.label not in pull.labels:
+                    # A result stays, also once its label is taken off.
+                    if self.status_of(check, pull.head) is None:
+                        self.post(key, pull.head, "pending", f"{ADD}{check.label}: this pull request needs a run")
+                    known["told"] = True
+        except Trouble as trouble:
+            log(f"{key}: {trouble}")
+        return known.get("needless", False)
+
+    def needless(self, check, checkout, head):
+        """Whether the check's own command says that the commit needs no run."""
+        command = command_of(check.skip, checkout, head)
+        try:
+            done = subprocess.run(command, cwd=checkout, stdin=subprocess.DEVNULL, capture_output=True, timeout=300)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise Trouble(f"{command[0]}: {error}") from error
+        if done.returncode not in (0, NEEDS_RUN):
+            raise Trouble(f"{command[0]} ended with {done.returncode}: {done.stderr.decode(errors='replace').strip()}")
+        return done.returncode == 0
 
     def drop(self, key, why):
         entry = self.asked.pop(key)
@@ -483,27 +557,38 @@ class Service:
             return log(f"{key}: {trouble}")
         if not (pull.open and pull.own and pull.head == entry["head"] and check.label in pull.labels):
             return
+        try:
+            if self.by_hand(check, pull.head):
+                # It counts, whatever it says, so there is nothing to run and nothing to post.
+                entry.update(result=["success", "Walked by hand"], done=True)
+                return log(f"{key}: has a status from a run by hand, which counts")
+        except Trouble as trouble:
+            return log(f"{key}: {trouble}")
         entry["folder"] = f"{datetime.now(timezone.utc):%Y%m%d-%H%M%S-%f}-{check.slug}-{number}-{pull.head[:10]}"
         entry["tries"] += 1
         entry.pop("page", None)
         entry["say"] = f"Running on {self.settings.machine} since {datetime.now(timezone.utc):%H:%M} UTC"
         self.save()
         try:
-            self.run = Run(check, key, pull.head, checkout, self.state / "runs" / entry["folder"])
+            self.run = Run(check, key, number, pull.head, checkout, self.state / "runs" / entry["folder"])
         except OSError as error:
             log(f"{key}: {error}")
             entry["result"] = ["error", "Couldn't run: its command could not be started"]
 
-    def checkout(self, check):
-        """The branch the owner trusts, as GitHub has it now."""
+    def checkout(self, check, fresh=True):
+        """The branch the owner trusts, as GitHub has it now, or as it was for a run that is going."""
         folder = self.state / "checkouts" / f"{check.repo.replace('/', '-')}-{check.slug}"
         if not folder.exists():
             folder.parent.mkdir(exist_ok=True)
             with tempfile.TemporaryDirectory(dir=folder.parent) as new:
                 git(new, "clone", "--quiet", "--no-checkout", f"https://github.com/{check.repo}.git", "clone")
                 Path(new, "clone").rename(folder)
+            fresh = True
+        if not fresh:
+            return folder
         git(folder, "fetch", "--quiet", "origin", f"+refs/heads/{check.branch}:refs/remotes/origin/{check.branch}")
-        git(folder, "checkout", "--quiet", "--force", "--detach", f"refs/remotes/origin/{check.branch}")
+        # A container may read the tool's files as another user. The folder they are in stays closed to others.
+        git(folder, "checkout", "--quiet", "--force", "--detach", f"refs/remotes/origin/{check.branch}", umask=0o022)
         return folder
 
     def end_run(self):
@@ -682,7 +767,7 @@ def try_once(service, name, number):
     log(f"Running {name} on commit {pull.head}. Nothing is posted or sent.")
     folder = Path(tempfile.mkdtemp(prefix=f"try-{check.slug}-{number}-", dir=service.state))
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
-    run = Run(check, "", pull.head, service.checkout(check), folder)
+    run = Run(check, "", number, pull.head, service.checkout(check), folder)
     try:
         run.wait(run.left())
         state, words = run.result()

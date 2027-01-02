@@ -2,6 +2,7 @@ import {
   type WorkflowPictureMark,
   type WorkflowPicturedStep,
   workflowPictureMark,
+  workflowPictureRows,
   workflowShortCommit,
 } from "@t3tools/client-runtime/workflows";
 import type { AssetResource } from "@t3tools/contracts/assets";
@@ -32,15 +33,22 @@ export function WorkflowStepPictures(props: {
   if (pictures.length === 0 && picturesRefused === null) return null;
   return (
     <View className="gap-3 pt-1">
-      {pictures.map((picture) => (
-        <StepPicture
-          key={picture.attachmentId}
-          picture={picture}
-          environmentId={props.environmentId}
-          mark={
-            props.at === undefined ? null : workflowPictureMark(picture, props.beat.name, props.at)
-          }
-        />
+      {workflowPictureRows(pictures).map((row) => (
+        <View key={row[0].attachmentId} className="flex-row gap-2">
+          {row.map((picture) => (
+            <View key={picture.attachmentId} className="min-w-0 flex-1">
+              <StepPicture
+                picture={picture}
+                environmentId={props.environmentId}
+                mark={
+                  props.at === undefined
+                    ? null
+                    : workflowPictureMark(picture, props.beat.name, props.at)
+                }
+              />
+            </View>
+          ))}
+        </View>
       ))}
       {picturesRefused === null ? null : (
         <Text className="text-xs text-foreground-muted">{picturesRefused}</Text>

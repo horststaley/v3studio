@@ -1072,6 +1072,40 @@ it.effect("asks the owner for a new site, and for none that is open, refused or 
     // Under the project's proposals, whose ends the loop's watcher tells the dispatcher of.
     expect(started[0]?.key?.startsWith(`${sitesKey(OWN)}new.example.org/`)).toBe(true);
 
+    // SSH is asked for apart: an https Yes doesn't open it, and GitHub is never open so.
+    const overSsh = handlersWith(workflows, "dispatcher", {
+      dispatcher_all_sites: true,
+      dispatcher_sites_refused: "*.example.net",
+      dispatcher_ssh_sites: "git.example.com",
+      dispatcher_ssh_sites_refused: "no.example.com",
+    });
+    const askSsh = (site: string) =>
+      call({ action: "site", site, text: "To publish the package.", ssh: true }).pipe(
+        Effect.provide(overSsh),
+      );
+    for (const [site, says] of [
+      ["git.example.com", "is open to your box already, over SSH"],
+      ["no.example.com", "The owner said no to SSH to no.example.com"],
+      ["git.example.net", "The owner said no to SSH to git.example.net"],
+      ["github.com", "GitHub is never open over SSH"],
+      ["ssh.github.com", "GitHub is never open over SSH"],
+    ] as const) {
+      expect(yield* askSsh(site), site).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining(says),
+      });
+    }
+    expect(started).toHaveLength(1);
+    expect(yield* askSsh("new.example.org")).toMatchObject({ done: { runId: "card-1" } });
+    const asked = started.pop();
+    expect(asked?.payload).toEqual({
+      projectId: OWN,
+      site: "new.example.org",
+      why: "To publish the package.",
+      ssh: true,
+    });
+    expect(asked?.key?.startsWith(`${sitesKey(OWN)}new.example.org:ssh/`)).toBe(true);
+
     const off = yield* call({ action: "site", site: "new.example.org", text: "Its docs." }).pipe(
       Effect.provide(handlersWith(workflows, "dispatcher")),
     );

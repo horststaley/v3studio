@@ -37,11 +37,12 @@ export type Built = typeof Built.Type;
 
 /**
  * The builder's answer to one finding it was sent back, by the finding's number in its brief:
- * `fixed`, or `rejected` as not a real problem. It approves nothing.
+ * `fixed`, `rejected` as not a real problem, or `blocked` when nothing it can do from its box
+ * settles it, which goes to the owner. It approves nothing.
  */
 export const Answer = Schema.Struct({
   finding: PullNumber,
-  answer: Schema.Literals(["fixed", "rejected"]),
+  answer: Schema.Literals(["fixed", "rejected", "blocked"]),
   /** Why, in a sentence. */
   reason: Schema.String,
 });
@@ -69,8 +70,15 @@ export const Verdict = Schema.Struct({
   verdict: Schema.Literals(["approve", "changes"]),
   head: CommitId,
   findings: Schema.Array(Finding),
+  /** What it saw in the pictures of a check, when there were any. */
+  saw: Schema.optional(Schema.String),
 });
-export type Verdict = typeof Verdict.Type;
+/** One in a late round, which names apart what holds the merge, its `findings`, and what doesn't. */
+export const LateVerdict = Schema.Struct({
+  ...Verdict.fields,
+  small: Schema.optional(Schema.Array(Finding)),
+});
+export type Verdict = typeof LateVerdict.Type;
 
 /** The warden's answer to a gate request. */
 export const Gate = Schema.Struct({
@@ -124,8 +132,18 @@ export const Ci = Schema.Struct({
   failing: Schema.Array(Schema.String),
   /** Each check still waited for that isn't GitHub's own, with what it says. Absent when none is. */
   waiting: Schema.optional(Schema.Array(Schema.String)),
+  /** GitHub hasn't worked out yet whether the PR conflicts with its base. */
+  unsure: Schema.optional(Schema.Literal(true)),
   /** Last, as a long result is shown cut. Absent unless checks failed, and from an older read. */
   logs: Schema.optional(Schema.Array(JobLog)),
+  /**
+   * The builder's summary as the description had it then, null when it held none. The round's
+   * reviewers check this text and the merge card shows it, whatever became of the description
+   * since. Absent where no review can come next, and from an older read, whose reviewers got none.
+   */
+  summary: Schema.optional(
+    Schema.NullOr(Schema.Struct({ changes: Schema.String, unsure: Schema.NullOr(Schema.String) })),
+  ),
 });
 export type Ci = typeof Ci.Type;
 
@@ -152,8 +170,9 @@ export type Landed = typeof Landed.Type;
 
 /**
  * The ticket as the run first reads it. `messages` marks a run that gives its builder what its
- * dispatcher told it between steps, and `approval` one that looks for the owner's changes to the
- * ticket, so one from before either replays as it was.
+ * dispatcher told it between steps, `approval` one that looks for the owner's changes to the
+ * ticket, and `beside` one that reviews while the tests run, asks less of late rounds and asks the
+ * owner about what its builder can't settle, so one from before any of them replays as it was.
  */
 export const TicketFacts = Schema.Struct({
   key: Schema.String,
@@ -165,6 +184,7 @@ export const TicketFacts = Schema.Struct({
   messages: Schema.optional(Schema.Literal(true)),
   /** When the owner's last Yes to the ticket was kept, read just before it; null without one. */
   approval: Schema.optional(Schema.NullOr(Schema.String)),
+  beside: Schema.optional(Schema.Literal(true)),
 });
 export type TicketFacts = typeof TicketFacts.Type;
 
@@ -178,6 +198,20 @@ export const PicturesCheck = Schema.Struct({
   points: Schema.Array(Schema.String),
 });
 export type PicturesCheck = typeof PicturesCheck.Type;
+
+/** What a project's check that takes pictures (`pictures.check`) has of a head. */
+export const CheckPictures = Schema.Struct({
+  /** Its page on GitHub; null when it has none of this head, or it couldn't be read: `why`. */
+  url: Schema.NullOr(Schema.String),
+  why: Schema.NullOr(Schema.String),
+  /** Set when what it has couldn't be read. */
+  unread: Schema.optional(Schema.Literal(true)),
+  /** How many of its pictures differ from the base's, and how many of those the run keeps. */
+  differ: Schema.Number,
+  kept: Schema.Number,
+});
+export type CheckPictures = typeof CheckPictures.Type;
+
 /** The builder's answer to whether an approved PR has a part worth proving. */
 export const Offer = Schema.Struct({
   worth: Schema.Boolean,

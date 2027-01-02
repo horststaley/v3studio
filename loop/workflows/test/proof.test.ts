@@ -112,7 +112,7 @@ const asked = (world: World, name: string) =>
   world.answered.find((answered) => answered.name === name)!.request as {
     title: string;
     choices: Array<string>;
-    data: { body: string };
+    data: { body: string; onlyYou?: boolean };
   };
 /** The fix the builder pushes for round 1 changes the C file. */
 const fixing: Agent = (turn, world) => {
@@ -1605,6 +1605,7 @@ describe("proving a PR with Aristotle", () => {
         expect(card.title).toBe(
           "GEN-89's proof didn't start: Aristotle had no credits left. Try again?",
         );
+        expect(card.data).toMatchObject({ onlyYou: true });
         expect(merge(ended)).toContain("No proof: Aristotle had no credits left.");
         // The account's name is in the step for the owner alone.
         expect(JSON.stringify(result(ended, "proof/1/start")?.result)).toContain("Acme Orchard");
@@ -2164,7 +2165,7 @@ const withoutProofs = () => {
     [/\n {2}yield\* proving\.leaveTurns\([^\n]*/, ""],
     [/proving\.mergeWhy\(proofs, head, reason\)/, "reason"],
     [/proving\.mergeWhy\(proofs, head, first\)/, "first"],
-    [/\n {10}links: proving\.mergeLinks\(proofs, head\),/, ""],
+    [/\.\.\.proving\.mergeLinks\(proofs, head\), /, ""],
     [
       /\n {6}if \(proofs !== undefined && proving\.provesHead\(proofs\)\) \{[\s\S]*?\n {6}\}\n(?= {6}const held = yield\* screensSeen)/,
       "\n",

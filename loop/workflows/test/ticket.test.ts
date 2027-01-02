@@ -560,6 +560,7 @@ describe("the ticket run", () => {
       "advice",
       "base",
       "body",
+      "change",
       "head",
       "pictures",
       "pr",
@@ -624,38 +625,36 @@ describe("the ticket run", () => {
 
   it("waits for a check on the owner's own machine, and says what that waits for", async () => {
     const built = agents();
+    const status = { context: "Phones", creator: { login: "someone" } };
     const ended = await runTicket(
       scenario({
         agent: (turn, world) => {
           const said = built(turn, world);
           const pull = world.github.pulls.get(7);
-          if (turn.step === "build" && pull !== undefined) {
-            pull.labels = ["loop-check:Phones"];
-            const status = { context: "Phones", creator: { login: "someone" } };
-            // Taken up after the first look, and passed after the second.
-            const next = [
-              {
-                ...status,
-                state: "pending",
-                description: "Waiting for Newton: a run is going there",
-              },
-              { ...status, state: "success", description: "Passed in 31 min" },
-            ];
-            let looks = 0;
-            world.github.afterChecksRead = (commit) => {
-              const now = next[looks++ - 1];
-              if (now !== undefined) world.github.status(commit, now);
-            };
-          }
+          if (turn.step === "build" && pull !== undefined) pull.labels = ["loop-check:Phones"];
           return said;
         },
-        project: { ci: { poll: "100 millis", polls: 10 } },
+        // Both reviews are in by then. Taken up during the first wait, and passed once that showed.
+        sees: (seen, world) => {
+          const waits = seen.filter((step) => /^ci\/1\/\d+\/wait$/.test(step.name));
+          if (waits.length === 0) return;
+          const said = world.github.statuses.get(H1)?.[0]?.state;
+          if (said === undefined) {
+            world.github.status(H1, {
+              ...status,
+              state: "pending",
+              description: "Waiting for Newton: a run is going there",
+            });
+          } else if (said === "pending" && waits.at(-1)?.title?.includes("Newton") === true) {
+            world.github.status(H1, { ...status, state: "success", description: "Passed" });
+          }
+        },
+        project: { ci: { poll: "300 millis", polls: 50 } },
       }),
     );
     expect(ended.run.status).toBe("completed");
-    expect(
-      ended.steps.filter((step) => /^ci\/1\/\d+\/wait$/.test(step.name)).map((step) => step.title),
-    ).toEqual([
+    const waited = ended.steps.filter((step) => /^ci\/1\/\d+\/wait$/.test(step.name));
+    expect([...new Set(waited.map((step) => step.title))]).toEqual([
       "Phones: Asked for, and not taken up yet",
       "Phones: Waiting for Newton: a run is going there",
     ]);
@@ -795,13 +794,12 @@ describe("the ticket run", () => {
   });
 
   it("sends a conflict with the base at the merge back to the builder, then merges the updated head", async () => {
-    const base = agents();
     const ended = await runTicket(
       scenario({
-        agent: (turn, world) => {
-          const output = base(turn, world);
-          if (turn.step === "review/1/reviewer-2") world.github.pulls.get(7)!.conflicted = true;
-          return output;
+        warden: {
+          afterGate: ({ head }, world) => {
+            if (head === H1) world.github.pulls.get(7)!.conflicted = true;
+          },
         },
       }),
     );
@@ -913,6 +911,8 @@ describe("the ticket run", () => {
       "ci/1/1",
       "ci/1/2",
       "ci/1/3",
+      // Again before the gate.
+      "ci/1/4",
     ]);
     expect(ended.world.turns.map((turn) => turn.step)).not.toContain("fix/1");
   });
@@ -1451,6 +1451,8 @@ const beforeConflicts = () => {
   };
   edit("schemas.ts", '"closed", "conflict"]', '"closed"]');
   edit("github.ts", 'json.mergeable_state === "dirty"', "false");
+  // Nor did a review start while the tests ran.
+  edit("../ticket.ts", "          beside: true as const,\n", "");
   return folder;
 };
 
@@ -1820,6 +1822,7 @@ describe("a project that names its screens", () => {
   const looked = (steps: ReadonlyArray<string>) => () => ({
     pictures: [{ step: "build", role: "builder", commit: H1 }],
     viewed: steps,
+    shown: steps.map((step) => ({ step, of: "build" })),
   });
   const asked = (world: World) =>
     world.answered.map((answer) => {
@@ -1842,7 +1845,10 @@ describe("a project that names its screens", () => {
     expect(ended.run.status).toBe("completed");
     expect(merges(ended.world)).toEqual([{ number: 7, sha: H1, method: "squash" }]);
     expect(asked(ended.world)).toEqual([
-      [`merge/${H1}`, "Merge GEN-89's PR? It changes a screen, and no one took a picture of it."],
+      [
+        `merge/${H1}`,
+        "Merge GEN-89, Add a thing? It changes a screen, and no one took a picture of it.",
+      ],
     ]);
     // Asked before the gate, which the owner's answer then lets pass.
     const order = steps(ended);
@@ -1883,7 +1889,7 @@ describe("a project that names its screens", () => {
     expect(asked(ended.world)).toEqual([
       [
         `merge/${H1}`,
-        "Merge GEN-89's PR? It changes a screen, and no reviewer set to look at pictures saw them.",
+        "Merge GEN-89, Add a thing? It changes a screen, and no reviewer set to look at pictures saw them.",
       ],
     ]);
     // Held before the gate was ever asked.
@@ -1903,7 +1909,7 @@ describe("a project that names its screens", () => {
     expect(asked(ended.world)).toEqual([
       [
         `merge/${H1}`,
-        "Merge GEN-89's PR? This changes the phone app, which no box can run: no one has seen it on a phone.",
+        "Merge GEN-89, Add a thing? This changes the phone app, which no box can run: no one has seen it on a phone.",
       ],
     ]);
   });
@@ -1920,7 +1926,7 @@ describe("a project that names its screens", () => {
           // Read in the same step, after the files: the PR changes in between.
           pictures: (world) => {
             change(world.github.pulls.get(7)! as never);
-            return { pictures: [], viewed: [] };
+            return { pictures: [], viewed: [], shown: [] };
           },
           answer: (name) => (name === `merge/${H1}` ? "Merge" : undefined),
         }),
@@ -1973,6 +1979,232 @@ describe("a project that names its screens", () => {
     expect(brief("build")).toContain("`t3_picture_slots`");
     expect(brief("review/1/reviewer-1")).toContain("`t3_pictures_view`");
     expect(brief("review/1/reviewer-2")).toContain("You aren't set to look at pictures");
+  });
+
+  describe("with a check that takes pictures on the owner's machine", () => {
+    const checked = {
+      ...screens,
+      check: { name: "iPhone check", guide: "docs/phones.md" },
+    };
+    const PAGE = sha("page");
+    const LABEL = "loop-check:iPhone check";
+    const posts = (state: string, description: string, target_url?: string) => ({
+      context: "iPhone check",
+      state,
+      description,
+      creator: { login: "owner" },
+      ...(target_url === undefined ? {} : { target_url }),
+    });
+    const pageUrl = `https://github.com/${REPO}/tree/${PAGE}`;
+    /** The check has walked `head`, and its page says that `differs`. */
+    const walks = (world: World, head: string, differs: ReadonlyArray<string>, of = head) => {
+      world.github.status(head, posts("success", "Passed in 90 min", pageUrl));
+      world.github.pages.set(PAGE, {
+        message: `iPhone check of pull request 7, commit ${of}\n`,
+        files: {
+          "files/differs.txt": [`${differs.length} of 90 pictures`, ...differs, "other"].join("\n"),
+          ...Object.fromEntries(
+            differs.map((line) => [`files/differs/${line.split(" ")[1]}`, `picture of ${line}`]),
+          ),
+        },
+      });
+    };
+    /** What the run has once a reviewer was shown the check's pictures, and not the builder's. */
+    const sawCheck = {
+      pictures: [
+        { step: "build", role: "builder", commit: H1 },
+        { step: "pictures/1/check", role: "iPhone check", commit: H1 },
+      ],
+      viewed: ["review/1/reviewer-1"],
+      shown: [{ step: "review/1/reviewer-1", of: "pictures/1/check" }],
+    };
+    const run = (built: (world: World) => void, over: Partial<Scenario> = {}, saw?: string) =>
+      runTicket(
+        scenario({
+          project: { pictures: checked },
+          agent: (turn, world) => {
+            const output = changing(["apps/mobile/src/App.tsx"])(turn, world);
+            if (turn.step === "build") built(world);
+            return saw !== undefined && turn.step === "review/1/reviewer-1"
+              ? { ...(output as object), saw }
+              : output;
+          },
+          pictures: () => sawCheck,
+          answer: (name) => (name.startsWith("merge/") ? "Merge" : undefined),
+          ...over,
+        }),
+      );
+    const brought = (ended: { steps: ReadonlyArray<{ name: string }> }) =>
+      ended.steps.find((step) => step.name === "pictures/1/check") as
+        | { outcome?: string; bookkeeping?: boolean }
+        | undefined;
+
+    it("brings those that differ before the reviews, to the reviewers and the merge question", async () => {
+      const ended = await run(
+        (world) =>
+          walks(world, H1, [
+            "failed duo-open/FAILED-2-card.png",
+            "new duo-open/12-rain-dark.png",
+            "changed pro-upright/3-chats-light.png",
+            "changed ../../escape.png",
+          ]),
+        {},
+        "The rain page is new, and the chats have a badge.",
+      );
+      expect(ended.run.status).toBe("completed");
+      expect(ended.world.brought).toEqual([
+        {
+          step: "pictures/1/check",
+          from: "iPhone check",
+          commit: H1,
+          pictures: [
+            {
+              caption: "card on duo-open was missed: main's first if it has one, then this version",
+              view: "as it was",
+              png: Buffer.from("picture of failed duo-open/FAILED-2-card.png"),
+            },
+            {
+              caption: "rain on duo-open has no picture of main's to compare with",
+              view: "dark",
+              png: Buffer.from("picture of new duo-open/12-rain-dark.png"),
+            },
+            {
+              caption: "chats on pro-upright looks different: main's first, then this version",
+              view: "light",
+              png: Buffer.from("picture of changed pro-upright/3-chats-light.png"),
+            },
+          ],
+        },
+      ]);
+      const order = steps(ended);
+      expect(order.indexOf("ci/1/1")).toBeLessThan(order.indexOf("pictures/1/check"));
+      expect(order.indexOf("pictures/1/check")).toBeLessThan(order.indexOf("review/1/reviewer-1"));
+      expect(brought(ended)?.outcome).toBe(
+        "Brought the 3 pictures of the iPhone check that differ from main's or have none to compare with",
+      );
+      const brief = (step: string) => ended.world.turns.find((turn) => turn.step === step)!.prompt;
+      expect(brief("review/1/reviewer-1")).toContain("`pictures/1/check`");
+      expect(brief("review/1/reviewer-1")).toContain(pageUrl);
+      expect(brief("review/1/reviewer-2")).not.toContain("iPhone check");
+      expect(brief("build")).toContain(`labels[]=${LABEL}`);
+      expect(brief("build")).toContain("`docs/phones.md`");
+      const review = ended.steps.find((step) => step.name === "review/1/reviewer-1");
+      expect(review).toMatchObject({
+        points: ["In the pictures: The rain page is new, and the chats have a badge."],
+      });
+      expect(asked(ended.world)).toEqual([
+        [
+          `merge/${H1}`,
+          "Merge GEN-89, Add a thing? This changes the phone app: see the iPhone check's pictures below.",
+        ],
+      ]);
+      expect(ended.world.answered[0]!.request).toMatchObject({
+        links: [{ label: "All pictures of the iPhone check", url: pageUrl }],
+      });
+    });
+
+    it("asks about a screen whose pictures no reviewer saw, whoever saw the check's", async () => {
+      const ended = await run((world) => walks(world, H1, ["new duo-open/1-a-dark.png"]), {
+        agent: (turn, world) => {
+          const output = changing(["apps/web/src/page.tsx"])(turn, world);
+          if (turn.step === "build") walks(world, H1, ["new duo-open/1-a-dark.png"]);
+          return output;
+        },
+      });
+      expect(ended.run.status).toBe("completed");
+      expect(asked(ended.world)).toEqual([
+        [
+          `merge/${H1}`,
+          "Merge GEN-89, Add a thing? It changes a screen, and no reviewer set to look at pictures saw them.",
+        ],
+      ]);
+      expect(pictured(ended)?.points?.[0]).toMatch(/ looked only at the iPhone check's pictures$/);
+    });
+
+    it.each([
+      ["another commit", (world: World) => walks(world, H1, ["new duo-open/1-a-dark.png"], H2)],
+      [
+        "HTTP 404",
+        (world: World) => world.github.status(H1, posts("success", "Passed in 9 min", pageUrl)),
+      ],
+    ] as const)(
+      "keeps none of a page it can't take (%s), says so and goes on",
+      async (why, built) => {
+        const ended = await run(built);
+        expect(ended.run.status).toBe("completed");
+        expect(ended.world.brought).toMatchObject([{ commit: H1, pictures: [] }]);
+        expect(brought(ended)?.outcome).toContain("they couldn't be read");
+        expect(brought(ended)?.outcome).toContain(why);
+        expect(asked(ended.world)[0]![1]).toContain("no one has seen it on a phone");
+      },
+    );
+
+    it("takes the earlier head's away where the new one has none", async () => {
+      const ended = await run((world) => walks(world, H1, ["new duo-open/1-a-dark.png"]), {
+        agent: (turn, world) => {
+          if (turn.step === "review/1/reviewer-1") return reviews(world, turn, "changes");
+          if (turn.step === "build") walks(world, H1, ["new duo-open/1-a-dark.png"]);
+          if (turn.step !== "fix/1") return agents()(turn, world);
+          world.github.status(H2, posts("success", "Nothing to run: no file here changes it"));
+          return builds(world, turn, H2);
+        },
+      });
+      expect(ended.run.status).toBe("completed");
+      expect(ended.world.brought.map(({ commit, pictures }) => [commit, pictures.length])).toEqual([
+        [H1, 1],
+        [H2, 0],
+      ]);
+      expect(ended.steps.find((step) => step.name === "pictures/2/check")).toMatchObject({
+        outcome: "No pictures from the iPhone check: Nothing to run: no file here changes it",
+        bookkeeping: true,
+      });
+    });
+
+    it("says nothing of a page an earlier round read, once it can't be read", async () => {
+      const ended = await run(() => {}, {
+        agent: (turn, world) => {
+          if (turn.step === "review/1/reviewer-1") return reviews(world, turn, "changes");
+          // It pushes nothing, so the next round has the same head.
+          if (turn.step === "fix/1") world.github.pages.delete(PAGE);
+          const output = changing(["apps/mobile/src/App.tsx"])(turn, world);
+          if (turn.step === "build") walks(world, H1, ["new duo-open/1-a-dark.png"]);
+          return turn.step === "fix/1" ? builds(world, turn, H1) : output;
+        },
+      });
+      expect(ended.run.status).toBe("completed");
+      expect(ended.world.brought.map(({ commit, pictures }) => [commit, pictures.length])).toEqual([
+        [H1, 1],
+        [H1, 0],
+      ]);
+      expect(asked(ended.world)[0]![1]).toContain("no one has seen it on a phone");
+      expect(ended.world.answered[0]!.request).not.toMatchObject({ links: [{ url: pageUrl }] });
+    });
+
+    it("sends the builder back for the label, and waits once it is on", async () => {
+      const words = `Add the label ${LABEL}: this pull request needs a run`;
+      let waits = 0;
+      const ended = await run(() => {}, {
+        project: { pictures: checked, ci: { poll: "100 millis", polls: 5 } },
+        agent: (turn, world) => {
+          if (turn.step === "build") world.github.status(H1, posts("pending", words));
+          if (turn.step !== "fix/1") return agents()(turn, world);
+          // Walked once the run has looked again and waits.
+          world.github.afterChecksRead = () => {
+            if (++waits === 2) walks(world, H1, []);
+          };
+          const pushed = builds(world, turn, H1);
+          world.github.pulls.get(7)!.labels = [LABEL];
+          return pushed;
+        },
+      });
+      expect(ended.run.status).toBe("completed");
+      const fix = ended.world.turns.find((turn) => turn.step === "fix/1")!.prompt;
+      expect(fix).toContain(`iPhone check: ${words}`);
+      expect(steps(ended)).toContain("ci/2/2");
+      expect(ended.steps.find((step) => step.name === "pictures/2/check")).toMatchObject({
+        outcome: "No picture of the iPhone check looks different from main's",
+      });
+    });
   });
 
   it("runs as before for a project that names no screens", async () => {
@@ -2071,7 +2303,7 @@ describe("when reviews don't settle", () => {
       title: "GEN-89's reviews aren't settling after 5 rounds. Go on?",
       choices: ["Go on", INSTRUCT, "Stop"],
       data: {
-        advice: { choice: INSTRUCT },
+        advice: { choice: INSTRUCT, note: expect.stringContaining("recommends none") },
         body:
           "The reviewers' points aren't getting fewer. Points by round: round 1: 2, round 2: 2, round 3: 2, round 4: 2, round 5: 2.\n\n" +
           "The latest, which go to the builder next:\n\n```\nReviewer 2 (GPT): review/5/reviewer-2 point 1\nReviewer 2 (GPT): review/5/reviewer-2 point 2\n```",

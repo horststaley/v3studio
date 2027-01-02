@@ -246,7 +246,7 @@ over.
 
 ```json
 {"op":"sites","run":"run-52","step":"wake/3/0"}
-{"decision":"allow","reasons":["the sites the project's owner allows its dispatcher"],"policy_version":"9f2c…","sites":{"all":false,"allowed":["docs.example.com","*.example.org"],"refused":["tracker.example.net"]}}
+{"decision":"allow","reasons":["the sites the project's owner allows its dispatcher"],"policy_version":"9f2c…","sites":{"all":false,"allowed":["docs.example.com","*.example.org"],"refused":["tracker.example.net"],"ssh":["git.example.com"]}}
 ```
 
 The egress proxy asks this before it opens a tunnel for a dispatcher's box, and again while one is
@@ -808,9 +808,11 @@ A command as root and the use of a login also need the phone's key on the server
 
 ### What the owner is shown
 
-The apps show a question's title, its choices and `data.body`, never the rest of `data`. So the
-warden takes an answer as consent only to what its body showed, and requires the body to be
-exactly this, with nothing around it:
+The apps show a question's title, its choices and `data.body`. Of the rest of `data` they show only
+what informs, marked with who wrote it: a run's pictures, and a merge question's `data.change`,
+which says what the merge changes. None of it is part of what is agreed to. So the warden takes an
+answer as consent only to what its body showed, and requires the body to be exactly this, with
+nothing around it:
 
 - A `permit` question: the policy in `data.policy`, verbatim, in a fenced `cedar` block, which
   is `"```cedar\n" + policy + "\n```"`. A policy holding a backtick is refused, since no

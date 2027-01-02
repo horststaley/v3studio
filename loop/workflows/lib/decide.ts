@@ -97,8 +97,14 @@ export interface CommitStatus {
   readonly target_url?: string | null;
 }
 
-/** A PR's label that asks one of the owner's machines for the check it names: see `loop/checks`. */
-const ASKS_CHECK = /^loop-check:([A-Za-z0-9][A-Za-z0-9 ._-]{0,37})$/;
+/** The name of a check on one of the owner's machines: see `loop/checks`. */
+export const CHECK_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,37}$/;
+/** What a PR's label that asks for such a check starts with, before its name. */
+export const ASKS_CHECK = "loop-check:";
+
+/** Whether a check waits for the PR's label, which no one but the builder puts on. */
+const wantsLabel = ({ context, state, description }: CommitStatus) =>
+  state === "pending" && description?.startsWith(`Add the label ${ASKS_CHECK}${context}`) === true;
 
 // Any other conclusion, `stale` or one GitHub adds later among them, is a failure.
 const PASSED = new Set(["success", "neutral", "skipped"]);
@@ -120,30 +126,45 @@ export const failedJobs = (
 ];
 
 /**
- * Where CI stands from a head's check runs and the latest status of each context. Anything still
- * running is pending, so the failures sent back are all of them. `loop/gate` is the warden's, not
- * CI's. A head with nothing listed yet is pending: checks take a moment to appear after a push.
- * So is a check that one of the PR's `labels` asks for, until its machine has posted something.
+ * Where CI stands from a head's check runs and the latest status of each context. Pending while
+ * anything runs, so all its failures go back at once, and before anything is listed. `loop/gate`
+ * isn't CI's. A check that `labels` ask for, or `always` answers every PR, is waited for.
  */
 export const ciOf = (
   head: string,
   runs: ReadonlyArray<CheckRun>,
   statuses: ReadonlyArray<CommitStatus>,
-  labels: ReadonlyArray<string> = [],
+  /** Undefined when they weren't read. */
+  labels?: ReadonlyArray<string>,
+  always?: string,
 ): Ci => {
   const counted = statuses.filter((status) => status.context !== GATE_CONTEXT);
+  const asked = (labels ?? [])
+    .filter((label) => label.startsWith(ASKS_CHECK))
+    .map((label) => label.slice(ASKS_CHECK.length))
+    .filter((name) => CHECK_NAME.test(name));
+  const unlabelled = counted.filter(
+    (status) => labels !== undefined && wantsLabel(status) && !asked.includes(status.context),
+  );
+  const untaken = (name: string) => `${name}: Asked for, and not taken up yet`;
+  const said = ({ context, description }: CommitStatus) =>
+    description ? `${context}: ${description}` : context;
+  const unheard = (name: string) => !counted.some((status) => status.context === name);
   const waiting = [
     ...counted
-      .filter((status) => status.state === "pending")
-      .map(({ context, description }) => (description ? `${context}: ${description}` : context)),
-    ...labels
-      .flatMap((label) => ASKS_CHECK.exec(label)?.[1] ?? [])
-      .filter((name) => !counted.some((status) => status.context === name))
-      .map((name) => `${name}: Asked for, and not taken up yet`),
+      .filter((status) => status.state === "pending" && !unlabelled.includes(status))
+      .map((status) =>
+        wantsLabel(status) && labels !== undefined ? untaken(status.context) : said(status),
+      ),
+    ...asked.filter(unheard).map(untaken),
+    ...(always === undefined || asked.includes(always) || !unheard(always)
+      ? []
+      : [`${always}: No answer from its machine yet`]),
   ];
   const pending = runs.some((run) => run.status !== "completed") || waiting.length > 0;
   const failing = [
     ...runs.filter(runFailed).map((run) => `${run.name}: ${run.conclusion}`),
+    ...unlabelled.map(said),
     ...counted.filter(statusFailed).map((status) => {
       const more = [status.description, status.target_url].filter(Boolean).join(", ");
       return `${status.context}: ${status.state}${more === "" ? "" : ` (${more})`}`;
@@ -165,13 +186,24 @@ export const approves = (head: string, verdict: Verdict) =>
   verdict.verdict === "approve" && verdict.head === head;
 
 /**
+ * What a verdict asks to change, and the points beside that, which hold nothing. One that asks for
+ * changes and names only small points asks for those.
+ */
+export const named = ({ verdict, findings, small = [] }: Verdict) =>
+  verdict === "approve"
+    ? { asks: [], small: [...findings, ...small] }
+    : findings.length === 0
+      ? { asks: small, small: [] }
+      : { asks: findings, small };
+
+/**
  * What a round's reviews of `head` add up to, with the PR as it is now. A head that moved while
  * they read is reviewed again, never merged on an older head's verdicts. A verdict on another
  * head than the one asked about approves nothing.
  */
 export const afterReviews = (
   head: string,
-  now: Pull,
+  now: Pick<Pull, "state" | "head">,
   verdicts: ReadonlyArray<{ readonly reviewer: string; readonly verdict: Verdict }>,
 ): AfterReviews => {
   if (now.state !== "open") return { kind: "closed" };
@@ -184,11 +216,43 @@ export const afterReviews = (
       return [{ reviewer, summary: `reviewed ${verdict.head}, not ${head}; review again` }];
     }
     if (verdict.verdict === "approve") return [];
-    return verdict.findings.length === 0
+    const { asks } = named(verdict);
+    return asks.length === 0
       ? [{ reviewer, summary: "asked for changes without naming any" }]
-      : verdict.findings.map((finding) => ({ ...finding, reviewer }));
+      : asks.map((finding) => ({ ...finding, reviewer }));
   });
   return { kind: "changes", findings };
+};
+
+/**
+ * Where a round on `head` stands: what to do next, from CI as just read and the verdicts so far.
+ * Only `passed` goes on to a proof, the merge question or the gate. A finding goes to the builder
+ * at once. A head that failed gets no review. One that failed a check while others still run gets
+ * its first, which is told so, and then no further one.
+ */
+export type RoundStands =
+  | "closed"
+  | "moved"
+  | "changes"
+  | "conflict"
+  | "failing"
+  | "review"
+  | "wait"
+  | "passed";
+
+export const roundStands = (
+  head: string,
+  ci: Ci,
+  verdicts: ReadonlyArray<{ readonly verdict: Verdict }>,
+  reviewers: number,
+): RoundStands => {
+  if (ci.state === "closed") return "closed";
+  if (ci.head !== head) return "moved";
+  if (verdicts.some(({ verdict }) => !approves(head, verdict))) return "changes";
+  if (ci.state === "conflict" || ci.state === "failing") return ci.state;
+  const all = verdicts.length >= reviewers;
+  if (verdicts.length === 0 || (!all && ci.failing.length === 0)) return "review";
+  return all && ci.state === "passing" ? "passed" : "wait";
 };
 
 /** The description the warden's `loop/gate` status has when it gated this PR in this run. */
@@ -242,12 +306,41 @@ export const gateStatusProblem = (
 /** Why a change's screens weren't seen, as one line the merge question carries. */
 export const PHONE_LINE =
   "This changes the phone app, which no box can run: no one has seen it on a phone.";
+/** The same when the project's check has a page of the head. */
+const phoneLine = (
+  check: { readonly name: string; readonly differ: number; readonly kept: number },
+  seen: boolean,
+) =>
+  check.differ === 0
+    ? `This changes the phone app, and no picture of the ${check.name} looks different.`
+    : check.kept === 0
+      ? `This changes the phone app, and the ${check.name}'s pictures are only on its page.`
+      : `This changes the phone app: see the ${check.name}'s pictures below.${seen ? "" : " No reviewer set to look at pictures saw them."}`;
 export const NO_PICTURES_LINE = "It changes a screen, and no one took a picture of it.";
 export const NOT_LOOKED_LINE =
   "It changes a screen, and no reviewer set to look at pictures saw them.";
 
 const matches = (file: string, globs: ReadonlyArray<string>) =>
   globs.some((glob) => NodePath.posix.matchesGlob(file, glob));
+
+/**
+ * Which steps were shown the pictures that the run's agents took, and which those that step
+ * `brought` has from the project's check: having seen the one says nothing of the other, nor of those that
+ * the check took of an earlier head.
+ */
+export const whoSaw = (
+  seen: {
+    readonly viewed: ReadonlyArray<string>;
+    readonly shown: ReadonlyArray<{ readonly step: string; readonly of: string }>;
+  },
+  brought: string,
+) => {
+  const isCheck = (step: string) => /^pictures\/\d+\/check$/.test(step);
+  const check = seen.shown.filter(({ of }) => of === brought).map(({ step }) => step);
+  const checks = seen.shown.filter(({ of }) => isCheck(of)).map(({ step }) => step);
+  const others = seen.shown.filter(({ of }) => !isCheck(of)).map(({ step }) => step);
+  return { check, agents: seen.viewed.filter((by) => !checks.includes(by) || others.includes(by)) };
+};
 
 /**
  * Whether the owner is asked about the head's screens before the gate, and why: when it changes a
@@ -260,18 +353,38 @@ export const picturesHold = (input: {
   readonly complete: boolean;
   readonly paths: ReadonlyArray<string>;
   readonly phone: ReadonlyArray<string>;
+  /** How many its agents took. The check's don't count: they show no screen of `paths`. */
   readonly pictures: number;
+  /** The steps that were shown those. */
   readonly viewed: ReadonlyArray<string>;
   readonly reviewers: ReadonlyArray<string>;
   /** The reviewers set to look at pictures. */
   readonly seeing: ReadonlyArray<string>;
   readonly round: number;
   readonly who: (reviewer: string) => string;
+  /** What the project's check that takes pictures has of the head, when it has a page of it. */
+  readonly check?:
+    | {
+        readonly name: string;
+        readonly differ: number;
+        readonly kept: number;
+        /** The steps that were shown its pictures. */
+        readonly viewed: ReadonlyArray<string>;
+      }
+    | undefined;
 }): { readonly hold: string | null; readonly points: ReadonlyArray<string> } => {
   const phone = input.files.some((file) => matches(file, input.phone));
   const screens = !input.complete || input.files.some((file) => matches(file, input.paths));
   if (!phone && !screens) return { hold: null, points: [] };
-  const looked = (name: string) => input.viewed.includes(`review/${input.round}/${name}`);
+  const { check } = input;
+  const among = (steps: ReadonlyArray<string> | undefined) => (reviewer: string) =>
+    steps?.some((step) =>
+      [`review/${input.round}/${reviewer}`, `pictures/${input.round}/check/${reviewer}`].includes(
+        step,
+      ),
+    ) === true;
+  const looked = among(input.viewed);
+  const lookedAtCheck = among(check?.viewed);
   const points = input.reviewers.map((reviewer) => {
     const who = input.who(reviewer);
     if (!input.seeing.includes(reviewer)) {
@@ -279,13 +392,16 @@ export const picturesHold = (input: {
     }
     return looked(reviewer)
       ? `${who} looked at the pictures`
-      : `${who} didn't look at the pictures`;
+      : lookedAtCheck(reviewer)
+        ? `${who} looked only at the ${check?.name}'s pictures`
+        : `${who} didn't look at the pictures`;
   });
-  const seen = input.reviewers.some(
-    (reviewer) => input.seeing.includes(reviewer) && looked(reviewer),
-  );
+  const seeing = input.reviewers.filter((reviewer) => input.seeing.includes(reviewer));
+  const seen = seeing.some(looked);
   const lines = [
-    ...(phone ? [PHONE_LINE] : []),
+    ...(phone
+      ? [check === undefined ? PHONE_LINE : phoneLine(check, seeing.some(lookedAtCheck))]
+      : []),
     ...(!screens ? [] : input.pictures === 0 ? [NO_PICTURES_LINE] : seen ? [] : [NOT_LOOKED_LINE]),
   ];
   return { hold: lines.length === 0 ? null : lines.join(" "), points };

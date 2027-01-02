@@ -1,4 +1,8 @@
-import { needsYouAbout, type NeedsYouItem } from "@t3tools/client-runtime/state/needs-you";
+import {
+  needsYouAbout,
+  needsYouGroups,
+  type NeedsYouItem,
+} from "@t3tools/client-runtime/state/needs-you";
 import { T, part, plural, useGT } from "gt-react";
 import type { ReactNode } from "react";
 
@@ -65,7 +69,7 @@ function ItemRow({
 }
 
 /**
- * Everything waiting on the user, oldest first, or one line saying nothing is. The project names
+ * Everything waiting on the user, in its groups, oldest first, or one line saying nothing is. The project names
  * and server labels come from the caller, so the list draws from what it is handed.
  */
 export function NeedsYouList({
@@ -108,18 +112,34 @@ export function NeedsYouList({
   }
   return (
     <>
-      <ul aria-label={gt`Waiting for you`}>
-        {items.map((item) => (
-          <ItemRow
-            key={item.key}
-            item={item}
-            selected={item.key === openKey}
-            project={project(item)}
-            serverLabel={serverLabel(item)}
-            onSelect={() => onSelect(item.key)}
-          />
-        ))}
-      </ul>
+      {needsYouGroups(items).map(({ group, items }) => (
+        <section key={group} aria-labelledby={`needs-you-${group}`}>
+          <h2
+            id={`needs-you-${group}`}
+            className="px-4 pt-3 pb-1 text-xs font-medium text-muted-foreground"
+          >
+            {group === "decide" ? (
+              <T context="heading over the questions that wait for a decision">Decide</T>
+            ) : (
+              <T context="heading over what waits for the user to do it elsewhere">
+                Only you can do
+              </T>
+            )}
+          </h2>
+          <ul aria-labelledby={`needs-you-${group}`}>
+            {items.map((item) => (
+              <ItemRow
+                key={item.key}
+                item={item}
+                selected={item.key === openKey}
+                project={project(item)}
+                serverLabel={serverLabel(item)}
+                onSelect={() => onSelect(item.key)}
+              />
+            ))}
+          </ul>
+        </section>
+      ))}
       {more}
     </>
   );

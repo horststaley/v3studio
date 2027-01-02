@@ -27,7 +27,24 @@ const toolsFor = Effect.fn("test.toolsFor")(function* (machine: EnvironmentId) {
     toView: () =>
       Effect.sync(() => {
         asked.push("toView");
-        return { total: 0, pictures: [] };
+        // One too large to be shown, and two that are.
+        const one = {
+          caption: "Home",
+          view: "wide",
+          role: "builder",
+          commit: null,
+          takenAt: "now",
+        };
+        const pictures = [
+          { ...one, step: "fix/1", width: 9000, height: 10, png: new Uint8Array(1) },
+          { ...one, step: "build", width: 10, height: 10, png: new Uint8Array(1) },
+          { ...one, step: "build", width: 10, height: 10, png: new Uint8Array(1) },
+        ];
+        return { total: 3, pictures };
+      }),
+    viewed: (runId: string, step: string, of: ReadonlyArray<string>) =>
+      Effect.sync(() => {
+        asked.push(`${step} of ${runId} saw ${of.join()}`);
       }),
   };
   const layer = Layer.merge(
@@ -81,7 +98,7 @@ it.effect("a step of a run on this machine takes and views its pictures", () =>
     const { slots, view, asked } = yield* toolsFor(HERE);
     expect(slots).toMatchObject({ uploads: [{ url: "/mcp/pictures/token", caption: "Home" }] });
     expect(view._tag).toBe("Success");
-    expect(asked).toEqual(["slots", "toView"]);
+    expect(asked).toEqual(["slots", "toView", "review/1/kimi of run-1 saw build"]);
   }),
 );
 

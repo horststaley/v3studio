@@ -167,7 +167,11 @@ const proposeExperiment = Effect.fn("dispatch.proposeExperiment")(function* (
 const askForSite = Effect.fn("dispatch.askForSite")(function* (
   workflows: Workflows.Workflows["Service"],
   projectId: ProjectId,
-  input: ActInput & { readonly site?: string | undefined; readonly text?: string | undefined },
+  input: ActInput & {
+    readonly site?: string | undefined;
+    readonly text?: string | undefined;
+    readonly ssh?: boolean | undefined;
+  },
 ) {
   if (input.site === undefined || input.text === undefined) {
     return yield* invalid("site needs `site` and, in `text`, why you need it.");
@@ -176,6 +180,12 @@ const askForSite = Effect.fn("dispatch.askForSite")(function* (
   if (!DispatcherSites.isSiteName(site)) {
     return yield* invalid(
       "`site` is one site's whole name, such as docs.example.com: no address, local name, port, path or *.",
+    );
+  }
+  const ssh = input.ssh === true;
+  if (ssh && DispatcherSites.isGitHub(site)) {
+    return yield* invalid(
+      "GitHub is never open over SSH: `git` and `gh` in your box reach it over https already.",
     );
   }
   const why = input.text.trim();
@@ -188,23 +198,31 @@ const askForSite = Effect.fn("dispatch.askForSite")(function* (
     .of(projectId)
     .pipe(Effect.mapError(refused));
   if (sites === null) return yield* invalid("Your project's dispatcher is off now.");
-  const standing = DispatcherSites.standingOf(sites, site);
+  const standing = ssh
+    ? DispatcherSites.sshStandingOf(sites, site)
+    : DispatcherSites.standingOf(sites, site);
   if (standing === "allowed") {
     return yield* invalid(
-      `${site} is open to your box already, over https on its usual port. If it still fails, the trouble is elsewhere.`,
+      `${site} is open to your box already, over ${ssh ? "SSH" : "https"} on its usual port. If it still fails, the trouble is elsewhere.`,
     );
   }
   if (standing === "refused") {
     return yield* invalid(
-      `The owner said no to ${site}, which holds until they change it in the project's workflow settings. Do without it.`,
+      `The owner said no to ${ssh ? `SSH to ${site}` : site}, which holds until they change it in the project's workflow settings. Do without it.`,
     );
   }
   const { runId } = yield* workflows
     .start(
       "loop-dispatcher-site",
-      { projectId, site, why, ...(yield* replacing(workflows, projectId, input.replaces)) },
       {
-        idempotencyKey: yield* newKey(`${sitesKey(projectId)}${site}/`),
+        projectId,
+        site,
+        why,
+        ...(ssh ? { ssh } : {}),
+        ...(yield* replacing(workflows, projectId, input.replaces)),
+      },
+      {
+        idempotencyKey: yield* newKey(`${sitesKey(projectId)}${site}${ssh ? ":ssh" : ""}/`),
         ...(yield* aboutDispatcher(projectId)),
       },
     )
