@@ -305,14 +305,17 @@ export const compare = (walk: string, main: string, out: string) => {
     const same = bytes[0] !== undefined && bytes[1] !== undefined && bytes[0].equals(bytes[1]);
     const kind =
       failed || missed?.has(step) === true ? "failed" : mains === undefined ? "new" : "changed";
-    if (same && kind === "changed") return [];
+    const [said, mainSaid] = [at, mains].map((png) => {
+      const text = png === undefined ? undefined : read(png.replace(/\.png$/, ".txt"));
+      return text === undefined ? undefined : wordsOf(text.toString());
+    });
+    const sameWords = said !== undefined && said === mainSaid;
+    if (same && sameWords && kind === "changed") return [];
     try {
       pictures = bytes.map((each) => decodePng(each!));
       if (kind === "changed") {
-        const words = [at, mains!].map((png) => read(png.replace(/\.png$/, ".txt"))?.toString());
-        const said = words.map((text) => (text === undefined ? undefined : wordsOf(text)));
         pixels = changed(pictures[1]!, pictures[0]!);
-        if (said[0] === undefined || said[0] !== said[1]) pixels ??= 0;
+        if (!sameWords) pixels ??= 0;
       }
     } catch {
       // It can't be read, so it counts, and has no picture beside main's.

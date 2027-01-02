@@ -180,6 +180,9 @@ describe("compare", () => {
     assert.deepEqual(told(now, main).lines, ["0 of 1 pictures aren't as in main's last walk"]);
     const other = walk({ "pro-upright/1-chats-light": screen([[0, 0, 3, 3]]) }, [], "other words");
     assert.include(told(other, main).lines, "changed pro-upright/1-chats-light.png");
+    // Words that only a screen reader reads leave the picture as it was, to the last byte.
+    const unseen = walk({ "pro-upright/1-chats-light": screen() }, [], "other words");
+    assert.include(told(unseen, main).lines, "changed pro-upright/1-chats-light.png");
   });
 
   it("counts a picture when it can't tell, and all of them without a walk of main", () => {

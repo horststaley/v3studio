@@ -2155,6 +2155,26 @@ describe("a project that names its screens", () => {
       });
     });
 
+    it("says nothing of a page an earlier round read, once it can't be read", async () => {
+      const ended = await run(() => {}, {
+        agent: (turn, world) => {
+          if (turn.step === "review/1/reviewer-1") return reviews(world, turn, "changes");
+          // It pushes nothing, so the next round has the same head.
+          if (turn.step === "fix/1") world.github.pages.delete(PAGE);
+          const output = changing(["apps/mobile/src/App.tsx"])(turn, world);
+          if (turn.step === "build") walks(world, H1, ["new duo-open/1-a-dark.png"]);
+          return turn.step === "fix/1" ? builds(world, turn, H1) : output;
+        },
+      });
+      expect(ended.run.status).toBe("completed");
+      expect(ended.world.brought.map(({ commit, pictures }) => [commit, pictures.length])).toEqual([
+        [H1, 1],
+        [H1, 0],
+      ]);
+      expect(asked(ended.world)[0]![1]).toContain("no one has seen it on a phone");
+      expect(ended.world.answered[0]!.request).not.toMatchObject({ links: [{ url: pageUrl }] });
+    });
+
     it("sends the builder back for the label, and waits once it is on", async () => {
       const words = `Add the label ${LABEL}: this pull request needs a run`;
       let waits = 0;

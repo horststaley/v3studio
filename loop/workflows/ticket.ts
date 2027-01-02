@@ -802,7 +802,11 @@ export const ticket = workflow(
           ),
         ),
       );
-      if (read.url === null) return undefined;
+      if (read.url === null) {
+        // An earlier round may have read one of the same head, whose pictures are gone now.
+        checkPages.delete(head);
+        return undefined;
+      }
       checkPages.set(head, { ...read, url: read.url });
       return read.kept === 0 ? undefined : { ...read, url: read.url, name: check.name, step: name };
     });

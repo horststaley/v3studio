@@ -139,7 +139,7 @@ card, and its briefs tell the builder about the label. A walk of some hours need
 | `lock`       | The file the tool locks while it runs, so that a run started by hand or by loopd isn't taken for a slow one. Optional  |
 
 A `skip` command that ends any other way is tried again at the next look. Until then a commit without the label has no
-status, and one with it is run.
+status, and one with it is run. Its answer stands for that commit, as a result does, also once the main branch has moved on.
 
 The checks run one at a time, those of all repositories together, the longest waiting first. Whether the machine has room
 is the command's to say, by an exit status in `later`, as `x86sim.sh` does with 4. A second check, such as one for frame

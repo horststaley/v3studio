@@ -92,11 +92,12 @@ up](#the-service):
    - `files/status.txt` counts the steps that were missed, and `files/report.txt` names each and says why.
    - `files/<phone>/FAILED-….png` is the screen that a step was missed on, and the `.txt` beside it is
      what a screen reader reads there. A failed step was tried twice, so it is rarely chance.
-   - `log.txt` has the rest. `files/differs.txt` names the pictures that
+   - `files/log.txt` has the rest. `files/differs.txt` names the pictures that
      [aren't as main's](#which-pictures-differ).
 
    Fix what your change broke, or correct your step's words if it is the step that is wrong, and push.
-   If the status says "Couldn't run", or the reason isn't your change, push an empty commit.
+   If the status says "Couldn't run", where the page's own `log.txt` may say more, or the reason isn't
+   your change, push an empty commit.
 
 ### Which pictures differ
 

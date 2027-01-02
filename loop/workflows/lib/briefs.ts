@@ -412,7 +412,7 @@ const checkLines = (check: NonNullable<Build["check"]>, repo: string) => {
       : [
           `If your change can show in those pictures, read \`${check.guide}\` first: it says how to add steps of your own, so that what you add is in them.`,
         ]),
-    `When that check failed, its status links to a page: a commit that no branch has, too large to fetch whole. Read single files of it: \`gh api -H 'Accept: application/vnd.github.raw' 'repos/${repo}/contents/files/report.txt?ref=COMMIT'\`. \`files/report.txt\` names each missed step and why, each \`FAILED-….png\` under \`files/\` is the screen it was missed on, and \`log.txt\` has the rest. If your change isn't the reason, as when it says "Couldn't run", push an empty commit to have it tried again.`,
+    `When that check failed, its status links to a page: a commit that no branch has, too large to fetch whole. Read single files of it: \`gh api -H 'Accept: application/vnd.github.raw' 'repos/${repo}/contents/files/report.txt?ref=COMMIT'\`. \`files/report.txt\` names each missed step and why, each \`FAILED-….png\` under \`files/\` is the screen it was missed on, and \`files/log.txt\` has the rest. If your change isn't the reason, as when it says "Couldn't run", which \`log.txt\` may say more of, push an empty commit to have it tried again.`,
   ];
 };
 
