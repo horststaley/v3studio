@@ -213,8 +213,8 @@ const FileEntry = Schema.Struct({
 type FileEntry = typeof FileEntry.Type;
 
 /**
- * Aristotle's CLI and the folder its login keeps the loop's key in, which the CLI alone reads:
- * the run passes the folder, never the key.
+ * Aristotle's CLI and the folder its login keeps the loop's key in, which only the CLI and the Python
+ * installed with it read: the run passes the folder, never the key.
  */
 const Aristotle = Schema.Struct({ cli: Absolute, config: Absolute });
 

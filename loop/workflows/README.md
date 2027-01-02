@@ -444,7 +444,7 @@ To set it up for a project:
 
    The settings name that folder, never the key. The run gives the CLI the folder as its
    `XDG_CONFIG_HOME` and an environment with nothing else of the server's, its proxy settings
-   among them, so the CLI alone reads the key. No box mounts the folder.
+   among them, so only the CLI and the Python installed with it read the key. No box mounts the folder.
 
 3. Name the CLI and the folder, both as absolute paths, at the top of `projects.json`. Then
    set "Prove with Aristotle" for the project in the app, with "Wait for a proof"

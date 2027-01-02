@@ -136,7 +136,7 @@ describe("what a proof that is going has refuted", () => {
     expect(wait.title).toBe("Aristotle: 1 refuted, 1 still open, 981 credits so far");
     expect(wait.taskPoints).toEqual([
       expect.stringMatching(/^At \d\d:\d\d UTC, of 2 properties: 1 refuted, 1 still open\.$/),
-      "Refuted so far: “bounded holds.” Counterexample: “bounded fails when head is 8.” Files that show it: “checks/bounded.c”, “checks/bounded.trace”. (“bounded”, “src/ring.c:12”)",
+      "Refuted so far: “bounded holds.” Counterexample: “bounded fails when head is 8.” Files that show it: “checks/bounded.c”, “checks/bounded.trace”. Its name: “bounded”. In the file: “src/ring.c:12”.",
       expect.stringMatching(/^This is what Aristotle says\. It checks that only when the run ends/),
       expect.stringMatching(/ Aristotle's run has cost 981 credits so far\.$/),
       expect.stringContaining("The numbers last changed at"),

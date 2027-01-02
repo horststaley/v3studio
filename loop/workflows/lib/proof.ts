@@ -1035,9 +1035,8 @@ export const standingWord = (outcome: Property["outcome"] | null) =>
 /** Quoted words as the end of a sentence, which their own full stop may be already. */
 const ended = (quotes: string) => (/[.!?…]”$/.test(quotes) ? quotes : `${quotes}.`);
 
-/** What is wrong comes first, as the apps show a point's first lines, and the names last. */
+/** What is wrong comes first, as the apps show a point's first lines. */
 const refutedPoint = (name: string, { states, why, at, paths, morePaths }: Refutation) => {
-  const names = [...(states === "" ? [] : [name]), ...(at === null ? [] : [at])].map(inQuotes);
   return [
     `Refuted so far: ${ended(inQuotes(states === "" ? name : states))}`,
     why === "" ? "No counterexample given." : `Counterexample: ${ended(inQuotes(why))}`,
@@ -1046,7 +1045,8 @@ const refutedPoint = (name: string, { states, why, at, paths, morePaths }: Refut
       : [
           `Files that show it: ${paths.map(inQuotes).join(", ")}${morePaths === 0 ? "" : ` and ${morePaths} more`}.`,
         ]),
-    ...(names.length === 0 ? [] : [`(${names.join(", ")})`]),
+    ...(states === "" ? [] : [`Its name: ${ended(inQuotes(name))}`]),
+    ...(at === null ? [] : [`In the file: ${ended(inQuotes(at))}`]),
   ].join(" ");
 };
 

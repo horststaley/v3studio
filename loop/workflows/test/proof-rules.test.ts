@@ -563,7 +563,7 @@ describe("how a proof reads in the Workflows tab", () => {
       expect(points.length).toBeLessThanOrEqual(12);
       return points.flatMap((point) =>
         point.startsWith("Refuted so far: “n stays below 8. ")
-          ? [/\(“(p\d+)”, “src\/a\.c:3”\)$/.exec(point)?.[1]]
+          ? [/ Its name: “(p\d+)”\. In the file: “src\/a\.c:3”\.$/.exec(point)?.[1]]
           : point.startsWith("Also refuted: ")
             ? [point]
             : [],
@@ -571,7 +571,9 @@ describe("how a proof reads in the Workflows tab", () => {
     };
     expect(
       waitingTask(["src/a.c"], progressOf([refuted("1")], [], AT), undefined).points[1],
-    ).toMatch(/ Files that show it: “a\.c” and 8 more\. \(“p1”, “src\/a\.c:3”\)$/);
+    ).toMatch(
+      / Files that show it: “a\.c” and 8 more\. Its name: “p1”\. In the file: “src\/a\.c:3”\.$/,
+    );
     // The five of one look, each in a point of its own.
     expect(wholes(5, [])).toEqual(["p1", "p2", "p3", "p4", "p5"]);
     expect(wholes(3)).toEqual(["p2", "p3", "Also refuted: “p1” (by an earlier run)"]);
