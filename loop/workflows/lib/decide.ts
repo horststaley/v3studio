@@ -165,6 +165,17 @@ export const approves = (head: string, verdict: Verdict) =>
   verdict.verdict === "approve" && verdict.head === head;
 
 /**
+ * What a verdict asks to change, and the points beside that, which hold nothing. One that asks for
+ * changes and names only small points asks for those.
+ */
+export const named = ({ verdict, findings, small = [] }: Verdict) =>
+  verdict === "approve"
+    ? { asks: [], small: [...findings, ...small] }
+    : findings.length === 0
+      ? { asks: small, small: [] }
+      : { asks: findings, small };
+
+/**
  * What a round's reviews of `head` add up to, with the PR as it is now. A head that moved while
  * they read is reviewed again, never merged on an older head's verdicts. A verdict on another
  * head than the one asked about approves nothing.
@@ -184,9 +195,10 @@ export const afterReviews = (
       return [{ reviewer, summary: `reviewed ${verdict.head}, not ${head}; review again` }];
     }
     if (verdict.verdict === "approve") return [];
-    return verdict.findings.length === 0
+    const { asks } = named(verdict);
+    return asks.length === 0
       ? [{ reviewer, summary: "asked for changes without naming any" }]
-      : verdict.findings.map((finding) => ({ ...finding, reviewer }));
+      : asks.map((finding) => ({ ...finding, reviewer }));
   });
   return { kind: "changes", findings };
 };

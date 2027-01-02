@@ -238,6 +238,7 @@ describe("a reviewer's brief in a late round", () => {
       expect(text).toContain("something the ticket asks for that is missing");
       expect(text).toContain("Never pass a fault in money, keys, logins or data off as one.");
       expect(text).toContain("name all you find");
+      expect(text).toContain("List every other point in `small`");
     }
   });
 
@@ -399,6 +400,20 @@ describe("a reviewer's brief in a later round", () => {
     expect(step).toContain("The builder's answers approve nothing");
     expect(step).toContain("review the whole change for new problems");
     expect(text.indexOf("## Earlier rounds")).toBeLessThan(text.indexOf("## This step"));
+  });
+
+  it("holds a late round's small points apart, quoted", () => {
+    const text = brief([
+      {
+        round: 1,
+        findings: [{ reviewer: "first", summary: "off by one" }],
+        answers: [{ finding: 1, answer: "fixed", reason: "It starts at 0." }],
+        small: [{ reviewer: "second", summary: "a long comment" }],
+      },
+    ]);
+    expect(text).toContain(
+      "Small point, from second, which the builder wasn't asked to fix:\n\n```text\na long comment\n```",
+    );
   });
 
   it("says when the builder's result had no answers, as one stored before they were asked for", () => {

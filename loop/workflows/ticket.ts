@@ -31,6 +31,7 @@ import {
   branchesOf,
   branchOf,
   movesToStarted,
+  named,
   notOurs,
   picturesHold,
   prName,
@@ -80,6 +81,7 @@ import {
   Pull,
   Reviewed,
   TicketFacts,
+  LateVerdict,
   Verdict,
 } from "./lib/schemas.ts";
 import { reviewsIn } from "./lib/tellDispatcher.ts";
@@ -773,13 +775,15 @@ export const ticket = workflow(
     /**
      * Polls CI on the PR's head, in steps `<name>/<poll>` after the last one in `at`, until it's no
      * longer pending; to `begin` a round's reviews, only until GitHub says whether the PR conflicts.
-     * `again`, for a head known to have passed, it says so no second time.
+     * `again`, for a head known to have passed, it says so no second time. With `head`, it waits for
+     * that head alone: once another is pushed, it's the next round's.
      */
     const ciOf = Effect.fn(function* (
       name: string,
       round: number,
       at = { last: 0 },
       why?: "begin" | "again",
+      head?: string,
     ) {
       const begin = why === "begin";
       for (let poll = 1; ; poll++) {
@@ -789,7 +793,8 @@ export const ticket = workflow(
           ? ci.unsure === true && (ci.state === "pending" || poll <= SOON_LOOKS)
           : ci.state === "pending";
         // The quick looks come on top of the project's own.
-        if (!waits || poll >= p.ci.polls + (begin ? SOON_LOOKS : 0)) return ci;
+        if (!waits || (head !== undefined && ci.head !== head)) return ci;
+        if (poll >= p.ci.polls + (begin ? SOON_LOOKS : 0)) return ci;
         // GitHub works a conflict out within seconds of the first look.
         const soon = begin && poll <= SOON_LOOKS;
         yield* sleep(
@@ -933,7 +938,7 @@ export const ticket = workflow(
      */
     const testsSince = Effect.fn(function* (round: number, head: string, looks: { last: number }) {
       if (!beside) return null;
-      const ci = yield* ciOf(`ci/${round}`, round, looks, "again");
+      const ci = yield* ciOf(`ci/${round}`, round, looks, "again", head);
       if (ci.state === "closed") return yield* stop(`${pr} was closed`);
       if (ci.head !== head) return "moved" as const;
       if (ci.state === "pending") return yield* stillRunning(ci, round);
@@ -1039,7 +1044,13 @@ export const ticket = workflow(
             yield* sleep(`checks/${round}/${attempt}/wait`, span(p.ci.poll), {
               label: { title: "Waiting for checks before the merge", group: words.round(round) },
             });
-            const ci = yield* ciOf(`checks/${round}/${attempt}`, round);
+            const ci = yield* ciOf(
+              `checks/${round}/${attempt}`,
+              round,
+              undefined,
+              undefined,
+              beside ? head : undefined,
+            );
             if (ci.state === "closed") return yield* stop(`${pr} was closed`);
             if (ci.head !== head) return "moved" as const;
             if (ci.state === "failing") return { failing: ci.failing, logs: ci.logs };
@@ -1195,6 +1206,7 @@ export const ticket = workflow(
       head: string,
       findings: Earlier["findings"],
       checks?: FailedChecks,
+      small: Earlier["small"] = [],
     ) {
       const fixed = yield* sendBack(
         `fix/${round}`,
@@ -1202,7 +1214,7 @@ export const ticket = workflow(
         round,
         head,
       );
-      earlier.push({ round, findings, answers: fixed.answers });
+      earlier.push({ round, findings, answers: fixed.answers, small });
       // A builder that pushed nothing leaves the head the round just reviewed.
       pending = fixed.head === head ? undefined : "fix";
       if (!beside) return;
@@ -1330,6 +1342,7 @@ export const ticket = workflow(
       // Once for all of the round's reviewers, so they judge by one text.
       yield* ticketChanged(`ticket/${round}`, round);
       const turns = p.review_order === "turns";
+      const isLate = beside && p.late_round !== undefined && round >= p.late_round;
       const reviewing = Effect.fn("reviewing")(function* (
         reviewer: Project["reviewers"][number],
         index: number,
@@ -1361,7 +1374,7 @@ export const ticket = workflow(
             earlier,
             instructions,
           ),
-          returns: Verdict,
+          returns: isLate ? LateVerdict : Verdict,
           timeout: span(p.timeouts.review),
           label: {
             title: `${who} is reviewing`,
@@ -1424,7 +1437,7 @@ export const ticket = workflow(
             ci = yield* readCi(`ci/${round}/${++looks.last}`, round, known, found);
           }
         } else if (stands === "wait") {
-          ci = yield* ciOf(`ci/${round}`, round, looks);
+          ci = yield* ciOf(`ci/${round}`, round, looks, undefined, head);
           // Still running after all its looks, which ends the run below.
           if (ci.state === "pending" && ci.head === head) break;
         } else break;
@@ -1491,6 +1504,12 @@ export const ticket = workflow(
         pending = "moved";
         continue;
       }
+      // What a late round names beside what it asks for: the next reviewers get it, not the builder.
+      const beyond = verdicts.flatMap(({ reviewer, verdict }) =>
+        isLate && verdict.head === head
+          ? named(verdict).small.map((one) => ({ ...one, reviewer }))
+          : [],
+      );
       if (next?.kind === "changes") {
         // Only rounds that asked for changes count: an approval the run went on past isn't one.
         tally.push({ round, points: next.findings.length });
@@ -1527,7 +1546,7 @@ export const ticket = workflow(
             instructions.push({ round, ...said.instruction });
           }
         }
-        yield* sendBackFindings(round, head, next.findings, checks);
+        yield* sendBackFindings(round, head, next.findings, checks, beyond);
         continue;
       }
       if (stands !== "passed") {
@@ -1536,7 +1555,7 @@ export const ticket = workflow(
       }
       // Points an approval named don't hold the merge: they go to the PR's Known limits.
       const small = verdicts.flatMap(({ reviewer, verdict }) =>
-        verdict.findings.map(
+        named(verdict).small.map(
           (finding) => `${reviewerWord.get(reviewer) ?? reviewer}: ${point(finding)}`,
         ),
       );
@@ -1582,7 +1601,7 @@ export const ticket = workflow(
             .join("\n");
           // Tests that failed while it ran go to the builder with what it refuted.
           if (beside) ci = yield* readCi(`ci/${round}/${++looks.last}`, round, true, true);
-          yield* sendBackFindings(round, head, proven.findings, failedOn(head, ci));
+          yield* sendBackFindings(round, head, proven.findings, failedOn(head, ci), beyond);
           continue;
         }
       }

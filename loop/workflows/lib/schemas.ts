@@ -71,7 +71,12 @@ export const Verdict = Schema.Struct({
   head: CommitId,
   findings: Schema.Array(Finding),
 });
-export type Verdict = typeof Verdict.Type;
+/** One in a late round, which names apart what holds the merge, its `findings`, and what doesn't. */
+export const LateVerdict = Schema.Struct({
+  ...Verdict.fields,
+  small: Schema.optional(Schema.Array(Finding)),
+});
+export type Verdict = typeof LateVerdict.Type;
 
 /** The warden's answer to a gate request. */
 export const Gate = Schema.Struct({

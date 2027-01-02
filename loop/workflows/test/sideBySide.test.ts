@@ -381,6 +381,21 @@ describe("a round's reviews beside its tests", () => {
     expect(late).toBeLessThanOrEqual(1);
   });
 
+  it("reviews a head pushed while it waits for the tests at once, not after that head's tests", async () => {
+    const ended = await round({
+      sees: (steps, { github }) => {
+        if (waitsForTests(steps) && github.pulls.get(7)!.head === H1) {
+          github.checks.set(H2, [RUNNING]);
+          github.push(7, H2);
+        }
+        if (going(steps, "review/2/reviewer-1")) github.checks.set(H2, [PASSED]);
+      },
+    });
+    expect(ended.run.status).toBe("completed");
+    expect([ended.gated, merged(ended)]).toEqual([[H2], [H2]]);
+    expect(prompt(ended.world, "review/2/reviewer-1")).toContain("checks still run at this commit");
+  });
+
   it("runs every review and the tests at once where the project asks for that", async () => {
     let all = false;
     const ended = await round({
@@ -560,6 +575,23 @@ describe("the tests read again after a merge card, which can wait for days", () 
     expect([ended.gated, merged(ended)]).toEqual([[H1, H2], [H2]]);
     expect(turns(ended.world)).not.toContain("fix/1");
   });
+
+  it("reviews it at once, also while its tests still run", async () => {
+    const ended = await carded(
+      ({ github }) => {
+        github.checks.set(H2, [RUNNING]);
+        github.push(7, H2);
+      },
+      {
+        sees: (steps, { github }) => {
+          if (going(steps, "review/2/reviewer-1")) github.checks.set(H2, [PASSED]);
+        },
+      },
+    );
+    expect(ended.run.status).toBe("completed");
+    expect([ended.gated, merged(ended)]).toEqual([[H1, H2], [H2]]);
+    expect(prompt(ended.world, "review/2/reviewer-1")).toContain("checks still run at this commit");
+  });
 });
 
 /** The workflow as it was before a review started while the tests ran. */
@@ -663,5 +695,53 @@ describe("a late round", () => {
     expect(prompt(ended.world, "review/2/reviewer-1")).toContain(
       "This is round 2, and from round 2 on less holds the merge.",
     );
+  });
+
+  it("keeps small points from the builder, and gives them to the next reviewers", async () => {
+    const ended = await round({
+      project: { late_round: 1 },
+      tests: (steps) => (going(steps, FIRST) ? [PASSED] : undefined),
+      // Nothing it can't settle is asked about a point it never got.
+      answer: () => "Stop",
+      said: (turn, output) =>
+        turn.step === FIRST
+          ? {
+              ...output,
+              verdict: "changes",
+              findings: finding("It rounds twice."),
+              small: finding("A comment is long."),
+            }
+          : turn.step === "review/2/reviewer-1"
+            ? { ...output, small: finding("The comment is still long.") }
+            : undefined,
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(merged(ended)).toEqual([H2]);
+    expect(ended.world.answered).toEqual([]);
+    expect(prompt(ended.world, "fix/1")).toContain("It rounds twice.");
+    expect(prompt(ended.world, "fix/1")).not.toContain("A comment is long.");
+    for (const step of ["review/2/reviewer-1", "review/2/reviewer-2"]) {
+      const text = prompt(ended.world, step);
+      expect(text.slice(text.indexOf("which the builder wasn't asked to fix"))).toContain(
+        "A comment is long.",
+      );
+    }
+    const body = ended.world.github.pulls.get(7)!.body;
+    expect(body).toContain("The comment is still long.");
+    expect(body).not.toContain("A comment is long.");
+  });
+
+  it("is held by changes that name only small points, which the builder then gets", async () => {
+    const ended = await round({
+      project: { late_round: 1 },
+      tests: (steps) => (going(steps, FIRST) ? [PASSED] : undefined),
+      said: (turn, output) =>
+        turn.step === FIRST
+          ? { ...output, verdict: "changes", small: finding("A comment is long.") }
+          : undefined,
+    });
+    expect(ended.run.status).toBe("completed");
+    expect([ended.gated, merged(ended)]).toEqual([[H2], [H2]]);
+    expect(prompt(ended.world, "fix/1")).toContain("A comment is long.");
   });
 });

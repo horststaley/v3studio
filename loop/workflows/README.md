@@ -153,17 +153,20 @@ require `loop/gate` from its App.
 ### Reviews beside the tests
 
 A round starts its first review once GitHub says that the head doesn't conflict with the base, or
-all of them where the project has them at once. A head that conflicts, or whose tests have all ended
-by then with one that failed, gets no review and goes back at once. Where one failed and others still
-run, the first review starts, so that the builder gets all of it in one fix. The reviewer is told
-that the tests still run, which is never a finding, and what failed so far, to name only what in the
-change causes it.
+all of them where the project has them at once. It waits for that word as long as for the tests, but
+only about a minute on a head whose tests have passed: GitHub's answer is in by then, or the run
+goes on without it, and the merge still refuses a conflict. A head that conflicts, or whose tests
+have all ended by then with one that failed, gets no review and goes back at once. Where one failed
+and others still run, the first review starts, so that the builder gets all of it in one fix. The
+reviewer is told that the tests still run, which is never a finding, and what failed so far, to name
+only what in the change causes it.
 
-- A finding goes to the builder at once. Tests that have failed by then go in the same fix step:
-  the findings whole, and the logs cut so that all of it stays within one limit, unless the findings
-  alone pass it. It says how many logs it had no room for.
-- Tests that fail during a review let it end, and no other reviewer starts on that head. If a rerun
-  turns them green, the next one does.
+- A finding goes to the builder at once. Tests that have failed by then go in the same fix step: the
+  findings and the names of the failed checks whole, and the logs in the room that those leave of
+  60,000 characters. It says how many logs it had no room for.
+- Tests that fail during a review let it end, and no other reviewer starts on that head. Where others
+  still run, the run waits for them, and if a rerun turned the failed ones green by then, the next
+  reviewer starts. Once all ended and one failed, the head goes back.
 - Once every reviewer approved, the run only waits for the tests, and holds no agent or box.
 - Another push drops the head: no further look at its checks, no further reviewer, no approval kept.
 
@@ -179,7 +182,10 @@ reviewer asks for changes only for a fault the last fix brought in or left, for 
 crash, a loss of data or a security or money fault that the ticket's own use can reach, or for
 something the ticket asks for that is missing. It approves with the rest and names it, as small
 points are named in any round. It never passes a fault in money, keys, logins or data off as
-small. Where a project's own brief for reviewers asks for more, this rule wins from that round on: a
+small. A reviewer that asks for changes lists the small points apart, in `small`: the builder isn't
+asked to fix them, they don't count as points of the round, and the next reviewers get them to name
+again with their approval. One that asks for changes and lists only small points holds the merge with
+those. Where a project's own brief for reviewers asks for more, this rule wins from that round on: a
 brief speaks to every round alike, and the rule is what ends a ticket whose rounds go on over small
 points. A project that wants its brief to hold for longer raises the number. The owner's
 instructions in a run come before both.

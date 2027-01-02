@@ -502,7 +502,7 @@ export interface FailedChecks {
   readonly logs?: ReadonlyArray<JobLog> | undefined;
 }
 
-/** How much of a fix's brief its findings, the checks that failed and their logs take together. */
+/** How much of a fix's brief the logs of failed checks fill, with the findings and the checks' names. */
 export const FIX_LIMIT = 60_000;
 /** The least of a log worth giving, with the line that names it. */
 const LOG_LEAST = 1_000;
@@ -669,7 +669,7 @@ const checksRun = (failing: ReadonlyArray<string>) => [
  */
 const lateRound = (round: number, late: number) => [
   `This is round ${round}, and from round ${late} on less holds the merge. Look as closely as in any round, and name all you find, but submit \`changes\` only for these: a fault that the last fix brought in or left; a wrong result, a crash, a loss of data, or a security or money fault that the ticket's own use can reach; something the ticket asks for that is missing.`,
-  "Anything else is a known limit: submit `approve`, and list it in `findings` with the small points. Never pass a fault in money, keys, logins or data off as one.",
+  "Anything else is a known limit: it holds nothing, and you list it with the small points. Never pass a fault in money, keys, logins or data off as one.",
   "This comes before anything above that asks for more before you approve, but for the owner's instructions.",
 ];
 
@@ -679,6 +679,8 @@ export interface Earlier {
   readonly findings: ReadonlyArray<Finding & { readonly reviewer: string }>;
   /** Undefined when the builder's result has none, as one stored before builders answered. */
   readonly answers: ReadonlyArray<Answer> | undefined;
+  /** What a late round named beside them, which the builder wasn't sent. */
+  readonly small?: ReadonlyArray<Finding & { readonly reviewer: string }>;
 }
 
 /** How much of the earlier rounds a reviewer's brief holds: about 12 rounds of 10 findings. */
@@ -736,7 +738,13 @@ export const earlierRounds = (earlier: ReadonlyArray<Earlier>) => {
     const one = earlier[at]!;
     const answers = one.answers === undefined ? undefined : answersTo(one.findings, one.answers);
     const heading = `### Round ${one.round}\n\n${answers === undefined ? "The builder gave no answers in this round.\n\n" : ""}`;
-    const findings = one.findings.map((_, index) => earlierFinding(one, index, answers));
+    const findings = [
+      ...one.findings.map((_, index) => earlierFinding(one, index, answers)),
+      ...(one.small ?? []).map(
+        (small) =>
+          `Small point, from ${small.reviewer}, which the builder wasn't asked to fix:\n\n${clipped(point(small), FINDING_LIMIT)}\n`,
+      ),
+    ];
     // Once a round is left out, so is every older one. Only the newest round is ever cut short.
     let fit = 0;
     if (left === undefined) {
@@ -824,8 +832,8 @@ export const reviewerBrief = (
       ...(late ? lateRound(review.round, review.late!) : []),
       ...(late
         ? [
-            "Submit `verdict` `approve` unless one of those holds the merge, or `changes` with each finding that does (`summary`, and `file` and `line` where there is one), then every other point, its `summary` starting with `Small:`.",
-            "With `approve`, list every point that doesn't hold the merge as `findings`, a sentence each: the owner sees them beside the merge question and in the pull request's description.",
+            "Submit `verdict` `approve` with no `findings` unless one of those holds the merge, or `changes` with each finding that does in `findings` (`summary`, and `file` and `line` where there is one). Those go to the builder.",
+            "List every other point in `small`, a sentence each, with either verdict. The builder isn't asked to fix them. With your approval the owner sees them beside the merge question and in the pull request's description, so name an earlier round's small point again if it still stands.",
           ]
         : [
             "Submit `verdict` `approve` only if you would merge it as it is, or `changes` with each finding (`summary`, and `file` and `line` where there is one).",

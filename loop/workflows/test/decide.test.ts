@@ -197,6 +197,22 @@ describe("afterReviews", () => {
       findings: [{ reviewer: "second", summary: "asked for changes without naming any" }],
     });
   });
+  it("sends back only what holds the merge, and small points where changes name nothing else", () => {
+    const sent = (over: Partial<Verdict>) =>
+      afterReviews(A, pull(), both(verdict(), verdict({ verdict: "changes", ...over })));
+    const small = [{ summary: "a long comment" }];
+    expect(sent({ findings: [{ summary: "off by one" }], small })).toEqual({
+      kind: "changes",
+      findings: [{ reviewer: "second", summary: "off by one" }],
+    });
+    expect(sent({ small })).toEqual({
+      kind: "changes",
+      findings: [{ reviewer: "second", summary: "a long comment" }],
+    });
+    expect(afterReviews(A, pull(), both(verdict({ small }), verdict()))).toEqual({
+      kind: "approved",
+    });
+  });
 });
 
 describe("roundStands", () => {
@@ -389,6 +405,14 @@ describe("a review's outcome", () => {
     expect(outcome(verdict({ findings: [{ summary: "naming" }] }))).toEqual({
       text: "GPT approved, with 1 small point that doesn't hold the merge",
       points: ["naming"],
+    });
+    // Beside what it asks for, small points are told apart.
+    const findings = [{ summary: "off" }];
+    expect(
+      outcome(verdict({ verdict: "changes", findings, small: [{ summary: "naming" }] })),
+    ).toEqual({
+      text: "GPT asked for 1 change, and named 1 small point that doesn't hold the merge",
+      points: ["off", "Small: naming"],
     });
   });
 });

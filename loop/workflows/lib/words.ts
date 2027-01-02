@@ -1,6 +1,7 @@
 // How the ticket run's steps read in the apps and `workflow show`. Display alone: a step's name,
 // which replays and the warden key on, never changes for any of this.
 import { answersTo, inline, point, written, type SendBack, type TicketChange } from "./briefs.ts";
+import { named } from "./decide.ts";
 import type { Message } from "./messages.ts";
 import type { Look } from "./ticketChange.ts";
 import type { Answer, Ci, Fixed, Gate, Landed, PicturesCheck, Pull, Verdict } from "./schemas.ts";
@@ -87,22 +88,21 @@ export const lasting = (seconds: number) =>
  * A reviewer's verdict on `head`, as the line under its step: what the round takes from it, as
  * `afterReviews` does, so a verdict on another commit is never read as this one's.
  */
-export const verdictOutcome = (who: string, head: string) => (verdict: Verdict) =>
-  verdict.head !== head
-    ? `${who} reviewed another commit, which counts as changes`
-    : verdict.verdict === "approve"
-      ? verdict.findings.length === 0
-        ? `${who} approved`
-        : {
-            text: `${who} approved, with ${count(verdict.findings.length, "small point that doesn't", "small points that don't")} hold the merge`,
-            points: verdict.findings.map(point),
-          }
-      : verdict.findings.length === 0
-        ? `${who} asked for changes without naming any`
-        : {
-            text: `${who} asked for ${count(verdict.findings.length, "change", "changes")}`,
-            points: verdict.findings.map(point),
-          };
+export const verdictOutcome = (who: string, head: string) => (verdict: Verdict) => {
+  if (verdict.head !== head) return `${who} reviewed another commit, which counts as changes`;
+  const { asks, small } = named(verdict);
+  const beside = count(small.length, "small point that doesn't", "small points that don't");
+  if (verdict.verdict === "approve") {
+    return small.length === 0
+      ? `${who} approved`
+      : { text: `${who} approved, with ${beside} hold the merge`, points: small.map(point) };
+  }
+  if (asks.length === 0) return `${who} asked for changes without naming any`;
+  return {
+    text: `${who} asked for ${count(asks.length, "change", "changes")}${small.length === 0 ? "" : `, and named ${beside} hold the merge`}`,
+    points: [...asks.map(point), ...small.map((one) => `Small: ${point(one)}`)],
+  };
+};
 
 type Ticket = { readonly displayKey: string; readonly title: string };
 
