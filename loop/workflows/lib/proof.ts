@@ -900,8 +900,8 @@ export const refutedNews = (
   };
 };
 
-/** How many refuted properties a look keeps whole: as many as its step's page has room for. */
-const WHOLE = 8;
+/** How many refuted properties a look keeps whole: as many as fit beside the counts and the claim. */
+const WHOLE = POINTS - 2;
 
 /**
  * How far a proof is, from how its project's properties stand, as `since` splits a result. `before`
@@ -963,8 +963,9 @@ export const progressOf = (
 
 /**
  * How far a proof is after `look`, from how far it `had` come. Numbers the look couldn't read stay as
- * they last were, with their time and cost. With numbers of its own it says too where it couldn't
- * read the cost, as an older one would seem to be of that time.
+ * they last were, with their time, beside the cost it read, or their own where it read none. With
+ * numbers of its own it says too where it couldn't read the cost, as an older one would seem to be
+ * of that time.
  */
 export const later = (had: ProofFar, look: ProofFar): ProofFar => {
   const progress = look.progress ?? had.progress;

@@ -580,7 +580,7 @@ describe("how a proof reads in the Workflows tab", () => {
     // The five of one look, each in a point of its own.
     expect(wholes(5, [])).toEqual(["p1", "p2", "p3", "p4", "p5"]);
     expect(wholes(3)).toEqual(["p2", "p3", "p1, earlier"]);
-    expect(wholes(9).at(-1)).toContain("“p1” (by an earlier run)");
+    expect(wholes(11).at(-1)).toContain("“p1” (by an earlier run)");
     const earlier = {
       ...refuted("1"),
       refutation: { ...refuted("1").refutation, states: "n < 8" },
@@ -626,6 +626,25 @@ describe("how a proof reads in the Workflows tab", () => {
     const leads = ["Refuted so far: ", "Aristotle took back ", "Its other properties: "];
     for (const lead of leads) expect(full.some((point) => point.startsWith(lead))).toBe(true);
     expect(full.filter((point) => / and \d+ more, on Aristotle$/.test(point))).toHaveLength(3);
+  });
+
+  it("gives as many refuted properties whole as the page holds", () => {
+    const refuted = Array.from({ length: 11 }, (_, n) => ({
+      ...standing(`${n}`, "refuted"),
+      updated: null,
+      refutation: { states: `s${n}`, why: `w${n}`, at: "src/a.c", paths: [], morePaths: 0 },
+    }));
+    const wholes = (number: number) => {
+      const { points } = waitingTask(
+        ["src/a.c"],
+        progressOf(refuted.slice(0, number), [], AT),
+        undefined,
+      );
+      expect(points.length).toBeLessThanOrEqual(12);
+      return points.filter((point) => point.includes("Counterexample: ")).length;
+    };
+    // The counts, ten of them and what such a claim is worth; the name of one more takes a point.
+    expect([8, 9, 10, 11].map(wholes)).toEqual([8, 9, 10, 9]);
   });
 
   it("holds the longest refuted property whole, wherever its words break", () => {
