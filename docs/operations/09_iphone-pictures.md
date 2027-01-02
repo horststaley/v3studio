@@ -120,7 +120,8 @@ changes, after the standing pages, on every phone in light and dark:
 - `name`: up to 20 small letters, digits and hyphens, a letter first, and no other page's name.
 - `press`: what to press, in order. The first is a tab: `control:` and `Chats`, `Needs you`, `PRs`,
   `Issues`, `Workflows` or `Settings`. PRs and Issues share a tab: the walk switches it to the one
-  that is asked for. Usage is a row in Settings.
+  that is asked for. Usage is a row in Settings. `{ "gone": "…" }` between two presses waits until that
+  is gone, and presses nothing.
 - `shows`: what must be on the screen then. `gone`, if given, is what must not be.
   Most of the screen must also turn dark with the phone.
 - `on`, if given, is where the page is: `duo-folded`, `duo-open`, `duo-open-turned`, `pro-upright`.
