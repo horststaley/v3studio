@@ -61,6 +61,19 @@ describe("how an update ended", () => {
     expect(
       endOf("sudo: unable to resolve host example\nsudo: a password is required", SECOND),
     ).toEqual({ end: "refused", why: "a password is required" });
+    expect(
+      endOf(
+        `sudo: studio is not allowed to execute '/usr/local/sbin/v3studio-update --wait 100 ${SECOND}' as root on example\n`,
+        SECOND,
+      ),
+    ).toEqual({
+      end: "refused",
+      why: "studio is not allowed to execute '/usr/local/sbin/v3studio-update --wait 100 the new version' as root on example",
+    });
+    // Only a warning, as the updater went on: what it said counts.
+    const warned = `sudo: unable to resolve host example\nAsking GitHub about ${SECOND}`;
+    expect(endOf(warned, SECOND).end).toBe("cut");
+    expect(endOf(`${warned}\nDone: the server runs ${SECOND}`, SECOND).end).toBe("done");
   });
 });
 

@@ -170,7 +170,7 @@ export const endOf = (said: string, commit: string): Ended => {
     } else if (/^The server runs \S+ again, with its database as it was$/.test(line)) {
       end = { end: "back", why };
     }
-    const own = /^(?:v3studio-update|sudo): (.+)$/.exec(line)?.[1];
+    const own = /^v3studio-update: (.+)$/.exec(line)?.[1];
     if (own === undefined) return;
     if (own.includes("BUT ITS WORKFLOWS DON'T WORK")) {
       end = { end: "odd", why: after(/./)[0] ?? why };
@@ -184,13 +184,17 @@ export const endOf = (said: string, commit: string): Ended => {
     else if (/^GitHub .*didn't answer$/.test(own)) {
       end = { end: "unanswered", why: own.replace(/no such commit in \S+,/, "no such version,") };
     } else if (own.includes("is older than what is installed")) end = { end: "older" };
-    else if (line.startsWith("sudo: ") && !/a password is required|command not found/.test(own)) {
-      // A warning of sudo's, which then goes on.
-    } else {
+    else {
       why = own.replace(/[;,] nothing changed$|[.:]$/g, "").replaceAll(commit, "the new version");
       // Once the server was stopped, only its word that it is back says what came of it.
       end = stopped ? undefined : { end: "refused", why };
     }
   });
+  // `sudo` warns and goes on, or refuses: then the updater says nothing, and its last word is why.
+  const spoken = lines.filter((line) => line.trim() !== "");
+  const refusal = /^sudo: (.+)$/.exec(spoken.at(-1) ?? "")?.[1];
+  if (refusal !== undefined && spoken.every((line) => line.startsWith("sudo: "))) {
+    return { end: "refused", why: refusal.replaceAll(commit, "the new version") };
+  }
   return end ?? { end: "cut", runs: installed() ?? null };
 };
