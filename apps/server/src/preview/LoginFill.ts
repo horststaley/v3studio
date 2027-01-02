@@ -3,10 +3,10 @@ import type { CDPSession } from "playwright-core";
 
 import { SIGNED_IN_FIELDS, SNAPSHOT_WORLD } from "./ServerBrowserPage.ts";
 
-// Field rule, the owner's choice: Fill types a value only into a field the page clearly marks
-// for it (autocomplete, or a lone email field in the password's form, or the one password
-// field). Any other value waits for the person to tap its field. No names, captions or word
-// lists choose a field; a page that marks nothing gets a tap, not a smarter guess.
+// The owner's rule: Fill types a value only into a field the page clearly marks for it
+// (autocomplete, a lone email field in the password's form, the one password field). A stored
+// login an agent asked for also goes into a new-password field and its marked repeat. Anything
+// else waits for the person's tap: no names, captions or word lists choose a field.
 
 export type LoginFieldKind = "username" | "password" | "oneTimeCode";
 
@@ -363,12 +363,27 @@ const FILL_LOGIN_SCRIPT = `function (expected, values, stored) {
     const fresh = passwords.filter((input) => tokens(input).includes("new-password"));
     // The one marked current-password, or the page's only password field when none is marked
     // for a new one: beside a field for a new password, an unmarked one may be its repeat.
-    const password =
+    const known =
       current.length === 1
         ? current[0]
         : current.length === 0 && fresh.length === 0 && passwords.length === 1
           ? passwords[0]
           : null;
+    // A new account's password, and its repeat: the page's only password fields, all marked for it.
+    const signUp =
+      stored === true &&
+      current.length === 0 &&
+      (fresh.length === 1 || fresh.length === 2) &&
+      fresh.length === passwords.length &&
+      fresh.every(
+        (input) =>
+          markedFor(input, "new-password") &&
+          input.form === fresh[0].form &&
+          input.ownerDocument === fresh[0].ownerDocument,
+      )
+        ? fresh
+        : [];
+    const password = known ?? signUp[0] ?? null;
     const named = candidates.filter(
       (input) => TEXT_TYPES.includes(input.type) && markedFor(input, "username", ["email"]),
     );
@@ -392,7 +407,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values, stored) {
     );
     const run = codes.length > 0 ? boxRun(codes[0], codes.length > 1 ? codes : candidates) : [];
     const whole = codes.length > 0 && codes.every((input) => run.includes(input));
-    return { username, password, oneTimeCode: whole ? codes[0] : null, codeRun: whole ? run : [] };
+    return { username, password, repeat: signUp[1] ?? null, oneTimeCode: whole ? codes[0] : null, codeRun: whole ? run : [] };
   };
   const fields = choose();
   // Focus runs the page's handlers, which can change, move, repurpose or add fields: the page is
@@ -434,6 +449,14 @@ const FILL_LOGIN_SCRIPT = `function (expected, values, stored) {
     // like submitting it or clearing the boxes away, is the page taking it.
     return true;
   };
+  // A new password goes into both of its fields or, where the page doesn't take the repeat, neither.
+  const setPassword = (input, value) => {
+    if (!setValue(input, value, "password")) return false;
+    if (!fields.repeat || setValue(fields.repeat, value, "repeat")) return true;
+    clear([input]);
+    refusedNow = true;
+    return false;
+  };
   const filled = [];
   const refused = [];
   for (const kind of ["username", "password", "oneTimeCode"]) {
@@ -442,7 +465,10 @@ const FILL_LOGIN_SCRIPT = `function (expected, values, stored) {
     if (typeof value !== "string" || value === "" || !field) continue;
     refusedNow = false;
     covers = stored === true && kind !== "username";
-    const done = kind === "oneTimeCode" ? setCode(field, value) : setValue(field, value, kind);
+    const done =
+      kind === "oneTimeCode" ? setCode(field, value)
+      : kind === "password" ? setPassword(field, value)
+      : setValue(field, value, kind);
     if (done) filled.push(kind);
     else if (refusedNow) refused.push(kind);
     if (leaving !== null) break;

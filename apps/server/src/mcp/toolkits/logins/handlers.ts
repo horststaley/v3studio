@@ -3,6 +3,7 @@ import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { LoginSummary } from "@t3tools/contracts/login";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { WorkflowReferenceKind } from "@t3tools/contracts/workflow";
+import { loginShown, showsAsWritten } from "@t3tools/shared/logins";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -10,7 +11,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 
-import { loginShown, showsAsWritten } from "../../../logins/loginShown.ts";
 import * as LoginStore from "../../../logins/LoginStore.ts";
 import { endedAfter, endedSince, threadEnded } from "../../../logins/LoginYeses.ts";
 import { EventSinkV2 } from "../../../orchestration-v2/EventSink.ts";
@@ -25,6 +25,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { hostAssignmentKey } from "../../PreviewAutomationBroker.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
 import { DEFAULT_HEADER, keyServer, saveKey } from "./mcpKey.ts";
+import { saveLogin, type SaveRequest } from "./saveLogin.ts";
 import { LoginsToolkit } from "./tools.ts";
 
 /** The loop's workflow that asks the owner, and its wait for how a Yes went. */
@@ -100,7 +101,7 @@ const fillOutcome = (
     }
     case "noField":
       return nothing(
-        `Nothing was typed: this page marks no field for a user name, password or code. Open the site's sign-in form first. ${again} ${TAKE_OVER}`,
+        `Nothing was typed: this page marks no field for a user name, password or code. Open the site's sign-in or sign-up form first. ${again} ${TAKE_OVER}`,
         "Nothing was typed: the page has no sign-in field.",
       );
     case "crossSiteFrame":
@@ -130,6 +131,16 @@ const fillOutcome = (
 
 /** Threads with a login card open. One card each: an agent can't pile them up. */
 const asking = new Set<string>();
+const oneCard = <A, E, R>(threadId: ThreadId, card: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.suspend(() =>
+      asking.has(threadId)
+        ? invalid("This thread already waits for the owner's answer about a login.")
+        : Effect.succeed(asking.add(threadId)),
+    ),
+    () => card,
+    () => Effect.sync(() => asking.delete(threadId)),
+  );
 
 interface Asker {
   readonly threadId: ThreadId;
@@ -240,17 +251,8 @@ const askOwner = Effect.fn("logins.askOwner")(function* <R>(
   use: CardUse,
   act: (run: string) => Effect.Effect<Outcome, OrchestratorMcpFailure, R>,
 ) {
-  const { threadId } = asker;
   return yield* Effect.uninterruptibleMask((restore) =>
-    Effect.gen(function* () {
-      if (asking.has(threadId)) {
-        return yield* invalid("This thread already waits for the owner's answer about a login.");
-      }
-      asking.add(threadId);
-      return yield* askedOwner(asker, use, act, restore).pipe(
-        Effect.ensuring(Effect.sync(() => asking.delete(threadId))),
-      );
-    }),
+    oneCard(asker.threadId, askedOwner(asker, use, act, restore)),
   );
 });
 
@@ -386,19 +388,33 @@ const giveKey = Effect.fn("logins.giveKey")(function* (
   );
 });
 
-const signIn = Effect.fn("logins.signIn")(function* (
-  { asker, login, reason }: Asked,
-  at: { readonly threadId: ThreadId; readonly tabId: string; readonly agentSessionId: string },
-) {
-  const { threadId, tabId: tab } = at;
+interface AgentTab {
+  readonly threadId: ThreadId;
+  readonly tabId: string;
+  readonly agentSessionId: string;
+}
+
+/** The page of a tab as one a login may be typed into. */
+const loginPage = Effect.fn("logins.loginPage")(function* (at: AgentTab) {
+  const { tabId: tab } = at;
   if (!showsAsWritten(tab) || tab.includes(" ")) return yield* invalid("There is no such tab.");
   const browser = yield* ServerBrowser.ServerBrowser;
-  const store = yield* LoginStore.LoginStore;
   const origin = yield* browser.loginPage(at).pipe(Effect.mapError(refused));
   const { protocol, hostname, host: site } = new URL(origin);
   if (protocol !== "https:" && !isLoopbackHost(hostname)) {
     return yield* invalid(`${site} is open without https, so no login is typed there.`);
   }
+  return { origin, site };
+});
+
+const signIn = Effect.fn("logins.signIn")(function* (
+  { asker, login, reason }: Asked,
+  at: AgentTab,
+) {
+  const { threadId, tabId: tab } = at;
+  const browser = yield* ServerBrowser.ServerBrowser;
+  const store = yield* LoginStore.LoginStore;
+  const { origin, site } = yield* loginPage(at);
   if (!login.sites.includes(site)) return yield* notSaved(site, login);
   const target = { tab };
   const type = (run: string) =>
@@ -443,13 +459,8 @@ const signIn = Effect.fn("logins.signIn")(function* (
   );
 });
 
-const useLogin = Effect.fn("logins.use")(function* (input: {
-  readonly login: number;
-  readonly reason?: string | undefined;
-  readonly tabId?: string | undefined;
-  readonly mcpServer?: McpServerName | undefined;
-  readonly header?: string | undefined;
-}) {
+/** Who asks and why, once both are known to fit the card. */
+const readAsker = Effect.fn("logins.readAsker")(function* (why: string | undefined) {
   const scope = yield* McpInvocationContext.McpInvocationContext.pipe(
     Effect.flatMap((scope) => McpInvocationContext.requireThreadScope(scope, "t3_logins")),
   );
@@ -460,7 +471,7 @@ const useLogin = Effect.fn("logins.use")(function* (input: {
   const { caller } = yield* readCaller();
   if (caller === undefined) return yield* unavailable();
   if (threadEnded(caller)) return yield* ended();
-  const reason = input.reason?.trim() ?? "";
+  const reason = why?.trim() ?? "";
   if (!showsAsWritten(reason, REASON_LIMIT)) return yield* invalid(REASON_RULE);
   const { id: threadId, projectId } = caller;
   if (!showsAsWritten(threadId) || threadId.includes(" ")) {
@@ -468,25 +479,34 @@ const useLogin = Effect.fn("logins.use")(function* (input: {
       "This thread can't ask for a login itself. Have the thread that started it ask, for a tab of its own.",
     );
   }
+  const project = yield* (yield* Project.ProjectService)
+    .getById(projectId)
+    .pipe(Effect.mapError(unavailable));
+  const asker: Asker = {
+    since,
+    threadId,
+    title: caller.title,
+    projectId,
+    project: Option.match(project, { onNone: () => "", onSome: ({ title }) => title }),
+  };
+  return { scope, asker, reason };
+});
+
+const useLogin = Effect.fn("logins.use")(function* (input: {
+  readonly login: number;
+  readonly reason?: string | undefined;
+  readonly tabId?: string | undefined;
+  readonly mcpServer?: McpServerName | undefined;
+  readonly header?: string | undefined;
+}) {
+  const { scope, asker, reason } = yield* readAsker(input.reason);
+  const { threadId } = asker;
   const { logins } = yield* (yield* LoginStore.LoginStore).list.pipe(Effect.mapError(refused));
   const login = logins.find(({ id }) => id === input.login);
   if (login === undefined) {
     return yield* invalid("There is no such login. A call without `login` lists them.");
   }
-  const project = yield* (yield* Project.ProjectService)
-    .getById(projectId)
-    .pipe(Effect.mapError(unavailable));
-  const asked: Asked = {
-    asker: {
-      since,
-      threadId,
-      title: caller.title,
-      projectId,
-      project: Option.match(project, { onNone: () => "", onSome: ({ title }) => title }),
-    },
-    login,
-    reason,
-  };
+  const asked: Asked = { asker, login, reason };
   const { tabId, mcpServer } = input;
   if (tabId !== undefined && mcpServer === undefined) {
     return told(
@@ -496,6 +516,30 @@ const useLogin = Effect.fn("logins.use")(function* (input: {
   if (mcpServer !== undefined && tabId === undefined)
     return told(yield* giveKey(asked, mcpServer, input.header));
   return yield* invalid("A use needs either `tabId` or `mcpServer`.");
+});
+
+/** Asks the owner to save a login, and goes on to the sign-in if they chose that in the same press. */
+const askForLogin = Effect.fn("logins.askForLogin")(function* (input: {
+  readonly save: SaveRequest;
+  readonly reason?: string | undefined;
+  readonly tabId?: string | undefined;
+}) {
+  const { scope, asker, reason } = yield* readAsker(input.reason);
+  const { threadId } = asker;
+  const { tabId } = input;
+  const page =
+    tabId === undefined
+      ? undefined
+      : yield* loginPage({ threadId, tabId, agentSessionId: hostAssignmentKey(scope) });
+  const signIn =
+    tabId === undefined || page === undefined ? undefined : { tab: tabId, site: page.site };
+  const { text, saved } = yield* oneCard(threadId, saveLogin(scope, input.save, reason, signIn));
+  if (saved === undefined) return { done: false, text };
+  if (!saved.signIn) return { done: true, text };
+  const used = yield* useLogin({ login: saved.login.id, reason, tabId }).pipe(
+    Effect.catch(({ message }) => Effect.succeed({ text: message })),
+  );
+  return { done: true, text: `${text} ${used.text}` };
 });
 
 const list = Effect.gen(function* () {
@@ -521,6 +565,13 @@ const list = Effect.gen(function* () {
 export const layer = McpToolAccess.toLayer(LoginsToolkit, {
   t3_logins: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
+      const { save } = input;
+      if (save !== undefined) {
+        if (input.login !== undefined || input.mcpServer !== undefined) {
+          return yield* invalid("`save` goes with `reason` and `tabId` only.");
+        }
+        return yield* askForLogin({ ...input, save });
+      }
       if (input.login === undefined) return yield* list;
       return yield* useLogin({ ...input, login: input.login });
     }),

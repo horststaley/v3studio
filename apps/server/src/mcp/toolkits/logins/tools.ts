@@ -15,16 +15,19 @@ import * as Project from "../../../project/ProjectService.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
+import { SaveRequest } from "./saveLogin.ts";
 
 const LoginsTool = Tool.make("t3_logins", {
   description:
-    "Sign in with a login the owner stored; you never see its values. Without `login`: lists the logins and your tabs. With it and a plain one-line `reason`, waits for the owner's Yes on a card. `tabId`: types it into that tab's sign-in page. `mcpServer`: saves it as that server's `header` (default `Authorization: Bearer`).",
+    "Sign in with a login the owner stored; you never see its values. Without `login`: lists the logins and your tabs. With it and a plain one-line `reason`, waits for the owner's Yes on a card. `tabId`: types it into that tab's sign-in page. `mcpServer`: saves it as that server's `header` (default `Authorization: Bearer`). None fits? `save` with a `reason` asks the owner to add one on a card, for a new account too; `tabId`: the tab to sign in on with it.",
   parameters: Schema.Struct({
     login: Schema.optional(Schema.Int),
     reason: Schema.optional(Schema.String),
     tabId: Schema.optional(TrimmedNonEmptyString),
     mcpServer: Schema.optional(McpServerName),
     header: Schema.optional(TrimmedNonEmptyString),
+    save: Schema.optional(SaveRequest),
   }),
   success: Schema.Struct({
     logins: Schema.optionalKey(
@@ -52,6 +55,7 @@ const LoginsTool = Tool.make("t3_logins", {
     LoginStore.LoginStore,
     McpInvocationContext.McpInvocationContext,
     McpSignIn.McpSignIn,
+    OrchestratorMcpService.OrchestratorMcpService,
     Project.ProjectService,
     ServerBrowser.ServerBrowser,
     Settings.ServerSettingsService,
@@ -59,7 +63,7 @@ const LoginsTool = Tool.make("t3_logins", {
     Workflows.Workflows,
   ],
 })
-  .annotate(Tool.Title, "Use a stored login")
+  .annotate(Tool.Title, "Use or ask for a stored login")
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);

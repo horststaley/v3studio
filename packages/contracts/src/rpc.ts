@@ -263,6 +263,8 @@ import {
   LoginDeleteInput,
   LoginFile,
   LoginList,
+  LoginRequestAnswerInput,
+  LoginSaved,
   LoginSaveInput,
   LoginStoreError,
 } from "./login.ts";
@@ -846,6 +848,7 @@ export const WS_METHODS = {
 
   loginsList: "logins.list",
   loginsSave: "logins.save",
+  loginsAnswerRequest: "logins.answerRequest",
   loginsDelete: "logins.delete",
   loginsFile: "logins.file",
   loginsEndYeses: "logins.endYeses",
@@ -1833,6 +1836,13 @@ const WsLoginsSaveRpc = Rpc.make(WS_METHODS.loginsSave, {
   payload: LoginSaveInput,
   success: Schema.Void,
   error: LoginRpcError,
+});
+
+/** Saves the login an agent asked for on a card; only for a session the server's owner confirmed. */
+const WsLoginsAnswerRequestRpc = Rpc.make(WS_METHODS.loginsAnswerRequest, {
+  payload: LoginRequestAnswerInput,
+  success: LoginSaved,
+  error: Schema.Union([LoginStoreError, SecretRequestError, EnvironmentAuthorizationError]),
 });
 
 const WsLoginsDeleteRpc = Rpc.make(WS_METHODS.loginsDelete, {
@@ -2986,6 +2996,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssueTrackersImportActRpc,
   WsLoginsListRpc,
   WsLoginsSaveRpc,
+  WsLoginsAnswerRequestRpc,
   WsLoginsDeleteRpc,
   WsLoginsFileRpc,
   WsLoginsEndYesesRpc,

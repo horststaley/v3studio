@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { type LoginList, LoginStoreError } from "@t3tools/contracts/login";
+import { type LoginList, LoginStoreError, type LoginSummary } from "@t3tools/contracts/login";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
@@ -28,6 +28,7 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as LoginsHandlers from "./handlers.ts";
 import { LoginsToolkit } from "./tools.ts";
@@ -84,6 +85,10 @@ const bench = (
     readonly reopened?: number;
     /** What the thread is from the start. */
     readonly ended?: Partial<OrchestrationV2ThreadShell>;
+    /** How the owner's card to save a login ends; with `saved`, the store has that login then. */
+    readonly card?: Effect.Success<
+      ReturnType<OrchestratorMcpService.OrchestratorMcpServiceShape["requestLogin"]>
+    >;
   } = {},
 ) => {
   const seen = {
@@ -93,7 +98,9 @@ const bench = (
     told: [] as Array<any>,
     cancelled: [] as Array<string>,
     ended: [] as Array<string | undefined>,
+    cards: [] as Array<any>,
   };
+  const added: Array<LoginSummary> = [];
   const answered = Deferred.makeUnsafe<Answer>();
   const asked = Deferred.makeUnsafe<void>();
   if (options.answer !== undefined) Deferred.doneUnsafe(answered, Effect.succeed(options.answer));
@@ -124,7 +131,7 @@ const bench = (
         Layer.succeed(LoginStore.LoginStore, {
           list: Effect.sync(() => {
             hasListed = true;
-            return options.logins ?? { store: "ready", logins: [SHOP] };
+            return options.logins ?? { store: "ready", logins: [SHOP, ...added] };
           }),
           held: Effect.succeed(options.held ?? []),
           use: (request) => {
@@ -182,6 +189,17 @@ const bench = (
             );
           },
         } as Partial<ServerBrowser.ServerBrowser["Service"]> as never),
+        Layer.succeed(OrchestratorMcpService.OrchestratorMcpService, {
+          requestLogin: (_scope, card, timeoutMs) =>
+            Effect.suspend(() => {
+              seen.cards.push({ ...card, timeoutMs });
+              Deferred.doneUnsafe(asked, Effect.void);
+              if (options.card === undefined) return Effect.never;
+              const { saved } = options.card;
+              if (saved !== undefined) added.push({ ...saved.login, hasCode: false });
+              return Effect.succeed(options.card);
+            }),
+        } as Partial<OrchestratorMcpService.OrchestratorMcpServiceShape> as never),
         Layer.succeed(ProjectService.ProjectService, {
           getById: () => Effect.succeedSome({ title: "Garden tools" }),
         } as never),
@@ -729,6 +747,138 @@ it.layer(McpToolAccessTestkit.liveThreadsLayer)("t3_logins", (it) => {
         });
         expect(yield* giveKey().pipe(Effect.provide(layer))).toMatchObject({ done: false });
         expect(seen.uses).toEqual([]);
+      }
+    }),
+  );
+
+  const NEW = {
+    id: 5,
+    name: "Seed shop",
+    sites: ["seeds.example"],
+    userName: "gardener@example.com",
+  };
+  const ask = (save: Record<string, unknown> = {}, more: Record<string, unknown> = {}) =>
+    call({
+      reason: REASON,
+      save: { name: NEW.name, sites: ["https://Seeds.example/join"], ...save },
+      ...more,
+    });
+
+  it.effect("asks the owner to save a login, and tells what it is saved as", () =>
+    Effect.gen(function* () {
+      const { seen, layer } = bench({
+        card: { status: "saved", saved: { login: NEW, signIn: false } },
+        origin: "https://seeds.example",
+      });
+      const values = ["password", "setupKey"];
+      const result = yield* ask(
+        { userName: " gardener@example.com ", values },
+        { tabId: TAB },
+      ).pipe(Effect.provide(layer));
+      expect(seen.cards).toEqual([
+        {
+          label: NEW.name,
+          reason: REASON,
+          login: {
+            name: NEW.name,
+            sites: NEW.sites,
+            userName: NEW.userName,
+            needs: values,
+            signIn: { tab: TAB, site: "seeds.example" },
+          },
+          timeoutMs: 30 * 60 * 1000,
+        },
+      ]);
+      expect(result).toEqual({
+        done: true,
+        text: 'The owner saved login 5, "Seed shop", user name gardener@example.com, for seeds.example. Call again with it to use it, which the owner is asked about.',
+      });
+      // Saving is no Yes to a use.
+      expect([seen.started, seen.uses, seen.typed]).toEqual([[], [], []]);
+    }),
+  );
+
+  it.effect("goes on to the sign-in where the owner chose it, which has its own question", () =>
+    Effect.gen(function* () {
+      const card = { status: "saved", saved: { login: NEW, signIn: true } } as const;
+      const origin = "https://seeds.example";
+      const yes = bench({ card, origin, answer: "yes" });
+      const result = yield* ask({}, { tabId: TAB }).pipe(Effect.provide(yes.layer));
+      expect(result.done).toBe(true);
+      expect(result.text).toMatch(/^The owner saved login 5.* Typed the user name, password/);
+      expect(yes.seen.started).toMatchObject([
+        { use: { login: 5, site: "seeds.example", reason: REASON, target: { tab: TAB } } },
+      ]);
+      quiet([result, yes.seen.cards, yes.seen.started]);
+
+      const no = bench({ card, origin, answer: "no" });
+      const unused = yield* ask({}, { tabId: TAB }).pipe(Effect.provide(no.layer));
+      expect(unused.done).toBe(true);
+      expect(unused.text).toMatch(/^The owner saved login 5.* the owner said no/);
+      expect(no.seen.uses).toEqual([]);
+
+      // The owner took the tab's site off the login: it is saved all the same.
+      const other = { ...NEW, sites: ["other.example"] };
+      const off = bench({ card: { ...card, saved: { login: other, signIn: true } }, origin });
+      const elsewhere = yield* ask({}, { tabId: TAB }).pipe(Effect.provide(off.layer));
+      expect(elsewhere.text).toMatch(/^The owner saved login 5.* seeds.example is not a site of/);
+      expect(off.seen.started).toEqual([]);
+    }),
+  );
+
+  it.effect("saves nothing when the owner says no, doesn't answer, or the run ends", () =>
+    Effect.gen(function* () {
+      for (const [status, words] of [
+        ["declined", "The owner said no"],
+        ["timed_out", "didn't answer in 30 minutes"],
+        ["cancelled", "closed with the run"],
+      ] as const) {
+        const { seen, layer } = bench({ card: { status, saved: undefined } });
+        const result = yield* ask().pipe(Effect.provide(layer));
+        expect(result.done).toBe(false);
+        expect(result.text).toContain(words);
+        expect(seen.cards).toHaveLength(1);
+      }
+      // One card at a time, whichever it is for, and none is left behind by an agent that stops.
+      const first = bench();
+      const waiting = yield* Effect.forkChild(ask().pipe(Effect.provide(first.layer)));
+      yield* Deferred.await(first.asked);
+      const second = bench({ answer: "yes" });
+      expect((yield* use().pipe(Effect.provide(second.layer))).message).toContain("already waits");
+      yield* Fiber.interrupt(waiting);
+      expect(yield* use().pipe(Effect.provide(second.layer))).toMatchObject({ done: true });
+    }),
+  );
+
+  it.effect("puts up no card to save what the store or the card can't hold", () =>
+    Effect.gen(function* () {
+      const cases: ReadonlyArray<
+        readonly [
+          Parameters<typeof bench>[0],
+          Record<string, unknown>,
+          Record<string, unknown>,
+          string,
+        ]
+      > = [
+        [{}, { name: " " }, {}, "`name` is one line"],
+        [{}, { name: "Shop\u202Epay" }, {}, "`name` is one line"],
+        [{}, { userName: "a\nb" }, {}, "`name` is one line"],
+        [{}, { sites: [] }, {}, "`sites` is 1 to 10"],
+        [{}, { sites: ["seeds.example", "no site"] }, {}, "`sites` is 1 to 10"],
+        [{}, { values: ["setupKey"] }, {}, "either `password` or `key`"],
+        [{}, { values: ["password", "key"] }, {}, "either `password` or `key`"],
+        [{}, {}, { reason: "**now**" }, "one line"],
+        [{}, {}, { login: 3 }, "goes with `reason` and `tabId` only"],
+        [{}, {}, { tabId: TAB }, "on shop.example, which is not among"],
+        [{ origin: "http://seeds.example" }, {}, { tabId: TAB }, "without https"],
+        [{ logins: { store: "missing", logins: [] } }, {}, {}, "no store of logins"],
+        [{ ended: { settledAt: DateTime.makeUnsafe(1) } }, {}, {}, "no login is used in it"],
+      ];
+      for (const [options, save, more, words] of cases) {
+        const { seen, layer } = bench(options);
+        const refused = yield* ask(save, more).pipe(Effect.provide(layer));
+        expect(refused.message, words).toContain(words);
+        expect(seen.cards).toEqual([]);
       }
     }),
   );

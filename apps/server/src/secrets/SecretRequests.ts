@@ -73,6 +73,62 @@ function answerValues(
   return entries.length > 0 && entries.length === Object.keys(values).length ? entries : undefined;
 }
 
+type Threads = ThreadManagementService.ThreadManagementService["Service"];
+
+/** A card that still waits for its answer, in a run that still goes on. */
+export const pendingCard = Effect.fn("SecretRequests.pendingCard")(function* (
+  threads: Threads,
+  input: Pick<SecretRequestAnswerInput, "threadId" | "turnItemId">,
+) {
+  const records = yield* threads
+    .getThreadRecords(input.threadId, ["runs", "turnItems"], {
+      turnItemTypes: ["secret_request"],
+      messageRoles: [],
+    })
+    .pipe(Effect.mapError((cause) => new SecretRequestError({ reason: "load_failed", cause })));
+  const item = records.turnItems.find((candidate) => candidate.id === input.turnItemId);
+  if (item?.type !== "secret_request" || item.runId === null || item.nodeId === null) {
+    return yield* new SecretRequestError({ reason: "not_found" });
+  }
+  if (item.secretStatus !== "pending") {
+    return yield* new SecretRequestError({ reason: "already_answered" });
+  }
+  const { runId, nodeId } = item;
+  const run = records.runs.find((candidate) => candidate.id === runId);
+  if (run === undefined || ThreadManagementService.isTerminalRunStatus(run.status)) {
+    return yield* new SecretRequestError({ reason: "agent_stopped" });
+  }
+  return { item, runId, nodeId, threadId: input.threadId, projectId: records.thread.projectId };
+});
+export type PendingCard = Effect.Success<ReturnType<typeof pendingCard>>;
+
+/** Writes the answer on the card, where the agent that waits reads it. Never a value. */
+export const recordAnswer = (
+  threads: Threads,
+  { item, runId, nodeId, threadId }: PendingCard,
+  secretStatus: "saved" | "declined",
+  login = item.login,
+) =>
+  threads
+    .dispatch({
+      type: "secret_request.record",
+      commandId: CommandId.make(`secret-request:${item.id}:${secretStatus}`),
+      threadId,
+      runId,
+      nodeId,
+      turnItemId: item.id,
+      label: item.label,
+      reason: item.reason,
+      ...(item.url === undefined ? {} : { url: item.url }),
+      ...(item.placeholder === undefined ? {} : { placeholder: item.placeholder }),
+      ...(item.delivery === undefined ? {} : { delivery: item.delivery }),
+      ...(item.kind === undefined ? {} : { kind: item.kind }),
+      ...(item.fields === undefined ? {} : { fields: item.fields }),
+      ...(login === undefined ? {} : { login }),
+      secretStatus,
+    })
+    .pipe(Effect.mapError((cause) => new SecretRequestError({ reason: "record_failed", cause })));
+
 export class SecretRequests extends Context.Service<
   SecretRequests,
   {
@@ -166,22 +222,11 @@ const make = Effect.gen(function* () {
       "orchestration_v2.thread_id": input.threadId,
       "secret_request.answer": input.answer.type,
     });
-    const records = yield* threadManagement
-      .getThreadRecords(input.threadId, ["runs", "turnItems"], {
-        turnItemTypes: ["secret_request"],
-        messageRoles: [],
-      })
-      .pipe(Effect.mapError((cause) => new SecretRequestError({ reason: "load_failed", cause })));
-    const item = records.turnItems.find((candidate) => candidate.id === input.turnItemId);
-    if (item?.type !== "secret_request" || item.runId === null || item.nodeId === null) {
-      return yield* new SecretRequestError({ reason: "not_found" });
-    }
-    if (item.secretStatus !== "pending") {
-      return yield* new SecretRequestError({ reason: "already_answered" });
-    }
-    const run = records.runs.find((candidate) => candidate.id === item.runId);
-    if (run === undefined || ThreadManagementService.isTerminalRunStatus(run.status)) {
-      return yield* new SecretRequestError({ reason: "agent_stopped" });
+    const card = yield* pendingCard(threadManagement, input);
+    const { item, projectId } = card;
+    // Checked before anything is stored: a login goes to its own store, by `LoginRequests`.
+    if (item.login !== undefined && input.answer.type !== "decline") {
+      return yield* new SecretRequestError({ reason: "fields_mismatch" });
     }
     // Overwrite before recording under answerLock so retries replace stale values from failed attempts.
     const values =
@@ -209,7 +254,7 @@ const make = Effect.gen(function* () {
         yield* Effect.forEach(values, ([field, value]) =>
           Effect.gen(function* () {
             const encoded = yield* encodeStored({
-              projectId: records.thread.projectId,
+              projectId,
               value,
               savedAt,
             }).pipe(Effect.orDie);
@@ -229,30 +274,12 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.onError(() => removeAnswered(input.threadId, item)));
     }
     const secretStatus = values === undefined ? "declined" : "saved";
-    yield* threadManagement
-      .dispatch({
-        type: "secret_request.record",
-        commandId: CommandId.make(`secret-request:${item.id}:${secretStatus}`),
-        threadId: input.threadId,
-        runId: item.runId,
-        nodeId: item.nodeId,
-        turnItemId: item.id,
-        label: item.label,
-        reason: item.reason,
-        ...(item.url === undefined ? {} : { url: item.url }),
-        ...(item.placeholder === undefined ? {} : { placeholder: item.placeholder }),
-        ...(item.delivery === undefined ? {} : { delivery: item.delivery }),
-        ...(item.kind === undefined ? {} : { kind: item.kind }),
-        ...(item.fields === undefined ? {} : { fields: item.fields }),
-        secretStatus,
-      })
-      .pipe(
-        Effect.mapError((cause) => new SecretRequestError({ reason: "record_failed", cause })),
-        // Clear failed saves so the pending card can be answered again.
-        Effect.tapError(() =>
-          values !== undefined ? removeAnswered(input.threadId, item) : Effect.void,
-        ),
-      );
+    yield* recordAnswer(threadManagement, card, secretStatus).pipe(
+      // Clear failed saves so the pending card can be answered again.
+      Effect.tapError(() =>
+        values !== undefined ? removeAnswered(input.threadId, item) : Effect.void,
+      ),
+    );
     if (values === undefined) return;
     // The wait may have closed the card; delete unrecorded answers because no one receives their refs.
     const recorded = yield* threadManagement
@@ -261,8 +288,8 @@ const make = Effect.gen(function* () {
         messageRoles: [],
       })
       .pipe(Effect.mapError((cause) => new SecretRequestError({ reason: "record_failed", cause })));
-    const card = recorded.turnItems.find((candidate) => candidate.id === item.id);
-    if (card?.type === "secret_request" && card.secretStatus !== "saved") {
+    const now = recorded.turnItems.find((candidate) => candidate.id === item.id);
+    if (now?.type === "secret_request" && now.secretStatus !== "saved") {
       yield* removeAnswered(input.threadId, item);
       return yield* new SecretRequestError({ reason: "agent_stopped" });
     }

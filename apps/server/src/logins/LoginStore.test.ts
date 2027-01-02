@@ -284,7 +284,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerSecureRandom))("LoginSt
           }
           return change === undefined
             ? `{"ok":true,"password":"${PASSWORD}","until":1}\n`
-            : '{"ok":true}\n';
+            : '{"ok":true,"id":1}\n';
         });
         const logins = yield* storeAt(store.path);
         const routes = HttpApiBuilder.layer(LoginTestApi).pipe(

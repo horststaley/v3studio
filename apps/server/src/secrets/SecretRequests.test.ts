@@ -16,6 +16,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import type { LoginRequest } from "@t3tools/contracts/login";
 import type { OrchestrationV2ServerCommand } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
@@ -128,6 +129,7 @@ const withService = <A, E>(
       readonly label: string;
       readonly optional?: boolean;
     }>;
+    readonly login?: LoginRequest;
     readonly directory?: string;
     readonly runStatus?: "running" | "completed";
     readonly failedRecords?: number;
@@ -395,6 +397,7 @@ const withService = <A, E>(
           kind: "key",
           ...(options.delivery === undefined ? {} : { delivery: options.delivery }),
           ...(options.fields === undefined ? {} : { fields: options.fields }),
+          ...(options.login === undefined ? {} : { login: options.login }),
           secretStatus: "pending",
         },
       });
@@ -447,6 +450,31 @@ it.effect("a saved answer becomes a one-use ref, and the thread only learns it w
       const again = yield* service.consume({ ref, projectId }).pipe(Effect.flip);
       assert.include(again.message, "already used");
     }),
+  ),
+);
+
+const login: LoginRequest = {
+  name: "Seed shop",
+  sites: ["seeds.example"],
+  userName: "",
+  needs: ["password"],
+};
+it.effect("a login asked for is stored nowhere here, and a no to it is told", () =>
+  withService(
+    ({ service, storedValues, dispatched }) =>
+      Effect.gen(function* () {
+        for (const answer of [
+          { type: "save", secret: "Winter-Kettle-41" },
+          { type: "reference", reference: { provider: vault, reference: "fake://github/token" } },
+        ] as const) {
+          const refused = yield* Effect.flip(service.answer({ threadId, turnItemId, answer }));
+          assert.equal(refused.reason, "fields_mismatch");
+        }
+        assert.deepEqual([yield* storedValues, dispatched], [[], []]);
+        yield* service.answer({ threadId, turnItemId, answer: { type: "decline" } });
+        assert.deepInclude(firstSecretRecord(dispatched), { secretStatus: "declined", login });
+      }),
+    { login },
   ),
 );
 

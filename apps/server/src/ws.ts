@@ -335,6 +335,7 @@ import * as LinearTicketImport from "./issue/LinearTicketImport.ts";
 import { readProjectTickets } from "./issue/projectTickets.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
+import * as LoginRequests from "./logins/LoginRequests.ts";
 import * as LoginStore from "./logins/LoginStore.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import { listLinkedPullRequestThreads } from "./pullRequest/linkedThreads.ts";
@@ -3475,6 +3476,7 @@ const layerWsRpc = (
         const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
         const ticketImport = yield* LinearTicketImport.LinearTicketImport;
         const logins = yield* LoginStore.LoginStore;
+        const loginRequests = yield* LoginRequests.LoginRequests;
         const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
         const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
         const deviceService = yield* DeviceService.DeviceService;
@@ -3759,7 +3761,11 @@ const layerWsRpc = (
           [WS_METHODS.issueTrackersImportAct]: (input) => ticketImport.act(input),
           [WS_METHODS.loginsList]: () => logins.list,
           [WS_METHODS.loginsSave]: (input) =>
-            Effect.flatMap(signedInAs, ({ sessionId }) => logins.save(input, sessionId)),
+            Effect.flatMap(signedInAs, ({ sessionId }) =>
+              Effect.asVoid(logins.save(input, sessionId)),
+            ),
+          [WS_METHODS.loginsAnswerRequest]: (input) =>
+            Effect.flatMap(signedInAs, ({ sessionId }) => loginRequests.answer(input, sessionId)),
           [WS_METHODS.loginsDelete]: (input) =>
             Effect.flatMap(signedInAs, ({ sessionId }) => logins.delete(input, sessionId)),
           [WS_METHODS.loginsFile]: () => logins.file,
@@ -5315,6 +5321,7 @@ export const layer = Layer.unwrap(
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
     const ticketImport = yield* LinearTicketImport.LinearTicketImport;
     const logins = yield* LoginStore.LoginStore;
+    const loginRequests = yield* LoginRequests.LoginRequests;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
@@ -5362,6 +5369,7 @@ export const layer = Layer.unwrap(
                 Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
                 Layer.succeed(LinearTicketImport.LinearTicketImport, ticketImport),
                 Layer.succeed(LoginStore.LoginStore, logins),
+                Layer.succeed(LoginRequests.LoginRequests, loginRequests),
               ]),
               Layer.provide(OtlpEndpointCheck.layer),
               Layer.provide(

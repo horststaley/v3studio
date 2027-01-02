@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
+import { loginSite, MAX_LOGIN_SITES } from "@t3tools/shared/logins";
 import { mSource, msg, type M, type Msg } from "gt-i18n";
 
 import { toServerClock } from "../clock.ts";
@@ -90,6 +91,7 @@ const FAILURES: Readonly<Record<LoginFailureReason, string | Msg>> = {
   invalid_setup_key: msg(
     "That is no 2-factor setup key. Paste the key a site shows, or its otpauth:// link.",
   ),
+  exists: msg("There is already a login for this site and user name."),
   not_found: msg("This login is no longer in the store."),
   full: msg("The login store is full. Delete a login first."),
   damaged: msg("The login store can't read its file. Put a downloaded copy back on the server."),
@@ -127,25 +129,6 @@ export const loginDraft = (login: LoginSummary | null): LoginDraft => ({
   removeCode: false,
 });
 
-const HOST =
-  /^(?=[^:]{1,253}(?::|$))[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?::([1-9][0-9]{0,4}))?$/;
-
-/** The host, with its port, of what a person typed or pasted: "https://Shop.example/login". */
-function loginSite(text: string): string | null {
-  const host = text
-    .replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
-    .replace(/[/?#].*$/, "")
-    .replace(/^.*@/, "")
-    .toLowerCase()
-    .replace(/\.(?=:|$)/, "");
-  const match = HOST.exec(host);
-  if (match === null || Number(match[1] ?? 1) > 65_535) return null;
-  // A page's address never has its scheme's usual port.
-  return host.replace(/^http:/i.test(text) ? /:80$/ : /:443$/, "");
-}
-
-const MAX_SITES = 10;
-
 /** What saving the form sends, or the first thing to put right. */
 export function loginSaveInput(
   draft: LoginDraft,
@@ -159,7 +142,7 @@ export function loginSaveInput(
   const sites = [...new Set(typed.map(loginSite))].filter((site) => site !== null);
   if (typed.some((site) => loginSite(site) === null) || sites.length === 0)
     return { problem: "invalid_sites" };
-  if (sites.length > MAX_SITES) return { problem: "invalid_sites" };
+  if (sites.length > MAX_LOGIN_SITES) return { problem: "invalid_sites" };
   if (draft.password === "" && login === null) return { problem: "invalid_password" };
   const setupKey = draft.setupKey.trim();
   return {

@@ -81,6 +81,7 @@ import * as IssueTrackerHostLive from "./issue/IssueTrackerHostLive.ts";
 import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
 import * as LinearTicketImport from "./issue/LinearTicketImport.ts";
 import * as LoginHttp from "./logins/http.ts";
+import * as LoginRequests from "./logins/LoginRequests.ts";
 import * as LoginStore from "./logins/LoginStore.ts";
 import * as LoginYeses from "./logins/LoginYeses.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
@@ -1134,7 +1135,9 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(layerPullRequestService),
   Layer.provide(layerThreadIssueService),
   // One instance, so the route the warden reads knows the changes and uses the others pass on.
-  Layer.provide(Layer.merge(layerIssueService, LoginStore.layer)),
+  Layer.provide(
+    Layer.merge(layerIssueService, LoginRequests.layer.pipe(Layer.provideMerge(LoginStore.layer))),
+  ),
   // The same activity instance RunExecutionService reports to, by layer memoization.
   Layer.provide(
     ServerBrowser.layer.pipe(

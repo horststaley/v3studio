@@ -65,6 +65,7 @@ import {
   OrchestrationGetTurnDiffInput,
   OrchestrationGetTurnDiffResult,
 } from "./checkpointDiff.ts";
+import { LoginRequest } from "./login.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ThreadIssueKey, ThreadIssueLink, ThreadIssueLinkSource } from "./issue.ts";
 import {
@@ -2226,6 +2227,8 @@ const OrchestrationV2SecretRequestFields = {
   /** The kind of a card without `fields`. */
   kind: Schema.optional(OrchestrationV2SecretRequestKind),
   fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
+  /** A login to save in the server's store of logins. An app that doesn't know it can only decline. */
+  login: Schema.optional(LoginRequest),
   secretStatus: OrchestrationV2SecretRequestStatus,
 } as const;
 
@@ -4576,6 +4579,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
     kind: Schema.optional(OrchestrationV2SecretRequestKind),
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
+    login: Schema.optional(LoginRequest),
     secretStatus: OrchestrationV2SecretRequestStatus,
   }),
   /** Internal so no client can mark a move accepted without the move starting. */

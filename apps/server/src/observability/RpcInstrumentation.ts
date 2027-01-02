@@ -213,6 +213,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.issueTrackersImportAct]: "issues",
   [WS_METHODS.loginsList]: "logins",
   [WS_METHODS.loginsSave]: "logins",
+  [WS_METHODS.loginsAnswerRequest]: "logins",
   [WS_METHODS.loginsDelete]: "logins",
   [WS_METHODS.loginsFile]: "logins",
   [WS_METHODS.loginsEndYeses]: "logins",
