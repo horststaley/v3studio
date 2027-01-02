@@ -1,4 +1,5 @@
 import { HOME_DIRECTORY_NAME } from "@t3tools/shared/brand";
+import { STUDIO_CHANGE_WORKFLOW, STUDIO_WORKFLOW } from "@t3tools/contracts/studio";
 import {
   type WorkflowCounts,
   type WorkflowHook,
@@ -313,6 +314,19 @@ export const wholeLists = (updates: Stream.Stream<WorkflowRunsUpdate>) =>
 export const BY_HAND = "client:";
 
 /**
+ * Refuses a start from outside of a workflow the server starts itself for the Studio chat. Their
+ * input names the thread that gets the chat's role, and the project a new chat would be in.
+ */
+export const refuseStudioStart = (workflow: string) =>
+  workflow === STUDIO_WORKFLOW || workflow === STUDIO_CHANGE_WORKFLOW
+    ? Effect.fail(
+        new WorkflowInputError({
+          problem: `Only the Studio chat starts ${workflow}. Open it from the top of Settings.`,
+        }),
+      )
+    : Effect.void;
+
+/**
  * A run a person starts by hand from a client, on the same start as any other. Its key is the
  * client's, kept apart from trigger and workflow keys so a client can't take over their runs, and
  * it's named for how it started until the workflow names it.
@@ -325,6 +339,7 @@ export const startByHand = Effect.fn("Workflows.startByHand")(function* (
     readonly idempotencyKey: string;
   },
 ) {
+  yield* refuseStudioStart(input.workflow);
   const at = DateTime.formatIso(yield* DateTime.now)
     .slice(0, 16)
     .replace("T", " ");

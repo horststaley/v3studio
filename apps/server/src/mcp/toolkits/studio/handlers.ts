@@ -1,5 +1,5 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import type { StudioError } from "@t3tools/contracts/studio";
+import { STUDIO_CHANGE_WORKFLOW, type StudioError } from "@t3tools/contracts/studio";
 import { WorkflowReferenceKind } from "@t3tools/contracts/workflow";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -13,8 +13,6 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { StudioToolkit } from "./tools.ts";
 
-/** The loop's workflow that asks the owner for a project's changes. */
-const STUDIO_CHANGE = "loop-studio-change";
 /** How long a card is waited for to reach the owner. */
 const ASK_WAITS = "1 minute";
 /** How many of this chat's cards may wait for the owner at once, with those still on their way. */
@@ -38,7 +36,7 @@ const openCards = (workflows: Workflows.Workflows["Service"], threadId: string) 
     Effect.map(([runs, questions]) =>
       runs.filter(
         ({ runId, workflow }) =>
-          workflow === STUDIO_CHANGE && questions.some((asked) => asked.runId === runId),
+          workflow === STUDIO_CHANGE_WORKFLOW && questions.some((asked) => asked.runId === runId),
       ),
     ),
     Effect.mapError(refused),
@@ -53,7 +51,7 @@ const gettingReady = Effect.fn("studio.gettingReady")(function* (
     workflows.list({ subject: threadId, status }),
   );
   const asked = yield* Effect.forEach(
-    runs.flat().filter(({ workflow }) => workflow === STUDIO_CHANGE),
+    runs.flat().filter(({ workflow }) => workflow === STUDIO_CHANGE_WORKFLOW),
     ({ runId }) => workflows.get(runId),
   );
   return asked.filter(({ steps }) => !steps.some(({ kind }) => kind === "ask")).length;
@@ -83,7 +81,7 @@ const ask = Effect.fn("studio.ask")(function* (
   const key = yield* Effect.sync(SecureRandom.uuidV4Unsafe);
   const { runId } = yield* workflows
     .start(
-      STUDIO_CHANGE,
+      STUDIO_CHANGE_WORKFLOW,
       { project, changes: asked, chat: threadId },
       {
         idempotencyKey: `studio/change/${key}/`,

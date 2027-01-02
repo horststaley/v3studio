@@ -6,7 +6,7 @@ export const Route = createFileRoute("/_chat/settings/usage")({
   beforeLoad: ({ search: { machine } }) => {
     throw redirect({
       to: "/usage",
-      // The page drops a name that is no server's.
+      // Whether it names a server is the page's to find out.
       search: machine === undefined ? {} : { machine: machine as EnvironmentId },
       replace: true,
     });

@@ -14,7 +14,7 @@ function UsageRoute() {
 
 export const Route = createFileRoute("/_chat/usage")({
   validateSearch: (raw: Record<string, unknown>): { machine?: EnvironmentId | undefined } => ({
-    // Always set, so a value that is no server's can't fall through from the unvalidated search.
+    // Always set, so a value that can't name a server doesn't fall through from the unvalidated search.
     machine: isEnvironmentId(raw.machine) ? raw.machine : undefined,
   }),
   component: UsageRoute,

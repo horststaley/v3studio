@@ -4,6 +4,8 @@ import { ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 /** The loop's workflow that opens the Studio chat: a server without it has none to offer. */
 export const STUDIO_WORKFLOW = "loop-studio";
+/** The loop's workflow that asks the owner for a project's changes on a card. */
+export const STUDIO_CHANGE_WORKFLOW = "loop-studio-change";
 
 /** The pages the Studio chat links to, by the web app's names for them: all in Settings but Usage. */
 export const StudioPage = Schema.Literals([
