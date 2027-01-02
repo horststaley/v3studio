@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import {
   WorkflowSettingsError,
+  WorkflowSettingsField,
   type WorkflowSettingsValues,
 } from "@t3tools/contracts/workflowSettings";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -12,6 +13,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
@@ -262,6 +264,121 @@ it("a declaration is checked as the file loads, so a mistake names the field", (
   wrong(shared({ kind: "model", optional: true, empty: 5 }), `field "a"'s empty is text`);
   wrong({ title: "Loop", description: 5 } as unknown as SettingsInput, "description is text");
   assert.throws(() => declare("no spaces", { title: "Loop" }), "Name settings with letters");
+});
+
+it("how a text or a number is picked reaches the app, and the value stays what it was", () => {
+  const fields = {
+    zone: { kind: "text", title: "Zone", pick: "zone", default: "Europe/Paris" },
+    times: {
+      kind: "text",
+      title: "Times",
+      pick: "times",
+      help: "With a space between them.",
+      pickHelp: "More than one a day.",
+      default: "08:30 18:00",
+    },
+    sites: { kind: "text", title: "Sites", pick: "sites", pattern: "^[a-z.]+$", optional: true },
+    wait: { kind: "span", title: "Wait", default: "2 minutes" },
+    looks: {
+      kind: "number",
+      title: "Looks",
+      picks: [15, 60],
+      takes: "wait",
+      min: 1,
+      max: 99,
+      default: 60,
+    },
+  } as const;
+  const made = declare("loop", { title: "Loop", shared: fields });
+  const [zone, times, sites, , looks] = made.declaration.shared;
+  // A zone under the name it has now, which Node's own list doesn't give.
+  for (const name of ["America/Los_Angeles", "Asia/Kolkata", "Europe/Kyiv", "UTC"]) {
+    assert.include(zone?.zones ?? [], name);
+  }
+  assert.notInclude(zone?.zones ?? [], "Asia/Calcutta");
+  assert.strictEqual(zone?.zonesBefore?.["Asia/Calcutta"], "Asia/Kolkata");
+  for (const name of Object.values(zone?.zonesBefore ?? {}))
+    assert.include(zone?.zones ?? [], name);
+  for (const name of zone?.zones ?? []) {
+    assert.doesNotThrow(() => new Intl.DateTimeFormat("en", { timeZone: name }), name);
+  }
+  assert.deepStrictEqual(
+    [times?.pick, times?.help, times?.pickHelp, times?.zones],
+    ["times", "With a space between them.", "More than one a day.", undefined],
+  );
+  assert.deepStrictEqual([sites?.pick, sites?.pattern], ["sites", "^[a-z.]+$"]);
+  assert.deepStrictEqual([looks?.picks, looks?.takes], [[15, 60], "wait"]);
+  assert.deepStrictEqual(made.handle.now().shared, {
+    zone: "Europe/Paris",
+    times: "08:30 18:00",
+    wait: "2 minutes",
+    looks: 60,
+  });
+});
+
+it("an app from before the hints reads the same declaration, as the fields it knows", () => {
+  const { declaration } = declare("loop", {
+    title: "Loop",
+    shared: {
+      times: { kind: "text", title: "Times", help: "Typed.", pick: "times", pickHelp: "Picked." },
+      zone: { kind: "text", title: "Zone", pick: "zone", default: "UTC" },
+      sites: { kind: "text", title: "Sites", pick: "sites", pattern: "^a$", optional: true },
+      wait: { kind: "span", title: "Wait", default: "2 minutes" },
+      looks: { kind: "number", title: "Looks", picks: [5], takes: "wait", min: 1, max: 9 },
+    },
+  });
+  const sent = Schema.encodeSync(WorkflowSettingsField);
+  const older = Schema.decodeUnknownSync(
+    WorkflowSettingsField.mapFields(
+      Struct.omit(["pick", "pickHelp", "pattern", "picks", "takes", "zones", "zonesBefore"]),
+    ),
+  );
+  const plain = { optional: false, confirm: false };
+  assert.deepStrictEqual(
+    declaration.shared.map((field) => older(sent(field))).filter(({ kind }) => kind !== "span"),
+    [
+      { key: "times", kind: "text", title: "Times", help: "Typed.", ...plain },
+      { key: "zone", kind: "text", title: "Zone", default: "UTC", ...plain },
+      { key: "sites", kind: "text", title: "Sites", optional: true, confirm: false },
+      { key: "looks", kind: "number", title: "Looks", min: 1, max: 9, ...plain },
+    ],
+  );
+});
+
+it("a field that can't be picked as it says stops the file loading", () => {
+  const wrong = (field: Readonly<Record<string, unknown>>, says: string) =>
+    assert.throws(
+      () =>
+        declare("loop", {
+          title: "Loop",
+          shared: { a: { title: "A", ...field } },
+        } as unknown as SettingsInput),
+      says,
+    );
+  const text = "only a text field that isn't `found` takes `pick`";
+  wrong({ kind: "number", pick: "time" }, text);
+  wrong({ kind: "text", found: true, optional: true, pick: "sites" }, text);
+  wrong({ kind: "text", pick: "colour" }, "pick is one of zone, time, times, sites");
+  wrong({ kind: "text", pick: "time", pattern: "a" }, "only `sites` take a `pattern`");
+  wrong({ kind: "text", pick: "sites", pattern: "(" }, "pattern is a regular expression");
+  wrong({ kind: "text", picks: [1] }, "only a number field takes `picks` and `takes`");
+  wrong({ kind: "number", picks: 5 }, "picks are a list of whole numbers");
+  for (const picks of [[null], Array(1)]) {
+    wrong(
+      { kind: "number", optional: true, min: 1, max: 9, picks },
+      "picks are a list of whole numbers",
+    );
+  }
+  wrong({ kind: "number", max: 20, picks: [5] }, "has a `min` and a `max`");
+  wrong({ kind: "number", min: 1, max: 20, picks: [5, 50] }, "picks: A is at most 20.");
+  wrong({ kind: "text", optional: true, pick: "zone" }, "is never optional");
+  wrong({ kind: "text", optional: true, pick: "time" }, "is never optional");
+  wrong({ kind: "number", takes: "gone" }, "only a field with `picks` takes `takes`");
+  wrong(
+    { kind: "number", min: 1, max: 9, picks: [5], takes: "gone" },
+    "`takes` names a span field beside it",
+  );
+  wrong({ kind: "text", pickHelp: "Pick one." }, "takes `pickHelp`");
 });
 
 it("a seed that breaks a rule stops the file loading, saying what is wrong where", () => {

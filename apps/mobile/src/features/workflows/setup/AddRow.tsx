@@ -7,11 +7,14 @@ import { AppText as Text } from "../../../components/ui/AppText";
 export function AddRow(props: {
   readonly icon: AppSymbolName;
   readonly label: string;
+  /** Where the page has more than one such row: the label, and what it adds to. */
+  readonly accessibilityLabel?: string;
   readonly onPress: () => void;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={props.accessibilityLabel}
       onPress={props.onPress}
       className="min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70"
     >

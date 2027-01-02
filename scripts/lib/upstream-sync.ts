@@ -40,6 +40,15 @@ export function startsByHandOnly(text: string): boolean {
   );
 }
 
+/**
+ * Whether the workflow file `name` starts only as the fork lets it, which Fork CI's Workflows job checks too. Marking a
+ * pull request ready starts the simulator build, the one workflow beside Fork CI that an event starts.
+ */
+export function startsAsAllowed(name: string, text: string): boolean {
+  const ready = "\n  pull_request:\n    types: [ready_for_review]\n";
+  return startsByHandOnly(name === "simulator-build.yml" ? text.replace(ready, "\n") : text);
+}
+
 // Upstream's app ids, URL scheme, home folder, Electron profiles, service names and release-channel app names: the
 // fork has its own (packages/shared/src/brand.ts).
 const UPSTREAM_IDENTITY: ReadonlyArray<RegExp> = [
