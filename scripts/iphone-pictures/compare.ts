@@ -219,8 +219,18 @@ export const changed = (before: Picture, now: Picture): number | null => {
   return null;
 };
 
+/** How far above the keyboard's keys the words that it suggests are, at most: 53 to 59 on real phones. */
+const SUGGESTED = 80;
+
 /** What the app itself says in an x86Sim snapshot, without what is another in every walk. */
 export const wordsOf = (snapshot: string) => {
+  const keys = Math.min(
+    ...[...snapshot.matchAll(/^@e\d+ key .*\(-?\d+,(-?\d+)\)$/gm)].map(([, y]) => Number(y)),
+  );
+  const suggested = (line: string) => {
+    const [, y] = /^@e\d+ button(?: "[^" ]*")? \(-?\d+,(-?\d+)\)$/.exec(line) ?? [];
+    return y !== undefined && Number(y) < keys && keys - Number(y) < SUGGESTED;
+  };
   const words: string[] = [];
   let app = false;
   for (const line of snapshot.split("\n")) {
@@ -229,7 +239,7 @@ export const wordsOf = (snapshot: string) => {
       app = line.startsWith("app ") && !line.startsWith("app com.apple.");
     }
     // Read from the pixels, or a key, or a word the keyboard suggests.
-    else if (app && !/ \[ocr\]|^@e\d+ key |^@e\d+ button( "[^" ]*")? \(\d+,\d+\)$/.test(line)) {
+    else if (app && !/ \[ocr\]|^@e\d+ key /.test(line) && !suggested(line)) {
       words.push(
         line
           .replace(/^@e\d+ /, "")

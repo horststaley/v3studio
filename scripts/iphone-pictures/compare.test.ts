@@ -87,9 +87,15 @@ describe("wordsOf", () => {
       '@e7 element "Order the seeds, 1h" [covered] (201,240)',
       '@e8 text "1:54\u202fAM" (20,90)',
       "@e318 button (78,396)",
+      '@e292 key "q" (28,453)',
     );
     assert.equal(wordsOf(before), wordsOf(now));
     assert.notEqual(wordsOf(before), wordsOf(now.replace("seeds", "bulbs")));
+    // A button of the app's own can have one word too, with a keyboard on the screen or without.
+    for (const keyboard of [[], ['@e292 key "q" (28,453)']]) {
+      const button = snapshot('@e703 button "Voice" (152,253)', ...keyboard);
+      assert.notEqual(wordsOf(button), wordsOf(button.replace("Voice", "Speech")));
+    }
     // A label with a line break goes on in the next line.
     const broken = snapshot('@e1 text "Rain', '  is near" (1,2)', '@e2 text "Dry" (3,4)');
     assert.notEqual(wordsOf(broken), wordsOf(broken.replace("near", "far")));

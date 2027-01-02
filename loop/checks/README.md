@@ -112,12 +112,13 @@ Tell the project's builder in its brief when to ask, for example:
 > to have it tried again.
 
 To have a merge need the check always, name it in the repository's rules or in the warden's `required_checks`. Then every
-pull request has to carry the label, unless the check has a `skip` command.
+pull request has to carry the label. With a `skip` command, only one that needs a run does.
 
 **A check that takes pictures.** Name it in the project's `pictures.check` (`loop/workflows/README.md`), as the iPhone
 check is. The run then waits for its answer on every pull request, and sends the builder back if the label is missing.
 It brings the pictures that the page's `files/differs.txt` names, from `files/differs/`, to the reviewers and the merge
-card, and its briefs tell the builder about the label. A walk of some hours needs 180 looks or more.
+card, and its briefs tell the builder about the label. Give the project 360 looks, which are 12 hours: a walk takes up
+to an hour when all goes well, but with its waits and a second try it may take the 11 hours that the example allows it.
 
 ## Settings
 
