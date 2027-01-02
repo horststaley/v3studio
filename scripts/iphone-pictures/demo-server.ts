@@ -63,6 +63,13 @@ export const startDemo = Effect.fn("startDemo")(
 
     const linear = yield* startLinear(baseDir);
     const loginStore = yield* startLogins(baseDir);
+    // The garden stands for V3 Studio itself, which its updater's own config names.
+    const updater = path.join(baseDir, "updater");
+    yield* fs.makeDirectory(path.join(updater, "etc"), { recursive: true });
+    yield* fs.writeFileString(
+      path.join(updater, "etc", "v3studio-update.conf"),
+      "REPO=demo/garden\n",
+    );
     const cli = (...args: ReadonlyArray<string>) => ["apps/server/src/bin.ts", ...args];
     const serve = spawner
       .spawn(
@@ -76,7 +83,11 @@ export const startDemo = Effect.fn("startDemo")(
             stdin: "ignore",
             stdout: "ignore",
             stderr: "inherit",
-            env: { ...linear.env, T3CODE_LOGIN_STORE: loginStore.socketPath },
+            env: {
+              ...linear.env,
+              T3CODE_LOGIN_STORE: loginStore.socketPath,
+              LOOP_UPDATER_ROOT: updater,
+            },
             extendEnv: true,
           },
         ),
@@ -139,6 +150,9 @@ export const startDemo = Effect.fn("startDemo")(
     for (const kind of ["done", "going", "card"]) {
       yield* start("demo-paid", { kind, project: garden }, `paid-${kind}`);
     }
+    for (const kind of ["done", "waited", "password", "card"]) {
+      yield* start("demo-server-update", { kind, project: garden }, `update-${kind}`);
+    }
     // "Set up a project" as it stands for each: done, under way, unfinished, and asking.
     for (const [kind, name, project] of [
       ["ready", "Workshop", workshop],
@@ -167,6 +181,7 @@ export const startDemo = Effect.fn("startDemo")(
       "design",
       "naming",
       mergeOf(21),
+      "update",
       mergeOf(24),
       "late",
       "site",

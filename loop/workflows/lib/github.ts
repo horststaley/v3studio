@@ -690,6 +690,145 @@ export const branchHead = (config: GitHubConfig, repo: string, branch: string) =
     return sha;
   });
 
+interface CommitJson {
+  readonly sha: string;
+  readonly commit: {
+    readonly message: string;
+    readonly committer: { readonly date: string } | null;
+  };
+  readonly parents: ReadonlyArray<{ readonly sha: string }>;
+}
+
+/** One change merged into a branch: the commit that brought it, when, and its pull request's title. */
+export interface Merged {
+  readonly sha: string;
+  readonly at: number;
+  readonly title: string;
+}
+
+const COMPARE_PAGES = 20;
+/**
+ * What `branch` got since commit `from`, newest first, by the branch's own line of commits, and when
+ * `from` was made. Where GitHub doesn't know `from`, `since` is null and these are its newest commits.
+ */
+export const mergedSince = (config: GitHubConfig, repo: string, branch: string, from: string) =>
+  withRepo(
+    config,
+    repo,
+    async (
+      call,
+    ): Promise<{ readonly since: number | null; readonly changes: ReadonlyArray<Merged> }> => {
+      const commits = new Map<string, CommitJson>();
+      const ref = encodeURIComponent(branch);
+      let tip: string | undefined;
+      let since: number | null = null;
+      for (let page = 1; ; page++) {
+        const route = `/compare/${from}...${ref}?per_page=100&page=${page}`;
+        const answer = await call("GET", route);
+        if (answer.status === 404 && page === 1) {
+          const newest = (await ok(
+            call,
+            `/commits?sha=${ref}&per_page=100`,
+          )) as ReadonlyArray<CommitJson>;
+          for (const commit of newest) commits.set(commit.sha, commit);
+          tip = newest[0]?.sha;
+          break;
+        }
+        if (answer.status !== 200) throw failed("GET", route, answer);
+        const compared = answer.json as {
+          readonly total_commits: number;
+          readonly base_commit: CommitJson;
+          readonly commits: ReadonlyArray<CommitJson>;
+        };
+        since = atOf(compared.base_commit);
+        // Oldest first, so the branch's tip is the last one of the last page.
+        for (const commit of compared.commits) commits.set(commit.sha, commit);
+        tip = compared.commits.at(-1)?.sha ?? tip;
+        if (commits.size >= compared.total_commits) break;
+        if (compared.commits.length === 0 || page === COMPARE_PAGES) {
+          throw new Error(`GitHub didn't list all that ${branch} got since ${from.slice(0, 7)}`);
+        }
+      }
+      if (tip === undefined) return { since, changes: [] };
+      const line: Array<CommitJson> = [];
+      for (
+        let at = commits.get(tip);
+        at !== undefined;
+        at = commits.get(at.parents[0]?.sha ?? "")
+      ) {
+        line.push(at);
+      }
+      const titles = new Map<string, string>();
+      // A pull request changed last when it was merged or since, so older ones hold none of these. The
+      // two clocks may differ by a little.
+      const oldest = Math.min(...line.map(atOf)) - 60_000;
+      for (let page = 1; page <= COMPARE_PAGES; page++) {
+        const pulls = (await ok(
+          call,
+          `/pulls?state=closed&base=${ref}&sort=updated&direction=desc&per_page=100&page=${page}`,
+        )) as ReadonlyArray<PullJson & { readonly title: string; readonly updated_at: string }>;
+        for (const pull of pulls) {
+          if ((pull.merged_at ?? null) === null || typeof pull.merge_commit_sha !== "string")
+            continue;
+          titles.set(pull.merge_commit_sha, pull.title);
+        }
+        if (line.every(({ sha }) => titles.has(sha))) break;
+        const last = pulls.at(-1);
+        if (last === undefined || pulls.length < 100 || Date.parse(last.updated_at) < oldest) break;
+      }
+      const changes = line.map((one) => ({
+        sha: one.sha,
+        at: atOf(one),
+        title: titles.get(one.sha) ?? one.commit.message.split("\n")[0] ?? "",
+      }));
+      return { since, changes };
+    },
+  );
+const atOf = ({ commit }: CommitJson) => Date.parse(commit.committer?.date ?? "");
+
+/** A conclusion `v3studio-update` takes for green: Fork CI skips some jobs on every commit. */
+const GREEN = new Set(["success", "neutral", "skipped"]);
+/** The first of `commits` whose every check is green, by the rules `v3studio-update` has. */
+export const firstGreen = (config: GitHubConfig, repo: string, commits: ReadonlyArray<string>) =>
+  withRepo(config, repo, async (call) => {
+    const isGreen = async (sha: string) => {
+      // The suites too: a job that waits for another has no check until that one is done.
+      const suites = (await ok(call, `/commits/${sha}/check-suites?per_page=100`)) as {
+        readonly total_count: number;
+        readonly check_suites: ReadonlyArray<{
+          readonly app: { readonly slug: string };
+          readonly status: string;
+          readonly conclusion: string | null;
+          readonly latest_check_runs_count: number;
+        }>;
+      };
+      if (suites.total_count > 100) return false;
+      const red = suites.check_suites.some(
+        (suite) =>
+          (suite.app.slug === "github-actions" || suite.latest_check_runs_count > 0) &&
+          (suite.status !== "completed" || !GREEN.has(suite.conclusion ?? "")),
+      );
+      if (red) return false;
+      let passed = false;
+      for (let page = 1; ; page++) {
+        const { check_runs } = (await ok(
+          call,
+          `/commits/${sha}/check-runs?per_page=100&page=${page}`,
+        )) as { readonly check_runs: ReadonlyArray<{ readonly conclusion: string | null }> };
+        if (check_runs.some(({ conclusion }) => !GREEN.has(conclusion ?? ""))) return false;
+        passed ||= check_runs.some(({ conclusion }) => conclusion === "success");
+        if (check_runs.length < 100) break;
+      }
+      const combined = (await ok(call, `/commits/${sha}/status?per_page=100`)) as {
+        readonly total_count: number;
+        readonly state?: string;
+      };
+      return passed && (combined.total_count === 0 || combined.state === "success");
+    };
+    for (const sha of commits) if (await isGreen(sha)) return sha;
+    return undefined;
+  });
+
 /**
  * Every file of `repo` at `at`, a commit or a branch, by its path, as git names its content; `cut`
  * when GitHub left some out, as of a repository too large to list. Links and submodules are no files.

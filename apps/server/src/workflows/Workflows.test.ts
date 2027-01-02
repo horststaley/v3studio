@@ -972,6 +972,29 @@ const sorted = [
     },
     (payload) => step("read", { returns: Schema.Json, ...once }, questionEnd(payload)),
   ),
+  /** Says when a person last answered each run that isn't over. */
+  workflow(
+    "answerReader",
+    { version: 1, payload: Schema.Struct({}), returns: Schema.Json },
+    (_, run) =>
+      step(
+        "read",
+        { returns: Schema.Json, ...once },
+        Effect.map(runs({}), (all) =>
+          Object.fromEntries(
+            all.flatMap(({ id, key, answeredAt }) => (id === run.id ? [] : [[key, answeredAt]])),
+          ),
+        ),
+      ),
+  ),
+  workflow(
+    "wantingTwice",
+    { version: 1, payload: Schema.Struct({}) },
+    Effect.fn(function* () {
+      yield* ask("wanted", { title: "Wanted?", choices: ["Yes", "No"] });
+      yield* ask("again", { title: "Still wanted?", choices: ["Yes", "No"] });
+    }),
+  ),
   /** Withdraws another run's question from a step. */
   workflow(
     "withdrawer",
@@ -4190,6 +4213,54 @@ it.effect("a step reads how a question ended, of a run going or over", () =>
         yield* TestClock.adjust("2 minutes");
         yield* workflows.waitFor(late, (run) => run.detail === "again");
         assert.deepStrictEqual(yield* endOf(late, "wanted"), { state: "expired" });
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a list of runs says when a person last answered each that isn't over", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const asks = Effect.fn(function* (key: string) {
+          const { runId } = yield* workflows.start("wantingTwice", {}, { idempotencyKey: key });
+          yield* workflows.waitFor(runId, (run) => run.detail === "wanted");
+          return runId;
+        });
+        const answer = Effect.fn(function* (runId: string, name: string, reason?: string) {
+          const asking = yield* askingOf(runId, name);
+          yield* workflows.answer(runId, name, {
+            choice: "Yes",
+            asking,
+            ...(reason && { reason }),
+          });
+        });
+        const again = (runId: string) => workflows.waitFor(runId, (run) => run.detail === "again");
+        yield* asks("open");
+        const withdrawn = yield* asks("withdrawn");
+        yield* workflows.withdraw(withdrawn, "wanted", { by: "t3 CLI" });
+        yield* again(withdrawn);
+        const over = yield* asks("over");
+        yield* answer(over, "wanted");
+        yield* again(over);
+        yield* answer(over, "again");
+        yield* workflows.waitFor(over, status("completed"));
+        yield* TestClock.adjust("2 minutes");
+        const answered = yield* asks("answered");
+        const at = yield* Effect.map(DateTime.now, DateTime.formatIso);
+        // Words too long to be kept whole leave the time readable.
+        yield* answer(answered, "wanted", '"'.repeat(9_000));
+        yield* again(answered);
+        yield* TestClock.adjust("2 minutes");
+        const { runId } = yield* workflows.start("answerReader", {}, { idempotencyKey: "r" });
+        assert.deepStrictEqual((yield* workflows.waitFor(runId, status("completed"))).result, {
+          open: null,
+          withdrawn: null,
+          over: null,
+          answered: at,
+        });
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

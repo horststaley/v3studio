@@ -1,0 +1,24 @@
+[
+  {
+    "name": "update-card",
+    "press": ["control:Needs you", "Update the server?, Server update"],
+    "shows": "control:Not now",
+    "on": ["duo-folded", "pro-upright"]
+  },
+  {
+    "name": "update-card-open",
+    "press": ["control:Workflows", "Server update to the version of"],
+    "shows": "control:Not now",
+    "on": ["duo-open", "duo-open-turned"]
+  },
+  {
+    "name": "update-password",
+    "press": ["control:Workflows", "It needs the server's password"],
+    "shows": "loop/update/setup-version.sh"
+  },
+  {
+    "name": "update-switch",
+    "press": ["control:Workflows", "control:Workflow settings"],
+    "shows": "Update the server by itself"
+  }
+]

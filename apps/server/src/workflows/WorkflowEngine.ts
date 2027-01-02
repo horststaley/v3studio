@@ -1914,6 +1914,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         ),
       );
       const asked = new Map(open.map((question) => [question.runId, question]));
+      const answers = yield* store.lastAnswers(
+        rows.filter((row) => row.ended_at === null).map((row) => row.run_id),
+      );
       return rows.map((row) => ({
         id: row.run_id,
         workflow: row.workflow,
@@ -1928,6 +1931,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         updatedAt: row.updated_at,
         pauses: Number(row.pauses),
         question: questionSummary(asked.get(row.run_id)),
+        answeredAt: answers.get(row.run_id) ?? null,
       }));
     }),
   };

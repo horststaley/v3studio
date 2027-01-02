@@ -11,7 +11,10 @@ const CARDS: ReadonlyMap<string, string> = new Map([
   ["loop-dispatcher-close", "close"],
   ["loop-dispatcher-site", "site"],
   ["loop-dispatcher-experiment", "experiment"],
+  ["loop-server-update", "update"],
 ]);
+/** What marks the card of a run that none asked for, as the project's switch starts for an update. */
+const BY_ITSELF = "by-itself";
 /** Who a card says took it back, which its run goes by: `loop/workflows/lib/dispatcherCards.ts`. */
 const BY = "the project's dispatcher";
 
@@ -21,6 +24,7 @@ const refused = (error: Workflows.WorkflowError) => invalid(error.message);
 
 /** The question `run` asks, if it is a card of the project's dispatcher; undefined for any other. */
 export const cardOf = (run: WorkflowRun, projectId: string) =>
+  run.tags?.includes(BY_ITSELF) !== true &&
   run.subject?.kind === WorkflowReferenceKind.thread &&
   (run.subject.address as { readonly projectId?: unknown } | null)?.projectId === projectId
     ? CARDS.get(run.workflow)

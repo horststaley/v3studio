@@ -197,6 +197,19 @@ export const experimentApproved = (key: string) => `engine/experiment-approved/$
 /** The lines of an ended experiment's report, by its run, for the dispatcher that proposed it. */
 export const experimentReport = (runId: string) => `loop/experiment-reports/${runId}/`;
 
+/**
+ * The updates of this server for V3 Studio project `projectId`, which its dispatcher proposed or its
+ * switch started: the watcher tells the dispatcher how each ends.
+ */
+export const serverUpdates = (projectId: string) => `loop/server-updates/${projectId}/`;
+/** The last version an update tried to put in, and what the last card about the password was for. */
+export const serverUpdateTried = (projectId: string) => `loop/server-update-tried/${projectId}/`;
+/** Marks that try `nth` of a run started root's command, from just before it did. */
+export const serverUpdateBegun = (runId: string, nth: number) =>
+  `loop/server-update-begun/${runId}/${nth}/`;
+/** Holds an update back for a moment, while an answer the owner just gave is being used. */
+export const answerAtWork = (runId: string) => `${AT_WORK}answer/${runId}`;
+
 /** The ticket runs of a project entry: every `ticketRun` of it starts with this. */
 export const ticketRuns = (project: string) => `loop/ticket/${project}/`;
 

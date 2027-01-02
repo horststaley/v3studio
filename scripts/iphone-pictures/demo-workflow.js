@@ -1,5 +1,5 @@
 // The runs on the demo server, which loads this from its workflows folder and hands it these globals.
-/* global T3, Effect, Schema, SUMMARY_END, SUMMARY_START, cardPoints, dispatcherSteps, experimentBody, loopCards, loginBody, mergeNote, readSummary, siteCard */
+/* global T3, Effect, Schema, SUMMARY_END, SUMMARY_START, cardPoints, dispatcherSteps, experimentBody, loopCards, loginBody, mergeNote, readSummary, serverUpdate, siteCard */
 const { workflow, ask, sleep, step, subject, title, wait } = T3;
 
 const Demo = Schema.Struct({
@@ -383,6 +383,71 @@ export const watcher = workflow(
   Effect.fn(function* () {
     yield* title("Watching the garden's tickets");
     yield* forever("news", { title: "Waiting for news" });
+  }),
+);
+
+/** An update of the server in the loop's own words: its card, the one that needs the password, and how two went. */
+export const serverUpdates = workflow(
+  "demo-server-update",
+  {
+    version: 1,
+    title: "Update the server",
+    payload: Demo,
+    asks: { update: "Update the server" },
+    outcome: ({ text }) => text,
+  },
+  Effect.fn(function* ({ kind }) {
+    yield* subject({ threadId: "garden-dispatcher" });
+    const now = yield* step(
+      "now",
+      {
+        returns: Schema.Number,
+        label: { title: "Looking for a newer version", bookkeeping: true },
+      },
+      Effect.sync(Date.now),
+    );
+    const next = {
+      commit: "5e".repeat(20),
+      at: now - 40 * 60_000,
+      since: now - 26 * 3_600_000,
+      runs: "0d".repeat(20),
+      zone: "UTC",
+      changes: [
+        "feat(app): a list keeps its place when you come back (DEMO-31) (#58)",
+        "fix(loop): a card says who answered it (DEMO-29) (#57)",
+        "feat(loop): the daily digest counts what waits for you (DEMO-27) (#55)",
+      ].map((title) => ({ title, at: now })),
+      files: kind === "password" ? ["loop/warden/loop-warden.service"] : [],
+      units: "",
+      has: "",
+      repo: "demo/garden",
+      user: "studio",
+    };
+    yield* title(`Server update to ${serverUpdate.versionAt(next.at, next.zone, now)}`);
+    if (kind === "card" || kind === "password") {
+      const needs = kind === "password";
+      return yield* ask("update", {
+        kind: "update",
+        title: needs ? "Update the server? It needs the server's password" : "Update the server?",
+        choices: needs
+          ? [{ value: "OK", description: "Nothing is updated from here." }]
+          : [
+              { value: "Update", description: "Put exactly this version on the server." },
+              { value: "Not now", description: "Nothing changes." },
+            ],
+        data: {
+          body: needs
+            ? serverUpdate.passwordBody(next, now, false)
+            : serverUpdate.updateBody(next, now),
+        },
+      });
+    }
+    const ended =
+      kind === "done"
+        ? { end: "done" }
+        : { end: "waited", names: ['thread "Sort the open orders"', "box of DEMO-22"] };
+    const { done, text } = serverUpdate.endText(next, ended, now);
+    return done ? { text } : yield* T3.stop(text);
   }),
 );
 

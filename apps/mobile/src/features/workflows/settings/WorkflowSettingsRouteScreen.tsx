@@ -304,6 +304,7 @@ function GroupForm({
     group.values,
     draft.values,
     draft.problems,
+    group.outside,
   );
   const changed = changedCount(declaration, group.values, draft.values);
   const waiting = waitingEntries(group, draft.values);

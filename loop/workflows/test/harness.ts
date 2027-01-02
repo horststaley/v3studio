@@ -186,6 +186,16 @@ export class GitHubState {
   readonly refs: Array<string> = [];
   /** Whether GitHub fails (502) a read of a file's text at a commit. */
   failsFile: ((ref: string) => boolean) | undefined;
+  /** What `main` got, newest first, where a test says: each commit with its pull request's title. */
+  mainline: ReadonlyArray<{
+    readonly sha: string;
+    readonly at: string;
+    readonly title: string;
+    /** Whether it came with no pull request. */
+    readonly bare?: boolean;
+    /** What its commit says, where that isn't its pull request's title. */
+    readonly message?: string;
+  }> = [];
   /** Each workflow file's runs on GitHub Actions, newest first, and whether GitHub still starts it. */
   readonly workflows = new Map<string, { state: string; runs: Array<ActionsRun> }>();
 
@@ -780,6 +790,36 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
     if (!url.pathname.startsWith(prefix)) return send(404, { message: "Not Found" });
     if (state.moved) return send(301, { message: "Moved Permanently" });
     const path = url.pathname.slice(prefix.length);
+    const commitOf = (one: GitHubState["mainline"][number], at: number) => ({
+      sha: one.sha,
+      commit: { message: `${one.message ?? one.title}\n\nMore of it`, committer: { date: one.at } },
+      parents: state.mainline.slice(at + 1, at + 2).map(({ sha }) => ({ sha })),
+    });
+    if (path === "/pulls" && url.searchParams.get("state") === "closed") {
+      const page = Number(url.searchParams.get("page") ?? "1");
+      return send(
+        200,
+        state.mainline
+          .flatMap(({ bare, title, at, sha }) =>
+            bare === true ? [] : [{ title, merged_at: at, updated_at: at, merge_commit_sha: sha }],
+          )
+          .slice((page - 1) * 100, page * 100),
+      );
+    }
+    if (path === "/commits" && url.searchParams.get("sha") === "main") {
+      return send(200, state.mainline.map(commitOf));
+    }
+    const compared = /^\/compare\/([0-9a-f]{40})\.\.\.main$/.exec(path)?.[1];
+    if (compared !== undefined) {
+      const from = state.mainline.findIndex((one) => one.sha === compared);
+      if (from === -1) return send(404, { message: "Not Found" });
+      const all = state.mainline.map(commitOf);
+      return send(200, {
+        total_commits: from,
+        base_commit: all[from],
+        commits: all.slice(0, from).toReversed(),
+      });
+    }
     if (path === "/pulls" && request.method === "GET") {
       const page = Number(url.searchParams.get("page") ?? "1");
       // Newest first and 100 a page, as the client asks.
@@ -849,9 +889,19 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
     if (match !== null) {
       const going = state.unfinished.has(match[1]!) || (state.running.get(match[1]!) ?? 0) > 0;
       const suites = [
-        { status: going ? "in_progress" : "completed", app: { slug: "github-actions" } },
+        {
+          app: { slug: "github-actions" },
+          status: going ? "in_progress" : "completed",
+          conclusion: going ? null : "success",
+          latest_check_runs_count: 1,
+        },
         // An app that never ran a check leaves one that stays queued.
-        { status: "queued", app: { slug: "another-app" } },
+        {
+          app: { slug: "another-app" },
+          status: "queued",
+          conclusion: null,
+          latest_check_runs_count: 0,
+        },
       ];
       return send(200, { total_count: suites.length, check_suites: suites });
     }

@@ -30,6 +30,7 @@ import {
   questionsKey,
   REASON_LIMIT,
   sitesKey,
+  updatesKey,
   WAKE_LIMIT,
   wakesKey,
 } from "./tools.ts";
@@ -473,6 +474,41 @@ it.effect("proposes an experiment for its own project, about its own thread", ()
   }),
 );
 
+it.effect("asks to update the server for its own project, and names no version", () =>
+  Effect.gen(function* () {
+    const started: Array<unknown> = [];
+    const layer = handlersWith(
+      {
+        start: (workflow, input, options) =>
+          Effect.sync(() => {
+            started.push({ workflow, input, ...options });
+            return { runId: "asked", created: true };
+          }),
+        waitFor: () =>
+          Effect.succeed({
+            ...runOf("asked", undefined),
+            status: "waiting" as const,
+            detail: "update",
+          }),
+      },
+      "dispatcher",
+    );
+    expect(yield* call({ action: "update" }).pipe(Effect.provide(layer))).toMatchObject({
+      done: { runId: "asked", status: "waiting" },
+    });
+    expect(started).toEqual([
+      {
+        workflow: "loop-server-update",
+        input: { projectId: OWN, by: "dispatcher" },
+        idempotencyKey: expect.stringContaining(updatesKey(OWN)),
+        subject: expect.objectContaining({
+          address: { threadId: "thread-dispatcher", projectId: OWN },
+        }),
+      },
+    ]);
+  }),
+);
+
 it.effect("proposes and starts for its own project, for its own project", () =>
   Effect.gen(function* () {
     const started: Array<{ workflow: string; input: unknown; key: string; subject?: unknown }> = [];
@@ -599,6 +635,7 @@ const CARDS = {
   close: "loop-dispatcher-close",
   site: "loop-dispatcher-site",
   experiment: "loop-dispatcher-experiment",
+  update: "loop-server-update",
 };
 
 /** An open card of a dispatcher's, as `t3_dispatch` starts it for `projectId`. */
@@ -704,6 +741,7 @@ it.effect("lists its own open cards of every kind, and takes back only one of th
       cardOf("4", OWN, "site"),
       // Its run paused at another step, its card still up.
       { ...cardOf("5", OWN, "experiment"), status: "paused" as const, detail: "in-place: no" },
+      cardOf("6", OWN, "update"),
       cardOf("answered", OWN),
       // The owner said Yes to this one, which waits for its turn to close the ticket.
       { ...cardOf("closing", OWN, "close"), detail: "closing" },
@@ -711,13 +749,17 @@ it.effect("lists its own open cards of every kind, and takes back only one of th
       // The owner's own: a ticket's run at its merge, and one about the dispatcher's thread.
       { ...runOf("merge", OWN), status: "waiting" as const, detail: "merge" },
       { ...cardOf("owner's", OWN), workflow: "loop-ask" },
+      // What the project's switch tells the owner to run for an update, with no one's asking.
+      { ...cardOf("the switch's", OWN, "update"), tags: ["by-itself"] },
     ];
     const withdrawn: Array<unknown> = [];
     const open = [
+      ["the switch's", "update"],
       ["owner's", "question"],
       ["merge", "merge"],
       ["another's", "proposal"],
       ["answered", "question"],
+      ["6", "update"],
       ["5", "experiment"],
       ["4", "site"],
       ["3", "close"],
@@ -747,9 +789,9 @@ it.effect("lists its own open cards of every kind, and takes back only one of th
       );
     const listed = yield* run({});
     expect(listed).toMatchObject({
-      open: ["1", "2", "3", "4", "5", "answered"].map((runId) => ({ runId })),
+      open: ["1", "2", "3", "4", "5", "6", "answered"].map((runId) => ({ runId })),
     });
-    for (const runId of ["1", "2", "3", "4", "5"]) {
+    for (const runId of ["1", "2", "3", "4", "5", "6"]) {
       expect(yield* run({ runId })).toMatchObject({ done: { runId } });
     }
     const by = { by: "the project's dispatcher" };
@@ -759,9 +801,10 @@ it.effect("lists its own open cards of every kind, and takes back only one of th
       ["3", "close", by],
       ["4", "site", by],
       ["5", "experiment", by],
+      ["6", "update", by],
     ];
     expect(withdrawn).toEqual(taken);
-    for (const runId of ["another's", "merge", "owner's"]) {
+    for (const runId of ["another's", "merge", "owner's", "the switch's"]) {
       expect(yield* run({ runId })).toMatchObject({
         code: "invalid_request",
         message: `Run ${runId} is not a question or proposal of yours.`,
@@ -820,6 +863,7 @@ it.effect("puts a proposal in the place of an open one of its own, and of no oth
         body: "It may win.",
         input: {},
       },
+      { action: "update" },
     ];
     for (const proposal of proposals) {
       expect(yield* run({ ...proposal, replaces: "old" }), proposal.action).toMatchObject({
@@ -891,6 +935,7 @@ it.effect("leaves every action to a dispatcher", () =>
       { action: "wake", minutes: 5, text: "Look" },
       { action: "advise", runId: "1", question: "merge", text: "Yes" },
       { action: "ask", ...QUESTION },
+      { action: "update" },
       { action: "withdraw", runId: "1" },
       { action: "withdraw" },
     ]) {

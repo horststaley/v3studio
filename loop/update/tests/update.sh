@@ -82,6 +82,17 @@ printf 'node_modules\ndist\nprojects.json\n' >"$work/.gitignore"
 echo 'dep: 1' >"$work/pnpm-lock.yaml"
 echo '// workflows' >"$work/loop/workflows/ticket.ts"
 echo '[Service]' >"$work/loop/warden/loop-warden.service"
+cat >"$work/loop/boxes/setup.sh" <<'END'
+#!/bin/bash
+# Stands in for the boxes' setup: it notes who it is for, and that its programs are built.
+set -euo pipefail
+here=$(dirname "$0")
+[[ $EUID == 0 && -x $here/target/release/loop-box && -x $here/proxy/target/release/loop-proxy ]]
+[[ -x $here/../warden/target/release/loop-warden ]]
+echo "$*" >/tmp/boxes-setup
+END
+# It runs from a fresh clone only if the real one does.
+chmod --reference="$here/../../boxes/setup.sh" "$work/loop/boxes/setup.sh"
 behave '{"migrations":1}'
 program one
 first=$(commit first)
@@ -401,9 +412,36 @@ behave '{"migrations":2}'
 unit=$(commit unit)
 refused "loop/warden/loop-warden.service" "$unit"
 runs "$fifth"
-"$work/loop/update/setup.sh" >"$out" 2>&1 || fail "the setup from the new checkout"
+# The lines the card shows, as the owner pastes them.
+fresh=/home/studio/v3studio-${unit:0:7}
+as_studio git clone -q --filter=blob:none https://github.com/owner/studio.git "$fresh"
+as_studio git -C "$fresh" checkout -q --detach "$unit"
+# As strict as sudo's own files: the setup checks them all.
+install -m 0440 /dev/stdin /etc/sudoers.d/test-owner <<<'studio ALL=(ALL) NOPASSWD: ALL'
+! as_studio "$fresh/loop/update/setup-version.sh" "$fifth" >"$out" 2>&1 || fail "it took another commit's checkout"
+says "isn't at $fifth"
+as_studio "$fresh/loop/update/setup-version.sh" "$unit" >"$out" 2>&1 || fail "the setup from the new checkout"
+rm /etc/sudoers.d/test-owner
+[[ $(cat /tmp/boxes-setup) == studio ]] || fail "the boxes' setup wasn't run for the server's user"
+cmp -s /var/lib/v3studio-update/units /opt/v3studio/units || fail "the list V3 Studio reads is another one"
+as_studio test -r /opt/v3studio/units || fail "the server's user can't read the list of unit files"
 update "$unit" || fail "the update after the setup"
 runs "$unit"
+
+test_ "a setup from an older checkout than what runs changes nothing"
+! as_studio git -C "$clone" cat-file -e "$unit" 2>/dev/null || fail "the older checkout knows the version that runs"
+# Without the leave to read others' checkouts that this test gives git: the setup sees to that itself.
+! GIT_CONFIG_NOSYSTEM=1 "$setup" >"$out" 2>&1 || fail "it set up an older version"
+says "is older than what the server runs"
+git clone -q /srv/repo.git /root/older
+git -C /root/older checkout -q --detach "$fifth"
+! /root/older/loop/update/setup.sh >"$out" 2>&1 || fail "it set up an older version from root's own checkout"
+says "is older than what the server runs"
+as_studio git -C "$clone" fetch -q origin
+! as_studio "$clone/loop/update/setup-version.sh" "$(as_studio git -C "$clone" rev-parse HEAD)" >"$out" 2>&1 ||
+  fail "it set up an older version from the card's lines"
+says "the server runs a newer version by now"
+cmp -s /var/lib/v3studio-update/units /opt/v3studio/units || fail "the list of unit files changed"
 
 # --- After a power cut ---
 

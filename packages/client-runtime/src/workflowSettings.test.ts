@@ -733,6 +733,25 @@ describe("fields that a switch turns on", () => {
     expect(keys({ prove: "night" })).toEqual(["prove", "wait"]);
   });
 
+  it("shows one that only some entries have where it is theirs", () => {
+    const some = field("update", "switch", { default: false, some: true, when: ["agent"] });
+    const placed = placedFields(
+      { ...declaration, fields: [declaration.fields[0]!, some] },
+      "garden",
+    );
+    const keys = (given: Record<string, boolean>, names?: string) => {
+      const all = values(given);
+      const entries =
+        names === undefined ? {} : { [names]: { items: [], checklist: [], some: ["update"] } };
+      const outside = { title: "", change: "", problem: null, shared: [], entries };
+      return shownFields(placed, all, all, [], outside).first.map((one) => one.field.key);
+    };
+    expect(keys({ agent: true })).toEqual(["agent"]);
+    expect(keys({ agent: true }, "pond")).toEqual(["agent"]);
+    expect(keys({ agent: true }, "garden")).toEqual(["agent", "update"]);
+    expect(keys({}, "garden")).toEqual(["agent"]);
+  });
+
   it("still shows an edit not saved yet and a problem", () => {
     const off = values({ agent: true });
     expect(shown(off, values({ agent: true, time: "07:00" }))).toContain("time");

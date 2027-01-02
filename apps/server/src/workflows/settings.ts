@@ -34,6 +34,8 @@ export interface FieldInput {
   readonly more?: boolean;
   /** Switches above it: with all of them off it does nothing, so the app leaves it out. */
   readonly when?: ReadonlyArray<string>;
+  /** Only the entries have it for which `outside` names it in `some`, so the app shows it in no other. */
+  readonly some?: boolean;
   /** For a time of day: the text field beside it that names the time zone it is in. */
   readonly zone?: string;
   /** For a text: `outside` gives each entry's `choices` for it, so the app offers those to pick. */
@@ -261,6 +263,7 @@ const FIELD_OPTIONS = [
   "group",
   "more",
   "when",
+  "some",
   "zone",
   "found",
   "pick",
@@ -703,6 +706,7 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
     ...(input.group === undefined ? {} : { group: input.group }),
     ...(input.more === true ? { more: true } : {}),
     ...(input.when === undefined ? {} : { when: [...input.when] }),
+    ...(input.some === true ? { some: true } : {}),
     ...(input.zone === undefined ? {} : { zone: input.zone }),
     ...(input.found === true ? { found: true } : {}),
     ...(input.pick === undefined ? {} : { pick: input.pick }),

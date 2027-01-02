@@ -37,6 +37,21 @@ install -d -m 0750 -g "$(id -g "$server_user")" "$LOGS" /var/log/v3studio-projec
 install -d -m 0700 /var/lib/v3studio-project
 exec 9>"$LOCK"
 flock -n 9 || die "an update is at work"
+# An older checkout would note older unit files and install older commands. It may not know the version
+# that runs, so GitHub says which is older, as for an update. One GitHub doesn't know can't be compared.
+commit=
+if [[ -L $ROOT/current && -e $repo/.git ]]; then
+  # As root, whoever's checkout it is: this script is from it, too.
+  commit=$(git -c safe.directory='*' -C "$repo" rev-parse HEAD) || die "can't read what $repo is at; nothing changed"
+fi
+if [[ -n $commit && $commit != "$(installed_commit)" ]]; then
+  compared="compare/$(installed_commit)...$commit?per_page=1"
+  code=$(github "$compared" --no-fail -o /dev/null -w '%{http_code}') || die "GitHub didn't answer; nothing changed"
+  if [[ $code != 404 ]]; then
+    place=$(github "$compared" | json d.status) || die "GitHub didn't answer; nothing changed"
+    [[ $place != behind ]] || die "$repo is older than what the server runs; nothing changed"
+  fi
+fi
 
 # The version the server runs now, moved out of the folder its user can change. What the user hands
 # over is unpacked as the build account and taken like a build. Only files git tracks go, with what
@@ -81,6 +96,8 @@ fi
 
 (units_of "$repo") >"$STATE/units.new"
 mv -f "$STATE/units.new" "$STATE/units"
+# The same for the server's user to read, so V3 Studio can say beforehand that an update needs the password.
+install -m 0644 "$STATE/units" "$ROOT/units"
 lib=/usr/local/libexec/v3studio-project
 install -d -m 0755 "$lib" "$lib/image" "$lib/image/packages" "$lib/image/browser"
 install -m 0644 "$here/project-settings.mjs" "$here/../boxes/home.sh" "$here/../boxes/packages.sh" "$lib/"

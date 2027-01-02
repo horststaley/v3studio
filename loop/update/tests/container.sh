@@ -17,7 +17,7 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$context/loop/boxes/image/browser" "$context/loop/warden/tests"
-cp "$loop/boxes/home.sh" "$loop/boxes/packages.sh" "$context/loop/boxes/"
+cp "$loop/boxes/home.sh" "$loop/boxes/packages.sh" "$loop/boxes/setup.sh" "$context/loop/boxes/"
 cp -R "$loop/boxes/image/packages" "$context/loop/boxes/image/"
 cp "$loop/boxes/image/browser/pins" "$context/loop/boxes/image/browser/"
 if [[ -n ${2:-} ]]; then

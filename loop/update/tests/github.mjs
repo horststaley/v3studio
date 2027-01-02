@@ -13,6 +13,7 @@ const answer = (path) => {
     if (base !== "main" && NodeFS.existsSync("/srv/checks/no-compare")) return "trouble";
     if (!git("cat-file", "-e", `${base}^{commit}`) || !git("cat-file", "-e", head))
       return undefined;
+    if (base === head) return { status: "identical" };
     if (git("merge-base", "--is-ancestor", head, base)) return { status: "behind" };
     return { status: git("merge-base", "--is-ancestor", base, head) ? "ahead" : "diverged" };
   }

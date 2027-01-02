@@ -32,7 +32,8 @@ const newestOf = (stream: NodeJS.ReadableStream) => {
   return () => Buffer.concat(parts).toString("utf8");
 };
 
-const run = (
+/** Runs `program` with exactly these words; it never fails, and says how it ended. */
+export const run = (
   program: string,
   args: ReadonlyArray<string>,
   { input = "", ms = CALL_MS }: { readonly input?: string; readonly ms?: number } = {},

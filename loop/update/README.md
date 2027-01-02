@@ -97,13 +97,22 @@ workflow file from the app, and "touch `ticket.ts`" needs `sudo`:
 
 The command never installs a systemd unit, a `sudo` rule, a config, a key, a limit, a box image or a new
 version of itself. A commit whose `.service`, `.socket`, `.timer`, `.mount` or `.sudoers` files differ from the
-ones the setup last saw is refused, with their names, since its programs may need them. Then, from a
-checkout of that commit:
+ones the setup last saw is refused, with their names, since its programs may need them. Then, as the user
+V3 Studio runs as, from a fresh checkout of that commit:
 
 ```sh
-sudo loop/boxes/setup.sh OWNER   # installs the loop's units and rules
-sudo loop/update/setup.sh        # notes that this machine has them; installs this command's own
+git clone --filter=blob:none https://github.com/OWNER/REPO.git ~/v3studio-new
+git -C ~/v3studio-new checkout --detach COMMIT
+~/v3studio-new/loop/update/setup-version.sh COMMIT
 ```
+
+The script builds the loop's programs, then asks for the password and runs `loop/boxes/setup.sh`,
+`loop/vault/setup.sh` where the login store is installed, and `loop/update/setup.sh`, which notes that this
+machine has the files. It refuses a version older than the one that runs, and so does `loop/update/setup.sh`.
+
+The setup also leaves that list in `/opt/v3studio/units`, for V3 Studio to read: its card for an update
+(`loop/workflows/README.md`, "An update of the server") then has these three lines in place of a Yes. Nothing is
+decided by that copy.
 
 The files are compared with those of the checkout the setup ran from, not with the ones in `/etc`, so a
 change you made there by hand doesn't stop an update, and isn't looked at.

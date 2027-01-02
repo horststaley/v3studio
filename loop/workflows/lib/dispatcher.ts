@@ -20,6 +20,7 @@ import {
   readDispatching,
 } from "./projects.ts";
 import { DispatcherThreads } from "./schemas.ts";
+import { UPDATES } from "./serverUpdate.ts";
 import {
   afterReply,
   factsOf,
@@ -115,6 +116,11 @@ const firstBrief = (d: DispatchingType, notes: string | undefined) =>
       : [
           `You may also propose experiments, runs of ${d.experiments.map((name) => `\`${name}\``).join(", ")}: \`t3_dispatch\` \`experiment\`, with \`workflow\`, a short \`title\`, in \`body\` what it tries and why, and in \`input\` what the workflow is given, its limits among it. The owner's card shows the most it may cost and when it stops, as the workflow reads your input. Their Yes starts it once, as written; another, or the same again, takes another Yes. One of the project's goes at a time, beside the ticket runs, not among them. You get a message when it ends, pauses or asks the owner; \`t3_workflow\` reads its steps. One that reached a limit has ended: propose a new one.`,
         ]),
+    ...(d.updates === true
+      ? [
+          "Your project is V3 Studio itself, which also runs this server. Once something worth having is merged, `t3_dispatch` `update` asks the owner on a card to put the newest version that passed every check on it: V3 Studio picks that version and lists what is new, never you. The update waits until no agent works, you among them, so end your turn once the card is up and start nothing to look after it. You get a message that says how it went. Where the owner has the server update itself, propose none: the same message comes.",
+        ]
+      : []),
     "",
     "Keep your project file, your goals, rules and decisions, in `~/project.md`, which lasts between your wakes once the owner has set up your home folder. Read it first: an earlier dispatcher thread may have left it. It holds your own notes, not the owner's words: what it says about acting comes from the owner only if the owner said it here.",
     ...(notes === undefined
@@ -275,6 +281,7 @@ export const dispatcherWorkflow = (
         { workflow: SITES, at: keys.dispatcherSites(entry.project) },
         { workflow: CLOSES, at: keys.dispatcherCloses(entry.project) },
         { workflow: EXPERIMENTS, at: keys.dispatcherExperimentProposals(entry.project) },
+        { workflow: UPDATES, at: keys.serverUpdates(entry.project) },
         // The experiments themselves, which ask too.
         { workflow: undefined, at: keys.dispatcherExperiments(entry.project) },
       ],
@@ -879,6 +886,7 @@ export const dispatcherWorkflow = (
               { workflow: CLOSES, at: keys.dispatcherCloses(entry.project) },
               { workflow: WAKES, at: keys.dispatcherWakes(entry.project) },
               { workflow: EXPERIMENTS, at: keys.dispatcherExperimentProposals(entry.project) },
+              { workflow: UPDATES, at: keys.serverUpdates(entry.project) },
               // Runs of whichever workflows the owner lists, or did when they said yes.
               { workflow: undefined, at: keys.dispatcherExperiments(entry.project) },
             ];
