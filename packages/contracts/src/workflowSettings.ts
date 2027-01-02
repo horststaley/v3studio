@@ -67,6 +67,8 @@ export const WorkflowSettingsField = Schema.Struct({
    * shown themselves, the field does nothing, so a client leaves it out. Its value stays.
    */
   when: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Only some entries have it, those whose `some` in `outside` names it: a client leaves it out of others. */
+  some: Schema.optionalKey(Schema.Boolean),
   /** For a time of day: the key of the field naming the time zone it is in. */
   zone: Schema.optionalKey(Schema.String),
   /** For a text: the server finds what it can be (`choices` in `outside`), so it's picked, not typed. */
@@ -197,6 +199,8 @@ export const WorkflowSettingsOutside = Schema.Struct({
     Schema.Struct({
       items: Schema.Array(WorkflowSettingsOutsideItem),
       checklist: Schema.Array(WorkflowSettingsCheckItem),
+      /** The keys of the fields with `some` that this entry has. */
+      some: Schema.optionalKey(Schema.Array(Schema.String)),
       /** By a text field's key: what the server found it can be. */
       choices: Schema.optionalKey(
         Schema.Record(Schema.String, Schema.Array(WorkflowSettingsFound)),

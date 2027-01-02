@@ -402,6 +402,8 @@ unit=$(commit unit)
 refused "loop/warden/loop-warden.service" "$unit"
 runs "$fifth"
 "$work/loop/update/setup.sh" >"$out" 2>&1 || fail "the setup from the new checkout"
+cmp -s /var/lib/v3studio-update/units /opt/v3studio/units || fail "the list V3 Studio reads is another one"
+as_studio test -r /opt/v3studio/units || fail "the server's user can't read the list of unit files"
 update "$unit" || fail "the update after the setup"
 runs "$unit"
 

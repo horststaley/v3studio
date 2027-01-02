@@ -70,6 +70,8 @@ export const wardenView = (input: {
   readonly warden: WardenRead;
   readonly exists: (path: string) => boolean;
   readonly records?: Readonly<Record<string, ProjectRecord>>;
+  /** Whether a repository and branch are the ones this server is updated from. */
+  readonly updates?: (at: { readonly repo: string; readonly base: string }) => boolean;
 }): WorkflowSettingsOutside => {
   const { machine } = input;
   const read = "settings" in input.warden ? input.warden.settings : null;
@@ -207,6 +209,9 @@ export const wardenView = (input: {
           items,
           checklist,
           ...(record === undefined ? {} : { choices: { dispatcher_thread: record.chats } }),
+          ...(repo !== undefined && base !== undefined && input.updates?.({ repo, base }) === true
+            ? { some: ["dispatcher_server_updates"] }
+            : {}),
         },
       ];
     }),

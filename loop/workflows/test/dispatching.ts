@@ -6,6 +6,7 @@ import * as messages from "../lib/messages.ts";
 import { nightWorkflows, TIMES as NIGHT_TIMES } from "../lib/nights.ts";
 import { paidExperiments, TIMES } from "../lib/paidExperiment.ts";
 import { LOOP } from "../lib/projects.ts";
+import { serverUpdates, TIMES as UPDATE_TIMES } from "../lib/serverUpdate.ts";
 import { reviewsIn } from "../lib/tellDispatcher.ts";
 
 const loop = T3.settings("loop", LOOP);
@@ -183,4 +184,13 @@ nightWorkflows(loop, {
 paidExperiments({
   ...TIMES,
   ...(JSON.parse(process.env["LOOP_TEST_PAID"] ?? "{}") as Partial<typeof TIMES>),
+});
+// The updates of the server, with waits as short as the test says.
+serverUpdates(loop, {
+  ...UPDATE_TIMES,
+  look: 20,
+  busy: 20,
+  tries: 3,
+  settle: 50,
+  ...(JSON.parse(process.env["LOOP_TEST_UPDATE"] ?? "{}") as Partial<typeof UPDATE_TIMES>),
 });

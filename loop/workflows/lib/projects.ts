@@ -21,6 +21,7 @@ import { mergedHere, type ProjectRecord, type WardenRead, wardenView } from "./o
 import { isCode } from "./proof.ts";
 import { DispatcherThreads } from "./schemas.ts";
 import { notSites } from "./sites.ts";
+import { isOwn } from "./updater.ts";
 import { settings as wardenSettings } from "./warden.ts";
 
 const Model = Schema.Struct({
@@ -434,6 +435,7 @@ interface Fields {
   readonly dispatcher_model?: typeof Model.Type;
   readonly dispatcher_runs?: number;
   readonly dispatcher_wakes?: number;
+  readonly dispatcher_server_updates?: boolean;
   readonly dispatcher_sites?: string;
   readonly dispatcher_sites_refused?: string;
   readonly dispatcher_all_sites?: boolean;
@@ -608,6 +610,13 @@ const problems = (
           field: "dispatcher",
           message:
             "A project dispatcher works on this server, and this project's agents work on another one.",
+        });
+      }
+      if (fields.dispatcher_server_updates === true && !isOwn(fields)) {
+        found.push({
+          field: "dispatcher_server_updates",
+          message:
+            "Only the project that is V3 Studio itself, on the branch this server is updated from, can update the server.",
         });
       }
       for (const field of ["dispatcher_sites", "dispatcher_sites_refused"] as const) {
@@ -902,6 +911,15 @@ export const LOOP = {
       default: DIGEST_TIMES,
       ...DISPATCHER,
       when: ["dispatcher_digest"],
+    },
+    dispatcher_server_updates: {
+      kind: "switch",
+      title: "Update the server by itself",
+      help: "Once a new version of V3 Studio has passed all its checks, it goes on this server without asking you. The server is away for a moment, and it waits until no agent works. Off: the dispatcher asks you each time.",
+      default: false,
+      some: true,
+      ...DISPATCHER,
+      when: ["dispatcher"],
     },
     project: {
       kind: "choice",
@@ -1198,6 +1216,7 @@ export const LOOP = {
       warden: await read,
       exists: NodeFS.existsSync,
       records: Object.fromEntries(await records),
+      updates: isOwn,
     });
   },
   seed: () => {
@@ -1356,6 +1375,8 @@ export const Dispatching = Schema.Struct({
   brief: Schema.optional(Schema.String),
   /** The workflows it may propose as experiments; absent for none. */
   experiments: Schema.optional(Schema.Array(Schema.String)),
+  /** Whether its project is V3 Studio itself, so that it may propose to update this server. */
+  updates: Schema.optional(Schema.Literal(true)),
 });
 export type Dispatching = typeof Dispatching.Type;
 
@@ -1403,6 +1424,27 @@ export const dispatchersOf = (loop: Loop) => {
 };
 
 /**
+ * The project that is V3 Studio itself, as its own updater's config says, while its dispatcher is on:
+ * it alone updates this server, by `itself` with the switch on. Undefined when there is none.
+ */
+export const serverUpdater = (loop: Loop) => {
+  const dispatchers = dispatchersOf(loop);
+  for (const [name, entry] of Object.entries(loop.now().entries)) {
+    const fields = entry.values as unknown as Fields;
+    if (dispatchers[name]?.on !== true || !isOwn(fields)) continue;
+    const zone = zoneOf(fields);
+    return {
+      name,
+      project: fields.project,
+      repo: fields.repo,
+      zone: isZone(zone) ? zone : SERVER_ZONE,
+      itself: fields.dispatcher_server_updates === true,
+    };
+  }
+  return undefined;
+};
+
+/**
  * Whether the loop's intake and sweep start project entry `name`'s ticket runs: not while a
  * dispatcher is on in its V3 Studio project, its own or another entry's (settings saved before
  * one such project had one entry), which starts them alone, within the owner's number.
@@ -1445,6 +1487,7 @@ export const readDispatching = (loop: Loop, name: string) =>
           ? {}
           : { brief: fields.brief_dispatcher }),
         ...(experiments.length === 0 ? {} : { experiments }),
+        ...(isOwn(fields) ? { updates: true as const } : {}),
       };
     },
     catch: (error) => (error instanceof Error ? error : new Error(String(error))),

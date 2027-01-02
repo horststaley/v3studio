@@ -1,0 +1,12 @@
+[
+  {
+    "name": "update-card",
+    "press": ["control:Workflows", "Server update to the version of"],
+    "shows": "control:Not now"
+  },
+  {
+    "name": "update-switch",
+    "press": ["control:Workflows", "control:Workflow settings"],
+    "shows": "Update the server by itself"
+  }
+]

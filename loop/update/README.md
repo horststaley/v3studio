@@ -105,6 +105,10 @@ sudo loop/boxes/setup.sh OWNER   # installs the loop's units and rules
 sudo loop/update/setup.sh        # notes that this machine has them; installs this command's own
 ```
 
+The setup also leaves that list in `/opt/v3studio/units`, for V3 Studio to read: its card for an update
+(`loop/workflows/README.md`, "An update of the server") then has these two commands in place of a Yes. Nothing is
+decided by that copy.
+
 The files are compared with those of the checkout the setup ran from, not with the ones in `/etc`, so a
 change you made there by hand doesn't stop an update, and isn't looked at.
 

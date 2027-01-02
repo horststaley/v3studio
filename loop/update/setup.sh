@@ -81,6 +81,8 @@ fi
 
 (units_of "$repo") >"$STATE/units.new"
 mv -f "$STATE/units.new" "$STATE/units"
+# The same for the server's user to read, so V3 Studio can say beforehand that an update needs the password.
+install -m 0644 "$STATE/units" "$ROOT/units"
 lib=/usr/local/libexec/v3studio-project
 install -d -m 0755 "$lib" "$lib/image" "$lib/image/packages" "$lib/image/browser"
 install -m 0644 "$here/project-settings.mjs" "$here/../boxes/home.sh" "$here/../boxes/packages.sh" "$lib/"

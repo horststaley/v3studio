@@ -26,6 +26,7 @@ import {
   QUESTION_TITLE_LIMIT,
   REASON_LIMIT,
   sitesKey,
+  updatesKey,
   WAKE_LIMIT,
   wakesKey,
 } from "./tools.ts";
@@ -42,7 +43,7 @@ const dispatcherProject = callingDispatcherProject.pipe(
 );
 
 /** The actions whose card can take the place of an open one. */
-const PROPOSES: ReadonlySet<string> = new Set(["propose", "close", "site", "experiment"]);
+const PROPOSES: ReadonlySet<string> = new Set(["propose", "close", "site", "experiment", "update"]);
 const ENDED: ReadonlySet<string> = new Set(["completed", "stopped", "skipped", "cancelled"]);
 /** How long a start is waited for, before the dispatcher is told to look again. */
 const START_WAITS = "1 minute";
@@ -242,6 +243,29 @@ const close = Effect.fn("dispatch.close")(function* (
       },
       {
         idempotencyKey: yield* newKey(closesKey(projectId)),
+        ...(yield* aboutDispatcher(projectId)),
+      },
+    )
+    .pipe(Effect.mapError(refused));
+  return yield* askedNow(workflows, runId);
+});
+
+/** Asks the owner, on a card, to update this server: the run finds out to what, and if it may. */
+const update = Effect.fn("dispatch.update")(function* (
+  workflows: Workflows.Workflows["Service"],
+  projectId: string,
+  input: ActInput,
+) {
+  const { runId } = yield* workflows
+    .start(
+      "loop-server-update",
+      {
+        projectId,
+        by: "dispatcher",
+        ...(yield* replacing(workflows, projectId, input.replaces)),
+      },
+      {
+        idempotencyKey: yield* newKey(updatesKey(projectId)),
         ...(yield* aboutDispatcher(projectId)),
       },
     )
@@ -503,7 +527,7 @@ export const layer = McpToolAccess.toLayer(DispatchToolkit, {
       const projectId = yield* dispatcherProject;
       const workflows = yield* Workflows.Workflows;
       if (input.replaces !== undefined && !PROPOSES.has(input.action)) {
-        return yield* invalid("Only propose, close, site and experiment take `replaces`.");
+        return yield* invalid("Only propose, close, site, experiment and update take `replaces`.");
       }
       if (input.action === "propose") return { done: yield* propose(workflows, projectId, input) };
       if (input.action === "experiment") {
@@ -514,6 +538,7 @@ export const layer = McpToolAccess.toLayer(DispatchToolkit, {
       if (input.action === "wake") return { done: yield* wake(workflows, projectId, input) };
       if (input.action === "site") return { done: yield* askForSite(workflows, projectId, input) };
       if (input.action === "close") return { done: yield* close(workflows, projectId, input) };
+      if (input.action === "update") return { done: yield* update(workflows, projectId, input) };
       if (input.action === "advise") return { done: yield* advise(workflows, projectId, input) };
       if (input.action === "ask") {
         return { done: yield* ask(workflows, projectId, input) };

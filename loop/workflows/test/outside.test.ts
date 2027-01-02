@@ -165,6 +165,18 @@ describe("what the settings page shows as set on the server", () => {
     expect(shown.entries["web"]?.items).toHaveLength(3);
   });
 
+  it("gives the switch for the server's updates only to the project it is updated from", () => {
+    const shown = wardenView({
+      values,
+      machine,
+      warden: { settings },
+      exists: () => true,
+      updates: ({ repo, base }) => repo === "owner/app" && base === "main",
+    });
+    expect(shown.entries["app"]?.some).toEqual(["dispatcher_server_updates"]);
+    expect(shown.entries["web"]?.some).toBeUndefined();
+  });
+
   it("says when a project has fewer reviewers than must approve", () => {
     const shown = view({ settings: { ...settings, gate: { ...settings.gate!, reviewers: 3 } } });
     expect(asked(shown, "app")).toContainEqual([

@@ -8,7 +8,7 @@ interface Card {
   readonly run: string;
   readonly name: string;
 }
-const PROPOSALS = ["proposal", "close", "site", "experiment"] as const;
+const PROPOSALS = ["proposal", "close", "site", "experiment", "update"] as const;
 
 /** Who the server says took a card back when the dispatcher did (`cards.ts` of `t3_dispatch`). */
 const DISPATCHER = "the project's dispatcher";

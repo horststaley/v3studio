@@ -175,6 +175,14 @@ export class GitHubState {
   readonly refs: Array<string> = [];
   /** Whether GitHub fails (502) a read of a file's text at a commit. */
   failsFile: ((ref: string) => boolean) | undefined;
+  /** What `main` got, newest first, where a test says: each commit with its pull request's title. */
+  mainline: ReadonlyArray<{
+    readonly sha: string;
+    readonly at: string;
+    readonly title: string;
+    /** Whether it came with no pull request. */
+    readonly bare?: boolean;
+  }> = [];
   /** Each workflow file's runs on GitHub Actions, newest first, and whether GitHub still starts it. */
   readonly workflows = new Map<string, { state: string; runs: Array<ActionsRun> }>();
 
@@ -759,6 +767,50 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
     if (!url.pathname.startsWith(prefix)) return send(404, { message: "Not Found" });
     if (state.moved) return send(301, { message: "Moved Permanently" });
     const path = url.pathname.slice(prefix.length);
+    const commitOf = (one: GitHubState["mainline"][number], at: number) => ({
+      sha: one.sha,
+      commit: { message: `${one.title}\n\nMore of it`, committer: { date: one.at } },
+      parents: state.mainline.slice(at + 1, at + 2).map(({ sha }) => ({ sha })),
+    });
+    if (path === "/pulls" && url.searchParams.get("state") === "closed") {
+      return send(
+        200,
+        state.mainline.flatMap((one) =>
+          one.bare === true
+            ? []
+            : [{ title: one.title, merged_at: one.at, merge_commit_sha: one.sha }],
+        ),
+      );
+    }
+    if (path === "/commits" && url.searchParams.get("sha") === "main") {
+      return send(200, state.mainline.map(commitOf));
+    }
+    const compared = /^\/compare\/([0-9a-f]{40})\.\.\.main$/.exec(path)?.[1];
+    if (compared !== undefined) {
+      const from = state.mainline.findIndex((one) => one.sha === compared);
+      if (from === -1) return send(404, { message: "Not Found" });
+      const all = state.mainline.map(commitOf);
+      return send(200, {
+        total_commits: from,
+        base_commit: all[from],
+        commits: all.slice(0, from).toReversed(),
+      });
+    }
+    const suites = /^\/commits\/([0-9a-f]{40})\/check-suites$/.exec(path)?.[1];
+    if (suites !== undefined) {
+      const going = (state.checks.get(suites) ?? []).some((run) => run.status !== "completed");
+      return send(200, {
+        total_count: 1,
+        check_suites: [
+          {
+            app: { slug: "github-actions" },
+            status: going ? "in_progress" : "completed",
+            conclusion: going ? null : "success",
+            latest_check_runs_count: 1,
+          },
+        ],
+      });
+    }
     if (path === "/pulls" && request.method === "GET") {
       const page = Number(url.searchParams.get("page") ?? "1");
       // Newest first and 100 a page, as the client asks.

@@ -53,6 +53,7 @@ import { projectSetupWorkflow } from "./lib/projectSetup.ts";
 import * as proof from "./lib/proof.ts";
 import * as proving from "./lib/proving.ts";
 import { rootCommandWorkflow } from "./lib/rootCommand.ts";
+import { serverUpdates } from "./lib/serverUpdate.ts";
 import {
   LOOP,
   loadMachine,
@@ -1641,3 +1642,6 @@ rootCommandWorkflow();
 
 // One use of a stored login, on the owner's Yes.
 loginWorkflow();
+
+// The updates of the server itself, for the one project that is V3 Studio.
+serverUpdates(loop);

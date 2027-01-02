@@ -365,7 +365,13 @@ function GroupEditor({
     called.entry(a).localeCompare(called.entry(b)),
   );
   const picked = pickedEntry(names, entry);
-  const placed = shownFields(placedFields(declaration, picked), group.values, draft, problems);
+  const placed = shownFields(
+    placedFields(declaration, picked),
+    group.values,
+    draft,
+    problems,
+    group.outside,
+  );
   const changed = changedCount(declaration, group.values, draft);
   const waiting = waitingEntries(group, draft);
   const [adding, setAdding] = useState(false);

@@ -1,0 +1,58 @@
+// What the server's update makes of the updater's log, and of titles and times.
+import { describe, expect, it } from "vite-plus/test";
+
+import "./globals.ts";
+import { plainTitle, versionAt } from "../lib/serverUpdate.ts";
+import { endOf } from "../lib/updater.ts";
+import { sha } from "./harness.ts";
+
+const [OLD, SECOND] = [sha("old"), sha("second")];
+
+describe("how an update ended", () => {
+  const said = (...lines: ReadonlyArray<string>) =>
+    endOf([`Asking GitHub about ${SECOND}`, ...lines].join("\n"), SECOND);
+
+  it("reads the last thing the updater said of itself", () => {
+    expect(
+      endOf(
+        [
+          "The update stopped at 'started': putting the server back",
+          `The server runs ${OLD} again, with its database as it was`,
+          `Asking GitHub about ${SECOND}`,
+          "v3studio-update: the build failed; nothing changed",
+        ].join("\n"),
+        SECOND,
+      ),
+    ).toEqual({ end: "refused", why: "the build failed" });
+    expect(said("v3studio-update: GitHub didn't answer")).toEqual({ end: "unanswered" });
+    expect(said(`v3studio-update: ${SECOND} is older than what is installed: use --back`)).toEqual({
+      end: "older",
+    });
+    expect(
+      said(
+        `v3studio-update: nothing changed: ${SECOND} has other unit or sudo files than those set up here, and they need`,
+        "loop/warden/loop-warden.service",
+      ),
+    ).toEqual({ end: "password", files: ["loop/warden/loop-warden.service"] });
+    expect(
+      said(
+        "Stop v3studio.service",
+        "v3studio-update: couldn't put in the programs",
+        "v3studio-update: THE SERVER IS NOT BACK. The copy from before is x",
+      ),
+    ).toEqual({ end: "stuck", why: "couldn't put in the programs" });
+    expect(
+      endOf("sudo: unable to resolve host example\nsudo: a password is required", SECOND),
+    ).toEqual({ end: "refused", why: "a password is required" });
+  });
+});
+
+describe("its words", () => {
+  it("makes a plain line of a title, and names a version by its time", () => {
+    expect(plainTitle("feat(loop)!: a card says why (GEN-2) (#12)")).toBe("A card says why");
+    expect(plainTitle("Keep: this")).toBe("Keep: this");
+    const at = Date.parse("2027-01-02T04:12:00Z");
+    expect(versionAt(at, "UTC", at + 1000)).toBe("the version of 04:12");
+    expect(versionAt(at, "Europe/Paris", at + 86_400_000)).toBe("the version of 2 January, 05:12");
+  });
+});

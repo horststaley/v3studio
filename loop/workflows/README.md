@@ -29,6 +29,8 @@ head the warden gated.
   which builds those workspaces again when their standard one changed.
 - `lib/rootCommand.ts` holds `loop-root-command` (see "A command as root"). `rootCard.ts` has its card's one
   text and limits, and `rootProgram.ts` runs root's command.
+- `lib/serverUpdate.ts` holds `loop-server-update` and the watch that starts one (see "An update of the
+  server"). `updater.ts` starts root's updater and reads its log.
 - `lib/loginUse.ts` holds `loop-login` (see "The use of a login"), and `loginCard.ts` its card's one text and
   limits.
 
@@ -815,6 +817,7 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   on a card or going at a time, one started by hand of a workflow it lists included, and it takes
   no place in the owner's number. The watcher tells the dispatcher once when it ends, pauses or
   asks. One that reached a limit has ended, and nothing resumes it: more takes a new card.
+- proposes an update of the server, in the project that is V3 Studio itself (see "An update of the server").
 - takes back an open card it put up itself for the project: a question or a proposal of any kind
   (`withdraw`; without a run it lists them). The engine closes the card in one write, so an answer
   that came first stands, is acted on and is told. The run ends saying that the dispatcher took it
@@ -1036,6 +1039,36 @@ v3studio workflow show RUN  # how it ended, and the last it printed
 - The run says how it ended and shows the last it printed, which the agent reads too. All of it is in the log
   the run names, for root alone.
 - An agent in a box can't start it: no role has a tool that starts a workflow by its name.
+
+## An update of the server
+
+`loop-server-update` puts a newer V3 Studio on the server it runs on. Only one project has it: the one whose
+repository and base are `REPO` in `/etc/v3studio-update.conf` and `main`, while its dispatcher is on. No other
+project's page shows the switch, and nothing in a request names a repository or a commit.
+
+- **Who starts it.** The dispatcher does, with `t3_dispatch`'s `update`, and the owner says **Update** or **Not
+  now** on a card. Or the project's switch "Update the server by itself", off at first, does: then
+  `loop-server-update-watch` looks every 5 minutes, and there is no card.
+- **Which version.** The run picks the newest commit on `main` whose every check is green, by the updater's own
+  rule (`firstGreen`), and the updater checks it again. What the card showed is what goes on the server, also if
+  `main` moved on. What is new comes from the titles of the merged pull requests, as quoted text.
+- **The work** is `sudo v3studio-update --wait 100 COMMIT`, as it is. A question, a run that waits and this step
+  aren't at work for it, so the run never holds itself up. The server stops in the middle. The step then runs
+  again, sees that it began, and only waits for the updater's unit to end and reads its log, found by commit and
+  time. It never starts one twice, also when the log says nothing: then it says the update was cut off.
+- **An answer of the owner's** to another run while the update waits holds it back until that run used it, by an
+  entry under `at-work/answer/`.
+- **The password.** The updater installs no unit or `sudo` file. Where the version has others than
+  `/opt/v3studio/units` lists, which `loop/update/setup.sh` leaves, the card has the two commands in place of a
+  Yes. With the switch on that card comes once for each such set of files.
+- **With the switch on**, a version is tried once. One that only met agents at work, or got no answer from
+  GitHub, is tried again after an hour, or the newer one there is by then.
+- The run ends as done, or as stopped with what happened: nothing changed and what was at work, or the old
+  version is back and why. The watcher tells the dispatcher once.
+
+An action like this takes: its run, keyed under `keys.serverUpdates`; that key in `dispatcher.ts`'s two lists of
+runs it tells of; a line in `dispatcherCards.ts` and the server's `dispatch/cards.ts`; and the action itself in
+`dispatch/tools.ts` and `handlers.ts`.
 
 ## The use of a login
 
@@ -1355,6 +1388,9 @@ The paid experiment's tests (`test/paid*.test.ts`) run a stand-in for a project'
 cover a whole run, its words, a price above the Yes, a refusal by each limit, a failure in each part, answers
 lost at every command, a server killed at every call, a cancel at each command, a program that can't run, falls
 silent or doesn't stop, a second run waiting its turn, the daily bill, the program's build, and its variables.
+
+The update's tests (`test/serverUpdate*.test.ts`) never run the real updater: `test/update-harness.ts` puts a
+stand-in `sudo` and `systemctl` on the path and root's files in a folder of the test's.
 
 The setup's tests (`test/project*.test.ts`) run stand-ins for `gh`, for `sudo` with root's command, for the
 Apps' side of GitHub and for the model (`test/fake-setup.mjs`), on a real empty clone. They cover a Node, a C and

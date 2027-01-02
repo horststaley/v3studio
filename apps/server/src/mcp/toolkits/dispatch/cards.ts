@@ -11,6 +11,7 @@ const CARDS: ReadonlyMap<string, string> = new Map([
   ["loop-dispatcher-close", "close"],
   ["loop-dispatcher-site", "site"],
   ["loop-dispatcher-experiment", "experiment"],
+  ["loop-server-update", "update"],
 ]);
 /** Who a card says took it back, which its run goes by: `loop/workflows/lib/dispatcherCards.ts`. */
 const BY = "the project's dispatcher";

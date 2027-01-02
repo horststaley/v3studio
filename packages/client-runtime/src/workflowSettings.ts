@@ -223,7 +223,8 @@ const isOn = (field: WorkflowSettingsField, value: unknown) =>
 
 /**
  * The placed fields that do something now. One whose switches (`when`) are all off, or left out
- * themselves, is left out, and its value stays as it is. One with an edit not saved yet, a problem
+ * themselves, is left out, and its value stays as it is. So is one that only `some` entries have,
+ * unless `outside` names it for this one. One with an edit not saved yet, a problem
  * or no value where it needs one still shows: a save would be refused for what no one sees.
  */
 export const shownFields = (
@@ -231,17 +232,20 @@ export const shownFields = (
   saved: WorkflowSettingsValues,
   draft: WorkflowSettingsValues,
   problems: ReadonlyArray<WorkflowSettingsProblem>,
+  outside?: WorkflowSettingsOutside,
 ): ReturnType<typeof placedFields> => {
   const all = [...placed.first, ...placed.more];
   const works = ({ entry, field }: PlacedField): boolean =>
-    field.when === undefined ||
-    all.some(
-      (other) =>
-        other.entry === entry &&
-        field.when?.includes(other.field.key) === true &&
-        isOn(other.field, placedValue(draft, other) ?? other.field.default) &&
-        works(other),
-    );
+    (field.some !== true ||
+      (entry !== null && outside?.entries[entry]?.some?.includes(field.key) === true)) &&
+    (field.when === undefined ||
+      all.some(
+        (other) =>
+          other.entry === entry &&
+          field.when?.includes(other.field.key) === true &&
+          isOn(other.field, placedValue(draft, other) ?? other.field.default) &&
+          works(other),
+      ));
   const shown = (one: PlacedField) =>
     works(one) ||
     isMissing(one.field, placedValue(draft, one)) ||

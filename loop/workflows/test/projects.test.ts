@@ -218,6 +218,29 @@ describe("the loop's settings", () => {
     );
     expect(found).toEqual(Object.keys(wrong));
   });
+  it("lets only the project the updater's own config names have the server updated", () => {
+    settingsWith({});
+    const root = NodeFS.mkdtempSync(NodePath.join(folder, "root-"));
+    NodeFS.mkdirSync(NodePath.join(root, "etc"));
+    const config = (lines: string) =>
+      NodeFS.writeFileSync(NodePath.join(root, "etc/v3studio-update.conf"), lines);
+    const problems = (more: Record<string, unknown>) =>
+      LOOP.check(savedAs((now) => ({ ...now, ...more })).now(), ({ model }) => model);
+    const on = { dispatcher_server_updates: true };
+    const refused = [expect.objectContaining({ field: "dispatcher_server_updates" })];
+    process.env["LOOP_UPDATER_ROOT"] = root;
+    try {
+      expect(problems(on)).toEqual(refused);
+      config("# REPO=owner/example\nREPO=someone/else\n");
+      expect(problems(on)).toEqual(refused);
+      config('REPO="Owner/Example"\n');
+      expect(problems(on)).toEqual([]);
+      expect(problems({ ...on, base: "dev" })).toEqual(refused);
+      expect(problems({ base: "dev" })).toEqual([]);
+    } finally {
+      delete process.env["LOOP_UPDATER_ROOT"];
+    }
+  });
   it("refuses a dispatcher's site that is more than a site's name", () => {
     settingsWith({});
     const saved = declared().now();
