@@ -30,7 +30,7 @@ An agent that needs a login you haven't saved, or a new account, can ask for it.
 - The password goes from your device to the server's store, as from **Settings → Logins**. The agent hears that the login was saved, with its name, sites and user name, or that you said no. It never gets the password or key.
 - On a phone that can sign, the card may also offer **Save, and let it sign in once**. One confirmation then saves the login and says **Yes, once** to the sign-in the card names. Any other use is asked as below.
 - If you already have a login for the same site and user name, the card says so. **Replace its password or key** changes only that; **Save a second login** keeps both.
-- As on the Logins page, only a device you confirmed as your own can save. The card on another device says so, and you can still decline there.
+- As on the Logins page, only a device you confirmed as your own can save. On another device the card refuses the save and says why, and you can still decline there.
 - The card goes after 30 minutes, or when the agent stops waiting. If that happens just as you save, the login may be saved without the agent hearing of it. You see it in **Settings → Logins**, where you can delete it.
 - An app that hasn't been updated shows the request without the form. Decline there, or open it on an updated device.
 

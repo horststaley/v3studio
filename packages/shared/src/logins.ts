@@ -37,6 +37,7 @@ export const loginsAlike = (
       login.userName.trim().toLowerCase() === name && login.sites.some((site) => hosts.has(site)),
   );
 };
+
 const MOST = 100;
 const SIGNS = /[A-Za-z0-9.#,():+@='&-]/;
 const WORD = /[A-Za-z0-9]/;

@@ -75,12 +75,11 @@ function answerValues(
 
 type Threads = ThreadManagementService.ThreadManagementService["Service"];
 
-const answerLock = Semaphore.makeUnsafe(1);
 /**
  * One answer at a time to any private card, a login's too. Two racing answers could otherwise each
  * keep some of their values, or a login could be stored while the agent is told of a no.
  */
-export const oneAnswerAtATime = answerLock.withPermits(1);
+export const oneAnswerAtATime = Semaphore.makeUnsafe(1).withPermits(1);
 
 /** A card that still waits for its answer, in a run that still goes on. */
 export const pendingCard = Effect.fn("SecretRequests.pendingCard")(function* (
@@ -107,7 +106,7 @@ export const pendingCard = Effect.fn("SecretRequests.pendingCard")(function* (
   }
   return { item, runId, nodeId, threadId: input.threadId, projectId: records.thread.projectId };
 });
-export type PendingCard = Effect.Success<ReturnType<typeof pendingCard>>;
+type PendingCard = Effect.Success<ReturnType<typeof pendingCard>>;
 
 /** Writes the answer on the card, where the agent that waits reads it. Never a value. */
 export const recordAnswer = (

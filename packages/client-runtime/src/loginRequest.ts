@@ -125,7 +125,7 @@ const MADE_SIGNS = 18;
 
 /**
  * A password for a new account, from this device's own random source: 20 signs with small and capital
- * letters, digits and a dash, which most sites take. 18 of them are random, over 100 bits.
+ * letters, digits and two dashes, which most sites take. 18 of them are random, over 100 bits.
  */
 export function makePassword(randomBytes: (count: number) => Uint8Array): string {
   for (;;) {
