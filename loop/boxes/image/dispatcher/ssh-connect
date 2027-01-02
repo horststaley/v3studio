@@ -1,0 +1,38 @@
+#!/usr/bin/python3 -I
+"""ssh's ProxyCommand in a dispatcher's box: asks the egress proxy, through the box's relay, for a
+tunnel to a site's port 22, and hands ssh the open connection (ProxyUseFdpass)."""
+
+import socket
+import sys
+
+RELAY = ("127.0.0.1", 3128)
+# What a proxy older than SSH sites answers for any port but https's.
+OLDER = "only port 443 (https) is open"
+
+
+def fail(why):
+    sys.exit(f"ssh-connect: {why}")
+
+
+host, port = sys.argv[1:]
+try:
+    relay = socket.create_connection(RELAY, timeout=120)
+    relay.sendall(f"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n".encode())
+    # A byte at a time: what follows the head is the site's, and ssh's to read.
+    head = b""
+    while not head.endswith(b"\r\n\r\n"):
+        byte = relay.recv(1)
+        if not byte or len(head) > 65536:
+            fail("the box's proxy gave no whole answer")
+        head += byte
+except OSError as error:
+    fail(f"can't reach the box's proxy: {error}")
+status, _, why = head.decode("latin-1").split("\r\n")[0].partition(" ")[2].partition(" ")
+if status != "200":
+    if why.startswith(OLDER):
+        why = "this server can't open sites over SSH yet: it needs an update"
+    fail(f"{host}: {why}")
+relay.settimeout(None)
+with socket.socket(fileno=sys.stdout.fileno()) as ssh:
+    socket.send_fds(ssh, [b"\0"], [relay.fileno()])
+    ssh.detach()

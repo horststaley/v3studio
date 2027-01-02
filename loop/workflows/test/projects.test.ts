@@ -238,6 +238,17 @@ describe("the loop's settings", () => {
         },
       ]);
     }
+    for (const field of ["dispatcher_ssh_sites", "dispatcher_ssh_sites_refused"]) {
+      expect(refusals(field, "git.example.com")).toEqual([]);
+      expect(refusals(field, "git.example.com *.example.org ssh.github.com")).toEqual([
+        {
+          entry: "example",
+          field,
+          message:
+            "Write each site as its whole name, such as git.example.com, not *.example.org, ssh.github.com. GitHub is never open over SSH.",
+        },
+      ]);
+    }
   });
   it("refuses two reviewers on one model", () => {
     const reviewers = example.projects.example["reviewers"] as ReadonlyArray<{

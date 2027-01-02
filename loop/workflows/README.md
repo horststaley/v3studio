@@ -760,7 +760,8 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   open", "Sites it may never open", "Open all other sites"), where the owner can change it. A site the
   owner said no to can't be asked for again, and stays closed with all sites allowed; so does one
   allowed on a card while a wider No, such as `*.example.com`, covers it, and the card's run says
-  so. The box has its sites only while the loop has the dispatcher on, by the same rule as your own
+  so. With `ssh` true it asks for SSH to that one site, on a card of its own that offers no "all
+  sites", kept apart too ("Sites it may open over SSH", "Sites it may never open over SSH"). The box has its sites only while the loop has the dispatcher on, by the same rule as your own
   turns in its thread (above). The watcher tells the dispatcher how each ended.
 - starts a ticket's run, as a `loop-dispatcher-start` run, one of the project's at a time (a
   start that pauses gives its place back, and checks again when it resumes), checking in the same
@@ -865,7 +866,9 @@ The sites a dispatcher's box may reach are the usual ones (`USUAL_SITES` in
 from, and the npm, PyPI, crates.io, Go and Ruby registries), with what the project's settings add
 and take away. The server gives them in the step the warden reads, for a step of a dispatcher that is on and
 no other, and works them out afresh at each read. A name covers that site alone; `*.example.com`
-covers `example.com` and every site under it. Its log sites are the ones GitHub lists for Actions
+covers `example.com` and every site under it. Over SSH it reaches only the sites named for that,
+each for itself alone, less those refused either way, and never GitHub, whose pushes go through the
+gate. Its log sites are the ones GitHub lists for Actions
 at `https://api.github.com/meta`, by number: when GitHub adds one, the dispatcher asks for it as
 for any site.
 

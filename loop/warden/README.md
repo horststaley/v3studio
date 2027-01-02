@@ -246,7 +246,7 @@ over.
 
 ```json
 {"op":"sites","run":"run-52","step":"wake/3/0"}
-{"decision":"allow","reasons":["the sites the project's owner allows its dispatcher"],"policy_version":"9f2c…","sites":{"all":false,"allowed":["docs.example.com","*.example.org"],"refused":["tracker.example.net"]}}
+{"decision":"allow","reasons":["the sites the project's owner allows its dispatcher"],"policy_version":"9f2c…","sites":{"all":false,"allowed":["docs.example.com","*.example.org"],"refused":["tracker.example.net"],"ssh":["git.example.com"]}}
 ```
 
 The egress proxy asks this before it opens a tunnel for a dispatcher's box, and again while one is

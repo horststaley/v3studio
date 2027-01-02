@@ -310,12 +310,14 @@ export type WorkflowStepRepository = typeof WorkflowStepRepository.Type;
 
 /**
  * The internet sites a project's dispatcher may reach. A name stands for that site alone, and
- * `*.` before one for it and every site under it. `refused` wins over `allowed` and `all`.
+ * `*.` before one for it and every site under it. `refused` wins over the others.
  */
 export const WorkflowDispatcherSites = Schema.Struct({
   all: Schema.Boolean,
   allowed: Schema.Array(Schema.String),
   refused: Schema.Array(Schema.String),
+  /** The sites open over SSH, each for itself alone: neither `all` nor `allowed` opens one so. */
+  ssh: Schema.Array(Schema.String),
 });
 export type WorkflowDispatcherSites = typeof WorkflowDispatcherSites.Type;
 

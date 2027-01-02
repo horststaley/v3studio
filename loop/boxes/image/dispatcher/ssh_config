@@ -1,0 +1,15 @@
+# How ssh works in a dispatcher's box, and git over it (GIT_SSH_COMMAND names this file alone):
+# through the egress proxy, to the sites the owner opened over SSH, with a key for each site.
+Host *
+    ProxyCommand /usr/local/libexec/loop-box/ssh-connect %h %p
+    ProxyUseFdpass yes
+    # A site's key is known before the first connection, from the home's known_hosts or
+    # fingerprints, or there is no connection. None is added unseen.
+    StrictHostKeyChecking yes
+    UserKnownHostsFile /home/box/.ssh/known_hosts
+    KnownHostsCommand /usr/local/libexec/loop-box/ssh-host-key %H %t %f %K
+    UpdateHostKeys no
+    IdentityFile /home/box/.ssh/sites/%h
+    IdentitiesOnly yes
+    PreferredAuthentications publickey
+    BatchMode yes

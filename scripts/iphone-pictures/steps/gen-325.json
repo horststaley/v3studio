@@ -1,0 +1,17 @@
+[
+  {
+    "name": "ssh-card",
+    "press": ["control:Workflows", "connect to packages.example.org over SSH"],
+    "shows": "It can send and publish there with a key the site accepts."
+  },
+  {
+    "name": "ssh-settings",
+    "press": [
+      "control:Workflows",
+      "control:Workflow settings",
+      "control:Project dispatcher",
+      "control:More settings"
+    ],
+    "shows": "Sites it may open over SSH"
+  }
+]

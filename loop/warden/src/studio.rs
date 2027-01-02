@@ -42,6 +42,10 @@ pub struct Sites {
     pub all: bool,
     pub allowed: Vec<String>,
     pub refused: Vec<String>,
+    /// The sites open over SSH. None, and left out of the warden's answer, from a V3 Studio older
+    /// than they are, so the proxy can tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh: Option<Vec<String>>,
 }
 
 impl StepView {
@@ -566,9 +570,18 @@ mod tests {
                 .map(String::from)
                 .into(),
             refused: vec!["é".into()],
+            ssh: None,
         };
         let read = answer("dispatcher", Some(given)).unwrap();
-        assert_eq!(read.clone().view("github.com").sites, Some(lists));
+        assert_eq!(read.clone().view("github.com").sites, Some(lists.clone()));
+        assert!(!serde_json::to_string(&lists).unwrap().contains("ssh"));
+        let over_ssh = given.replace(r#""note": 1"#, r#""ssh": ["Git.example", "", "*"]"#);
+        let passed = answer("dispatcher", Some(&over_ssh)).unwrap();
+        let passed = passed.view("github.com").sites.unwrap();
+        assert_eq!(
+            serde_json::to_value(passed).unwrap(),
+            serde_json::from_str::<serde_json::Value>(&over_ssh).unwrap()
+        );
 
         for role in ["builder", "dispatch", "Dispatcher", " dispatcher", ""] {
             let read = answer(role, Some(given)).unwrap();

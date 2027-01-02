@@ -1,5 +1,5 @@
-//! A dispatcher's tunnels: a `CONNECT` to port 443 of a site its project's owner allows, by the
-//! lists the warden gives. No other session opens one.
+//! A dispatcher's tunnels: a `CONNECT` to port 443 of a site its project's owner allows, or to
+//! port 22 of one they allow over SSH, by the lists the warden gives. No other session opens one.
 
 use std::io::{self, Write};
 use std::net::{IpAddr, Shutdown};
@@ -18,6 +18,9 @@ use crate::proxy::{SLICE, Session, ip_authority};
 /// without another.
 const REUSE: Duration = Duration::from_secs(5);
 
+pub const HTTPS: u16 = 443;
+pub const SSH: u16 = 22;
+
 const OPEN: &[u8] = b"HTTP/1.1 200 Connection established\r\n\r\n";
 
 /// The sites a dispatcher's box may reach, as the warden gives them. An entry is a host name, or
@@ -27,6 +30,10 @@ pub struct Lists {
     pub all: bool,
     pub allowed: Vec<String>,
     pub refused: Vec<String>,
+    /// The sites open over SSH, each by its own name alone. None from a warden or a V3 Studio
+    /// older than SSH sites.
+    #[serde(default)]
+    pub ssh: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,11 +44,14 @@ pub enum Standing {
     NotAsked,
     /// There are no lists, or a refused entry can't be read: nothing is allowed.
     Unreadable,
+    /// The lists are older than SSH sites, so none is allowed over SSH.
+    Older,
 }
 
 impl Lists {
-    /// How `host`, as `addr::host_name` gives it, stands: a refused entry wins.
-    pub fn standing(&self, host: &str) -> Standing {
+    /// How `port`, `HTTPS` or `SSH`, of `host`, as `addr::host_name` gives it, stands: a refused
+    /// entry wins, and only `ssh` opens SSH.
+    pub fn standing(&self, host: &str, port: u16) -> Standing {
         let mut refused = false;
         for entry in &self.refused {
             match covers(entry, host) {
@@ -49,9 +59,16 @@ impl Lists {
                 None => return Standing::Unreadable,
             }
         }
-        if refused {
-            Standing::Refused
-        } else if self.all || self.allowed.iter().any(|e| covers(e, host) == Some(true)) {
+        let allowed = match (&self.ssh, port) {
+            _ if refused => return Standing::Refused,
+            (_, HTTPS) => self.all || self.allowed.iter().any(|e| covers(e, host) == Some(true)),
+            (Some(ssh), SSH) => ssh
+                .iter()
+                .any(|e| addr::host_name(e).is_ok_and(|name| name == host)),
+            (None, SSH) => return Standing::Older,
+            _ => false,
+        };
+        if allowed {
             Standing::Allowed
         } else {
             Standing::NotAsked
@@ -78,9 +95,14 @@ fn is_under(host: &str, name: &str) -> bool {
 pub struct Held(Mutex<Option<(Instant, Option<Arc<Lists>>)>>);
 
 impl Held {
-    /// How `host` stands by lists no older than `REUSE`, asked for by `ask` when there are none.
-    /// Callers that come while one asks share its answer, a failure among them.
-    pub fn standing(&self, host: &str, ask: impl FnOnce() -> Result<Lists, String>) -> Standing {
+    /// How `port` of `host` stands by lists no older than `REUSE`, asked for by `ask` when there
+    /// are none. Callers that come while one asks share its answer, a failure among them.
+    pub fn standing(
+        &self,
+        host: &str,
+        port: u16,
+        ask: impl FnOnce() -> Result<Lists, String>,
+    ) -> Standing {
         let came = Instant::now();
         let lists = {
             let mut last = self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -95,7 +117,7 @@ impl Held {
                 }
             }
         };
-        lists.map_or(Standing::Unreadable, |l| l.standing(host))
+        lists.map_or(Standing::Unreadable, |l| l.standing(host, port))
     }
 }
 
@@ -103,8 +125,8 @@ impl Held {
 /// names a host, and the words.
 pub type Refused = (u16, Option<(String, u16)>, String);
 
-/// The site a `CONNECT`'s target names, whose port is 443.
-pub fn site(target: &str) -> Result<String, Refused> {
+/// The site a `CONNECT`'s target names, and its port, `HTTPS` or `SSH`.
+pub fn site(target: &str) -> Result<(String, u16), Refused> {
     let address = || {
         let why = "an IP address isn't reached and can't be asked for, only a site's name";
         (403, None, why.to_owned())
@@ -128,12 +150,23 @@ pub fn site(target: &str) -> Result<String, Refused> {
         .any(|domain| host.ends_with(domain) || host == domain[1..]);
     let why = if local {
         format!("{host} is this machine's or the proxy's own name, not a site's")
-    } else if port != 443 {
-        format!("only port 443 (https) is open, not {port}")
+    } else if port != HTTPS && port != SSH {
+        format!("only ports 443 (https) and 22 (SSH) are open, not {port}")
+    } else if github_over_ssh(&host, port) {
+        "GitHub isn't reached over SSH: git and gh reach it over https".to_owned()
     } else {
-        return Ok(host);
+        return Ok((host, port));
     };
     Err((403, Some((host, port)), why))
+}
+
+/// Whether GitHub answers SSH there, where a push would go around the loop's gate: `ssh.github.com`
+/// does on 443 too.
+fn github_over_ssh(host: &str, port: u16) -> bool {
+    match port {
+        SSH => host == "github.com" || is_under(host, "github.com"),
+        _ => host == "ssh.github.com",
+    }
 }
 
 /// Whether `ip` is one of `own`, or in the network of an interface: its address and netmask.
@@ -330,6 +363,45 @@ mod tests {
     }
 
     #[test]
+    fn only_its_own_exact_entry_opens_a_site_over_ssh() {
+        let own = |entries: &[&str]| entries.iter().map(|e| (*e).to_owned()).collect::<Vec<_>>();
+        let lists = Lists {
+            all: true,
+            allowed: own(&["*.example.com", "web.example.net"]),
+            refused: own(&["no.example.org"]),
+            ssh: Some(own(&[
+                "Git.Example.com",
+                "*.example.net",
+                "no.example.org",
+                "not a name",
+            ])),
+        };
+        for (host, over_ssh) in [
+            ("git.example.com", Standing::Allowed),
+            ("a.git.example.com", Standing::NotAsked),
+            ("example.com", Standing::NotAsked),
+            ("web.example.net", Standing::NotAsked),
+            ("example.net", Standing::NotAsked),
+            ("no.example.org", Standing::Refused),
+        ] {
+            assert_eq!(lists.standing(host, SSH), over_ssh, "{host}");
+        }
+        let ssh_alone = Lists {
+            all: false,
+            ..lists.clone()
+        };
+        let other = Lists {
+            allowed: vec![],
+            ..ssh_alone
+        };
+        assert_eq!(other.standing("git.example.com", HTTPS), Standing::NotAsked);
+        let older = Lists { ssh: None, ..lists };
+        assert_eq!(older.standing("git.example.com", SSH), Standing::Older);
+        assert_eq!(older.standing("no.example.org", SSH), Standing::Refused);
+        assert_eq!(older.standing("git.example.com", HTTPS), Standing::Allowed);
+    }
+
+    #[test]
     fn a_failure_is_shared_with_those_who_waited_and_no_one_later() {
         let held = Held::default();
         let fails = || Err("no lists".to_owned());
@@ -337,9 +409,9 @@ mod tests {
         std::thread::scope(|threads| {
             let waiter = threads.spawn(|| {
                 waiting.wait();
-                held.standing("example.com", || panic!("asked, not waited"))
+                held.standing("example.com", HTTPS, || panic!("asked, not waited"))
             });
-            let asked = held.standing("example.com", || {
+            let asked = held.standing("example.com", HTTPS, || {
                 waiting.wait();
                 // Long enough for the other to come and wait.
                 std::thread::sleep(Duration::from_millis(500));
@@ -352,11 +424,17 @@ mod tests {
             all: true,
             ..Lists::default()
         };
-        assert_eq!(held.standing("example.com", || Ok(all)), Standing::Allowed);
-        // Held for a while, for this session alone.
-        assert_eq!(held.standing("example.com", fails), Standing::Allowed);
         assert_eq!(
-            Held::default().standing("example.com", fails),
+            held.standing("example.com", HTTPS, || Ok(all)),
+            Standing::Allowed
+        );
+        // Held for a while, for this session alone.
+        assert_eq!(
+            held.standing("example.com", HTTPS, fails),
+            Standing::Allowed
+        );
+        assert_eq!(
+            Held::default().standing("example.com", HTTPS, fails),
             Standing::Unreadable
         );
     }
