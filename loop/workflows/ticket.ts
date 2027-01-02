@@ -18,6 +18,7 @@ import {
   fixBrief,
   type Instruction,
   point,
+  type Review,
   reviewerBrief,
   type SendBack,
   type Settled,
@@ -25,6 +26,7 @@ import {
   written,
 } from "./lib/briefs.ts";
 import * as cards from "./lib/cards.ts";
+import { checkPictures } from "./lib/checkPictures.ts";
 import {
   type AfterReviews,
   afterReviews,
@@ -36,6 +38,7 @@ import {
   named,
   notOurs,
   picturesHold,
+  whoSaw,
   prName,
   roundStands,
 } from "./lib/decide.ts";
@@ -74,6 +77,7 @@ import {
 } from "./lib/projects.ts";
 import {
   Built,
+  CheckPictures,
   Ci,
   Dispatch,
   Fixed,
@@ -106,6 +110,7 @@ const {
   store,
   issues,
   pictures,
+  keepPictures,
   every,
   Issue,
   Tick,
@@ -653,6 +658,7 @@ export const ticket = workflow(
       branch,
       plan: dispatch.value.plan,
       screens: p.pictures?.paths,
+      check: p.pictures?.check,
       spec,
       proves: proofs === undefined ? undefined : asksProof && proof.toldFiles(asksProof.files),
       nightly: p.prove?.each === "night",
@@ -760,6 +766,7 @@ export const ticket = workflow(
     /** Ends a run whose checks still run after all its looks. */
     const stillRunning = (ci: Ci, round: number) =>
       stopWith(["CI didn't finish in time", ...(ci.waiting ?? [])].join(". "), `ci/${round}`);
+    const always = p.pictures?.check?.name;
     /** Reads CI on the PR's head once. `known` to have passed already, it says so no second time. */
     const readCi = (name: string, round: number, known = false, logsSoFar = false) =>
       step(
@@ -773,7 +780,7 @@ export const ticket = workflow(
             bookkeeping: (read) => read.state === "pending" || (known && read.state === "passing"),
           },
         },
-        github.ciOn(p.github, p.repo, number, { logsSoFar, conflicts: beside }),
+        github.ciOn(p.github, p.repo, number, { always, logsSoFar, conflicts: beside }),
       );
     /**
      * Polls CI on the PR's head, in steps `<name>/<poll>` after the last one in `at`, until it's no
@@ -808,6 +815,61 @@ export const ticket = workflow(
       }
     });
 
+    // The heads that the project's check that takes pictures has a page of.
+    const checkPages = new Map<string, CheckPictures & { readonly url: string }>();
+    const checkLinks = (head: string) => {
+      const page = checkPages.get(head);
+      return page === undefined
+        ? []
+        : [{ label: `All pictures of the ${p.pictures?.check?.name}`, url: page.url }];
+    };
+    /**
+     * Brings into the run, once CI passed, the pictures of the project's check that aren't as the
+     * base's. They take the place of an earlier head's, also when this head has none. A page
+     * that can't be read is said, and holds nothing up.
+     */
+    const bringPictures = Effect.fn(function* (name: string, round: number, head: string) {
+      const check = p.pictures?.check;
+      if (check === undefined) return undefined;
+      const read = yield* step(
+        name,
+        {
+          returns: CheckPictures,
+          label: {
+            title: `Bringing the pictures of the ${check.name}`,
+            group: words.round(round),
+            outcome: words.checkPicturesOutcome(check.name, p.base),
+            bookkeeping: (page) => page.url === null && page.unread !== true,
+          },
+        },
+        checkPictures(p.github, p.repo, { name: check.name, head, base: p.base }).pipe(
+          Effect.retry({ times: 2, schedule: Schedule.exponential("1 second") }),
+          Effect.catch((error) =>
+            Effect.succeed({
+              url: null,
+              why: `they couldn't be read, as ${error.message}`,
+              unread: true as const,
+              differ: 0,
+              pictures: [],
+            }),
+          ),
+          Effect.flatMap(({ pictures: taken, ...page }) =>
+            Effect.map(
+              keepPictures({ from: check.name, commit: head, pictures: taken }),
+              (kept) => ({ ...page, kept }),
+            ),
+          ),
+        ),
+      );
+      if (read.url === null) {
+        // An earlier round may have read one of the same head, whose pictures are gone now.
+        checkPages.delete(head);
+        return undefined;
+      }
+      checkPages.set(head, { ...read, url: read.url });
+      return read.kept === 0 ? undefined : { ...read, url: read.url, name: check.name, step: name };
+    });
+
     // How often each head was asked about, as a question's name is used once in a run, and the
     // device its last Merge came from.
     const askedHeads = new Map<string, { asking: number; device?: string | undefined }>();
@@ -840,7 +902,7 @@ export const ticket = workflow(
           why,
           change,
           note: words.mergeNote(change.points.length, ticketText.changes !== undefined),
-          links: proving.mergeLinks(proofs, head),
+          links: [...proving.mergeLinks(proofs, head), ...checkLinks(head)],
           timeout: span(p.timeouts.question),
         },
         {
@@ -872,6 +934,7 @@ export const ticket = workflow(
     const screensSeen = Effect.fn(function* (round: number, head: string) {
       const screens = p.pictures;
       if (screens === undefined) return null;
+      const page = checkPages.get(head);
       const checked = yield* step(
         `pictures/${round}`,
         {
@@ -886,6 +949,7 @@ export const ticket = workflow(
         Effect.gen(function* () {
           const changed = yield* github.changedFiles(p.github, p.repo, number, head);
           const seen = yield* pictures;
+          const saw = whoSaw(seen, `pictures/${round}/check`);
           return {
             moved: changed.moved,
             ...picturesHold({
@@ -893,12 +957,14 @@ export const ticket = workflow(
               complete: !changed.cut,
               paths: screens.paths,
               phone: screens.phone ?? [],
-              pictures: seen.pictures.length,
-              viewed: seen.viewed,
+              pictures: seen.pictures.filter(({ role }) => role !== screens.check?.name).length,
+              viewed: saw.agents,
               reviewers: p.reviewers.map((reviewer) => reviewer.name),
               seeing: screens.seeing ?? [],
               round,
               who: (reviewer) => reviewerWord.get(reviewer) ?? reviewer,
+              check: page &&
+                screens.check && { ...page, name: screens.check.name, viewed: saw.check },
             }),
           };
         }),
@@ -1289,7 +1355,7 @@ export const ticket = workflow(
             for (;;) {
               yield* Effect.sleep(span(p.ci.poll));
               const read = yield* Effect.option(
-                github.ciOn(p.github, p.repo, number, { conflicts: true }),
+                github.ciOn(p.github, p.repo, number, { always, conflicts: true }),
               );
               if (Option.isNone(read)) continue;
               if (read.value.head !== head) return null;
@@ -1354,15 +1420,29 @@ export const ticket = workflow(
       }
       // Once for all of the round's reviewers, so they judge by one text.
       yield* ticketChanged(`ticket/${round}`, round);
+      let brought = false;
+      let checked: Review["checked"];
+      // Whether a reviewer that looks at pictures had them in its brief.
+      let shown = false;
+      const seesPictures = ({ name }: Project["reviewers"][number]) =>
+        p.pictures?.seeing?.includes(name) === true;
+      const bring = Effect.fn(function* () {
+        if (brought || ci.state !== "passing") return undefined;
+        brought = true;
+        return yield* bringPictures(`pictures/${round}/check`, round, head);
+      });
       const turns = p.review_order === "turns";
       const isLate = beside && p.late_round !== undefined && round >= p.late_round;
       const reviewing = Effect.fn("reviewing")(function* (
         reviewer: Project["reviewers"][number],
         index: number,
+        /** A look at the check's pictures alone, which came after the reviews. */
+        look = false,
       ) {
+        const name = `${look ? `pictures/${round}/check` : `review/${round}`}/${reviewer.name}`;
         const running = ci.state === "pending";
         const who = reviewerWord.get(reviewer.name) ?? reviewer.name;
-        const reviewed = yield* agent(`review/${round}/${reviewer.name}`, {
+        const reviewed = yield* agent(name, {
           role: "reviewer",
           project: p.project,
           ...(p.environment === undefined ? {} : { environment: p.environment }),
@@ -1378,7 +1458,10 @@ export const ticket = workflow(
               head,
               round,
               screens: p.pictures?.paths,
-              seesImages: p.pictures?.seeing?.includes(reviewer.name),
+              seesImages: seesPictures(reviewer),
+              checked,
+              awaits: running ? always : undefined,
+              only: look ? "pictures" : undefined,
               summary,
               spec,
               running: running ? { failing: ci.failing } : undefined,
@@ -1391,18 +1474,20 @@ export const ticket = workflow(
           returns: isLate ? LateVerdict : Verdict,
           timeout: span(p.timeouts.review),
           label: {
-            title: `${who} is reviewing`,
+            title: look ? `${who} is looking at the ${always}'s pictures` : `${who} is reviewing`,
             task: words.reviewTask(number, head, round),
-            ...(turns
-              ? {
-                  waiting: words.reviewsWaiting(
-                    p.reviewers,
-                    index,
-                    (name) => reviewerWord.get(name) ?? name,
-                  ),
-                  ...(running ? { together: words.reviewsTogether(1, true) } : {}),
-                }
-              : { together: words.reviewsTogether(p.reviewers.length, running) }),
+            ...(look
+              ? {}
+              : turns
+                ? {
+                    waiting: words.reviewsWaiting(
+                      p.reviewers,
+                      index,
+                      (name) => reviewerWord.get(name) ?? name,
+                    ),
+                    ...(running ? { together: words.reviewsTogether(1, true) } : {}),
+                  }
+                : { together: words.reviewsTogether(p.reviewers.length, running) }),
             group: words.round(round),
             outcome: words.verdictOutcome(who, head),
           },
@@ -1410,7 +1495,7 @@ export const ticket = workflow(
         // Kept as each review returns, so a sibling that fails can't lose it. Not under
         // `review/`: the warden reads every step there as a review.
         yield* step(
-          `kept/review/${round}/${reviewer.name}`,
+          `kept/${name}`,
           { returns: Schema.Void, label: saved },
           remember(run.id, reviewed.thread),
         );
@@ -1426,6 +1511,8 @@ export const ticket = workflow(
         if (stands === "review") {
           const from = verdicts.length;
           const asked = p.reviewers.slice(from, turns ? from + 1 : undefined);
+          checked ??= yield* bring();
+          shown ||= checked !== undefined && asked.some(seesPictures);
           const running = ci.state === "pending";
           const over = Promise.withResolvers<void>();
           // The tests first: the apps show the step that started last as the one at work.
@@ -1517,6 +1604,23 @@ export const ticket = workflow(
       if (stands === "moved") {
         pending = "moved";
         continue;
+      }
+      // The pictures of a walk that ended after the reviews began: one reviewer looks at those alone.
+      if (stands === "passed") {
+        checked ??= yield* bring();
+        const at = p.reviewers.findIndex(seesPictures);
+        if (checked !== undefined && !shown && at >= 0) {
+          const looked = yield* reviewing(p.reviewers[at]!, at, true);
+          verdicts.push(looked);
+          if (!approves(head, looked.verdict)) {
+            // What it found is of a head that another push has replaced.
+            if ((yield* recheck(`recheck/${round}/look`, round, head)) === "moved") {
+              pending = "moved";
+              continue;
+            }
+            next = afterReviews(head, { state: "open", head }, [looked]);
+          }
+        }
       }
       // What a late round names beside what it asks for: the next reviewers get it, not the builder.
       const beyond = verdicts.flatMap(({ reviewer, verdict }) =>

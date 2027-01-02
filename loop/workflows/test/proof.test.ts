@@ -2165,7 +2165,7 @@ const withoutProofs = () => {
     [/\n {2}yield\* proving\.leaveTurns\([^\n]*/, ""],
     [/proving\.mergeWhy\(proofs, head, reason\)/, "reason"],
     [/proving\.mergeWhy\(proofs, head, first\)/, "first"],
-    [/\n {10}links: proving\.mergeLinks\(proofs, head\),/, ""],
+    [/\.\.\.proving\.mergeLinks\(proofs, head\), /, ""],
     [
       /\n {6}if \(proofs !== undefined && proving\.provesHead\(proofs\)\) \{[\s\S]*?\n {6}\}\n(?= {6}const held = yield\* screensSeen)/,
       "\n",

@@ -3,8 +3,9 @@
 `scripts/iphone-pictures/pictures.sh` shows a commit's iPhone app in pictures. It runs the app on a
 simulated iPhone Duo and iPhone 17 Pro on a Linux machine, using
 [x86Sim](https://github.com/x86sim/x86sim). It can also take pictures of the Mac app on a simulated
-MacBook Air. Its `gate` command walks a pull request's app the same way and tells GitHub whether every
-step passed. It doesn't sign or release an app.
+MacBook Air. A service on that machine walks each pull request that can change the app the same way,
+tells GitHub whether every step passed, and keeps the pictures where a ticket's run reads them. It
+doesn't sign or release an app.
 
 ## Apple's terms
 
@@ -45,7 +46,7 @@ any page that went wrong, whose last screen is `FAILED-….png`, and `log.txt` h
 fails if any page did.
 
 If the commit changes the app's native parts, no build of main has them, and the command says so and
-stops. Fork CI keeps a build of main's native parts, and of each ready pull request's, for 90 days
+stops. Fork CI keeps a build of main's native parts, and of each ready or labelled pull request's, for 90 days
 (`simulator-build.yml`). To have one made for another branch, or again after it expired, and then use
 it:
 
@@ -56,26 +57,107 @@ scripts/iphone-pictures/pictures.sh check <commit> --builds-of <branch>
 
 ## A pull request, before it merges
 
+Every pull request from this repository's own branches gets the status `iPhone check`; one from a
+fork gets none. [The check service](../../loop/checks/README.md) makes it, once it is [set
+up](#the-service):
+
+- **A pull request that can't change the apps passes by itself,** within minutes. It touches only files
+  that main lists in `scripts/iphone-pictures/cannot-change-the-apps.txt`.
+- **Any other waits for the label `loop-check:iPhone check`,** and its status says so. The label has its
+  newest commit walked, and each later one for as long as it stays on. A newer commit stops the walk of
+  an older one.
+
+### If you build the pull request
+
+1. Add [steps of its own](#steps-of-its-own) for each page that you add or change, so that it is in the
+   pictures.
+2. Put the label on as soon as the pull request is open, and leave it on:
+
+   ```sh
+   gh api repos/horststaley/v3studio/issues/NUMBER/labels -f 'labels[]=loop-check:iPhone check'
+   ```
+
+3. Then push once more, with the newest main merged in, or an empty commit if nothing is left to push. If
+   the change has native parts of its own, they need a simulator build, and for a draft Fork CI starts one
+   only at a push with the label on. Until there is a build, the status says that it waits for one. A walk
+   can take some hours and one goes at a time, so push when you are done, not in between.
+4. Read a walk that failed. Its status links to the page with its files, a commit that no branch has.
+   Fetch single files, as the whole page can be 150 MB:
+
+   ```sh
+   gh api 'repos/horststaley/v3studio/git/trees/COMMIT?recursive=1' --jq '.tree[].path'
+   gh api -H 'Accept: application/vnd.github.raw' \
+     'repos/horststaley/v3studio/contents/files/report.txt?ref=COMMIT'
+   ```
+
+   - `files/status.txt` counts the steps that were missed, and `files/report.txt` names each and says why.
+   - `files/<phone>/FAILED-….png` is the screen that a step was missed on, and the `.txt` beside it is
+     what a screen reader reads there. A failed step was tried twice, so it is rarely chance.
+   - `files/log.txt` has the rest. `files/differs.txt` names the pictures that
+     [aren't as main's](#which-pictures-differ).
+
+   Fix what your change broke, or correct your step's words if it is the step that is wrong, and push.
+   If the status says "Couldn't run", where the page's own `log.txt` may say more, or the reason isn't
+   your change, push an empty commit.
+
+### Which pictures differ
+
+The walk compares its pictures with those of main's last walk: the newest walk on this machine that
+passed and whose pull request has merged, at the commit that merged. `differs.txt` lists the
+pictures that differ, and `differs/` has each of them with main's beside it, main's
+first: on the left, or on top. The list starts with the steps that were missed, then the pictures main has none of, then
+those that changed. With no walk of main's on the machine, every picture counts as different.
+
+Two walks of the same commit are never the same to the last pixel: ages and times move on, a cursor
+blinks, a scroll bar fades. So `compare.ts` lets small differences pass. A picture counts as changed
+if a patch that differs is more than 24 pixels wide and high, and over 240 wide or over 60 high, or
+if the words on the page differ other than in a time or an age. On real walks, two of one commit and
+one of a later commit of that pull request, at most 0.3% of a picture's pixels differed. The patches
+were up to 48 pixels high, but for a cursor and a scroll bar, which were 12 wide. To measure again,
+compare two walks of the same commit, which should list nothing but steps that only one of them has:
+
+```sh
+node scripts/iphone-pictures/compare.ts <walk> <other walk> <empty folder>
+```
+
+A change smaller than that, such as the color of one short word, isn't listed. All the pictures are
+on the page.
+
+In a ticket's run, up to 24 of these pictures come to the run once every check passed, which is mostly
+after the reviews. The reviewer that looks at pictures then gets a look at them alone, and says what it
+saw, and the merge card shows them and links to the page (`pictures.check` in [the workflows' settings](../../loop/workflows/README.md#setting-it-up)).
+Only the page of the very commit under review counts.
+
+### By hand
+
 ```sh
 scripts/iphone-pictures/pictures.sh gate <pull request's number>
 ```
 
+This makes the same walk without the service, which then leaves that commit alone: what `gate` says
+counts. Its pictures stay on the machine. Only one walk runs at a time, so `gate` waits for the
+service's to end, and the service for `gate`'s.
+
 Run it from a checkout of main: the script, the container and the walk come from the checkout it is
 started from, with the garden project and its questions on the demo server. The pull request's are
 the app, the server, [steps and demo data of its own](#steps-of-its-own), and what has to fit its
-server: the demo threads (`scripts/mobile-showcase-environment.ts`), the helpers that fill the server
-and pair with it (`scripts/mobile-showcase.ts`), and the loop's workflows. It takes the pull request's head as it is
-on GitHub, walks the same pages as `check`, and posts the commit status `iPhone check` on that head:
-pending while it runs, then success only if every step passed, or failure with what was missed. A
-later push has no status until `gate` runs again. The status says that the steps passed, not that a
-person looked at the pictures. The counts below, such as of crashes, are in the status of a success; a
-failure names the missed steps instead, and `report.txt` has the counts of both.
+server: the demo threads (`scripts/mobile-showcase-environment.ts`), the helpers that fill the
+server and pair with it (`scripts/mobile-showcase.ts`), and the loop's workflows. It takes the pull
+request's head as it is on GitHub, walks the same pages as `check`, and posts the commit status
+`iPhone check` on that head: pending while it runs, then success only if every step passed, or
+failure with what was missed. A later push needs a walk of its own. The status says that the steps
+passed, not that a person looked at the pictures. The counts below, such as of crashes, are in the
+status of a success; a failure names the missed steps instead, and `report.txt` has the counts of
+both.
+
+Both ways of walking have these rules. Where one of them makes `gate` fail or wait, the service says
+what it waits for, tries again every 5 minutes, and gives up after 6 hours.
 
 - **Only this repository's own branches.** A run executes the pull request's code on the owner's
   machine, so a pull request from a fork is refused and gets no status.
-- **A build of its native parts.** Marking the pull request ready for review starts one, unless main
-  has the same parts. Wait for the "Simulator build" run; without a build the status is a failure.
-  A draft with native changes needs one started by hand, as above.
+- **A build of its native parts.** A push with the label on starts one, or to a pull request that is
+  ready for review, as does marking it ready, unless main has the same parts. Before `gate`, wait for
+  the "Simulator build": without a build the status is a failure.
 - **A quiet machine.** It waits for another run to end, then up to two hours for 20 GB of free memory.
   Each phone starts only when the machine's load is under x86Sim's own limit (20 in this container). A
   phone that is refused after 40 minutes, or doesn't start or take the app, is started again, three
@@ -95,16 +177,15 @@ failure names the missed steps instead, and `report.txt` has the counts of both.
   Steps where the app is known to do that are in `KNOWN_FAULTS` in `check.ts`: they still pass, the
   status counts them and `report.txt` names them. The pull request that fixes one takes it off the
   list; its own report says that the field is no longer covered.
-- **No run when nothing can change.** A pull request that only touches files listed in
-  `scripts/iphone-pictures/cannot-change-the-apps.txt` gets a success at once.
 
-The pictures are in a folder named `…-gate-pr<number>-<commit>`. Each `gate` run deletes those older
-than 14 days, and downloaded builds of that age.
+The pictures are in a folder named `…-gate-pr<number>-<commit>`. Each walk deletes those older than 14
+days, and downloaded builds of that age. Main's last walk is kept apart, in `main` beside `pictures`,
+until a newer one takes its place.
 
 ### Steps of its own
 
 A pull request that changes a screen adds a file with a plain name of its own, such as
-`scripts/iphone-pictures/steps/gen-1.json`. `gate` walks the files that the pull request adds or
+`scripts/iphone-pictures/steps/gen-1.json`. The walk takes the files that the pull request adds or
 changes, after the standing pages, on every phone in light and dark:
 
 ```json
@@ -134,10 +215,32 @@ worth walking every time belongs in `PAGES` in `check.ts`.
 
 The demo server's data is all there is to press. A pull request that needs more, such as another
 question or ticket, changes or adds `scripts/iphone-pictures/demo-*` files, again with plain names.
-`gate` and `check` take those that the commit has changed, added or removed since it left main, whole,
+Each walk takes those that the commit has changed, added or removed since it left main, whole,
 and the rest from the checkout; `report.txt` names them. They are code that runs in the walk itself, so
 a reviewer reads them as such. The walk stays the checkout's: data that breaks a standing page misses
 that step.
+
+### The service
+
+It runs as the account that has the phones, and [its own guide](../../loop/checks/README.md) says how to
+install it. Its `iPhone check` is the second one in `loop/checks/config.example.toml`: copy that to
+`~/.config/loop-checks.toml`, and run `setup phones` above once. Then make the label, and restart the
+service if it was running:
+
+```sh
+gh label create 'loop-check:iPhone check' --repo horststaley/v3studio
+systemctl --user restart loop-checks
+```
+
+It uses two commands of the script, which post nothing themselves:
+
+- `skip <commit>` ends with 0 if the commit can't change the apps, and with 3 if it can.
+- `run <pull request> <commit> --out <folder>` walks it and puts the files in the folder. It ends with 0 if every step
+  passed, 1 if some were missed, 3 while GitHub has no build of the native parts, 4 while the machine is
+  too busy, and 5 during another walk.
+
+The script always comes from main, in a clone that the service keeps. So a change to the walk counts once
+it is merged.
 
 ### Requiring it
 
@@ -165,8 +268,8 @@ gh api repos/horststaley/v3studio/rulesets --method POST --input - <<'JSON'
 JSON
 ```
 
-From then on every pull request into main needs a `gate` run, also one that can't change the apps. A
-direct push to main is refused too, unless its commit already has the status. To turn it off,
+From then on every pull request into main needs the status, which the service posts. Without the service,
+each needs a `gate` run, also one that can't change the apps. A direct push to main is refused too, unless its commit already has the status. To turn it off,
 disable or delete the ruleset.
 
 ## The Mac app
@@ -205,10 +308,11 @@ stay until you delete `~/.local/share/iphone-pictures`.
 
 - The pictures show main's native parts with the commit's JavaScript. A commit's own native change
   shows only with a build of its branch, as above.
-- `gate` runs the pull request's head as it is, not merged with a main that has moved on since.
+- The walk takes the pull request's head as it is, not merged with a main that has moved on since.
 - A pull request that changes a text that `PAGES` looks for, in the app or in the demo threads, misses
   that step, since the walk is still main's. It changes `PAGES` too: read what it changes in
-  `scripts/iphone-pictures`, then run `gate` from a checkout of that pull request.
+  `scripts/iphone-pictures`, then run `gate` from a checkout of that pull request. The service can't do
+  that: its walk is main's.
 - A dark picture is taken once most of the screen is dark and stands still. A small part that turns
   later, such as a bar at the bottom, can still be light in it.
 - A demo file that both main and a pull request changed is the pull request's alone, until it has

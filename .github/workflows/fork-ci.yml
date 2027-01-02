@@ -1167,14 +1167,16 @@ jobs:
       version: 0.0.0
       ref: ${{ github.sha }}
 
-  # Keeps a simulator build of the iPhone app, of main and of each ready pull request from this
-  # repository, for scripts/iphone-pictures. Marking one ready starts simulator-build.yml by itself.
-  # It isn't part of `check`: without it a pull request gets no "iPhone check".
+  # Keeps a simulator build of the iPhone app for scripts/iphone-pictures: of main, and at a push to a
+  # pull request from this repository that is ready or has the label that asks for its "iPhone check".
+  # Marking one ready starts simulator-build.yml by itself. It isn't part of `check`: without it a pull
+  # request gets no "iPhone check".
   simulator_build:
     name: Simulator build
     if: >-
       github.event_name == 'push' || inputs.simulator_build
-      || (github.event_name == 'pull_request' && !github.event.pull_request.draft
+      || (github.event_name == 'pull_request' && (!github.event.pull_request.draft
+      || contains(github.event.pull_request.labels.*.name, 'loop-check:iPhone check'))
       && github.event.pull_request.head.repo.full_name == github.repository)
     permissions:
       actions: read

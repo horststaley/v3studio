@@ -3,8 +3,9 @@ name: Simulator build
 # Builds the iPhone app for the simulator on GitHub's Mac, without its JavaScript, signing or any
 # secret, and keeps it as an artifact named by the fingerprint of the app's native parts.
 # scripts/iphone-pictures puts a commit's JavaScript into it. Fork CI calls this on every push to
-# main and to a ready pull request, and marking one ready starts it; the Mac is used only when
-# neither main nor the pull request's own branch has a build with those native parts, or it has expired.
+# main and to a pull request that is ready or has the label of the "iPhone check", and marking one ready
+# starts it; the Mac is used only when neither main nor the pull request's own branch has a build with
+# those native parts, or it has expired.
 on:
   # The one event of its own that Fork CI's Workflows job allows.
   pull_request:

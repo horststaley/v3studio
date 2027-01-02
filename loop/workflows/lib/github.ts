@@ -181,7 +181,7 @@ export const appOn = async (config: GitHubConfig, repo: string) => {
 };
 
 /** Runs `use` with a client for `repo` holding a fresh token, as one effect a step can run. */
-const withRepo = <A>(
+export const withRepo = <A>(
   config: GitHubConfig,
   repo: string,
   use: (
@@ -206,7 +206,8 @@ const withRepo = <A>(
     catch: (error) => (error instanceof Error ? error : new Error(String(error))),
   });
 
-const ok = async (
+/** What GitHub answers at `path`; any other answer than 200 fails. */
+export const ok = async (
   call: (method: string, path: string) => Promise<{ status: number; json: unknown }>,
   path: string,
 ) => {
@@ -294,6 +295,8 @@ export const ciOn = Effect.fn("ciOn")(function* (
   repo: string,
   number: number,
   also: {
+    /** A check that answers every PR, so one that has no status yet is waited for. */
+    readonly always?: string | undefined;
     /** The logs of what failed so far, while other checks still run. */
     readonly logsSoFar?: boolean;
     /** A conflict on a head whose checks passed too, as when its base has moved since. */
@@ -306,11 +309,8 @@ export const ciOn = Effect.fn("ciOn")(function* (
     if (pull.state !== "open") {
       return { ci: { head: pull.head, state: "closed", failing: [] }, failed: [] };
     }
-    const at = await ciAt(
-      call,
-      pull.head,
-      json.labels?.map((label) => label.name),
-    );
+    const labels = json.labels?.map((label) => label.name) ?? [];
+    const at = await ciAt(call, pull.head, labels, also.always);
     const begun =
       at.ci.state === "passing" || (also.conflicts === true && at.ci.state === "pending");
     const told = begun ? { ...at, ci: { ...at.ci, summary: readSummary(json.body ?? "") } } : at;
@@ -338,6 +338,7 @@ const ciAt = async (
   call: (method: string, path: string) => Promise<{ status: number; json: unknown }>,
   head: string,
   labels?: ReadonlyArray<string>,
+  always?: string,
 ): Promise<CiRead> => {
   // Read before the checks: a job that waits for another has no check yet, so a suite that isn't done
   // may still add some.
@@ -366,7 +367,7 @@ const ciAt = async (
       failed: [],
     };
   }
-  const ci = ciOf(head, runs.check_runs, combined.statuses, labels);
+  const ci = ciOf(head, runs.check_runs, combined.statuses, labels, always);
   const going = suites.check_suites.some(
     ({ app, status }) => app?.slug === "github-actions" && status !== "completed",
   );

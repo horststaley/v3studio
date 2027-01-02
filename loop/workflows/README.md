@@ -59,6 +59,8 @@ head the warden gated.
    goes back to the builder, with the end of each failed job's log ("What a failed job printed",
    below), and so does a conflict with the base, which GitHub runs no CI for. A label `loop-check:NAME` on the PR asks a
    machine of the owner's for a check (`loop/checks`), and CI isn't done until that has its status.
+   A check that says to add its label counts as failed while the PR lacks it, so the builder adds it.
+   A project's `pictures.check` is waited for on every PR ("The pictures of a check", below).
    The reviewers review the head one after another, each in its own agent step `review/<round>/reviewer-<n>` on a different
    model: the first one alone, and the next only once the one before found nothing, so a finding
    ends the round there. A project can have them all at once instead ("Reviewers" under "More"), as
@@ -95,7 +97,9 @@ head the warden gated.
    `pictures/<round>`: when the PR changes a phone app's path, or a screen's path and the run
    has no pictures or no reviewer of the round that looks at pictures (a switch each reviewer
    has in the app) was shown them, the owner gets the merge question before the gate, with that line in its
-   title. The step says of each reviewer whether it looked. The merge question shows the run's
+   title. With `pictures.check`, the line for a phone app's path says what that check has of the head
+   instead. The step says of each reviewer whether it looked. Seeing only
+   the check's pictures doesn't count as seeing the screens. The merge question shows the run's
    pictures, each marked when taken at a commit other than the head.
 
    The question is titled with the ticket's own title, and says in plain words what the merge
@@ -213,6 +217,18 @@ a finding, such as a look at a real phone. The owner is asked once (`blocked/<ro
 was asked for and why the builder can't: go on without it, go on with an instruction, or stop.
 Every later reviewer gets the answer as the owner's word and doesn't raise the point again. An
 instruction from no signed-in app counts for nothing, so it settles nothing either.
+
+**The pictures of a check.** A walk of the owner's phones can take hours, so a project's
+`pictures.check` mostly ends after the reviews. Once every check of the head passed, the step
+`pictures/<round>/check` brings up to 24 of its pictures that differ from the base's, each with the
+base's beside it, from the page that its status links to, if that page is of this head. They replace
+those of an earlier head. A review that begins after that has them in its brief, if its reviewer looks at
+pictures. Where none did, the first reviewer that looks at pictures gets one more step once all
+approved, `pictures/<round>/check/<reviewer>`: it looks at those pictures alone, on the same head,
+before a proof, the merge question or the gate. It says in `saw` what it saw, and what it asks to
+change goes to the builder like any finding. The warden doesn't count that step as a review. The merge
+question shows the pictures and links to the page. If the page can't be read, the step says why and
+the run goes on.
 
 ## A ticket changed while it is built
 
@@ -1197,7 +1213,10 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
   then; the app's switch counts afterwards.
 - `pictures` names the project's screens as globs: `paths` for those a loop box's browser can
   show, and `phone` for a phone app's, which no box can run. `seeing` names the `reviewers` that
-  look at pictures, and is read only with them. Without `pictures`, no change needs pictures. The builder's and reviewers' briefs name the
+  look at pictures, and is read only with them. `check` names a check of `loop/checks` that answers
+  every pull request and takes pictures, such as `{ "name": "iPhone check", "guide":
+  "docs/operations/09_iphone-pictures.md" }`: `guide` is the file in the repository that the builder's
+  brief points to. Give such a project enough looks for the check's longest wait and run (`loop/checks/README.md`). Without `pictures`, no change needs pictures. The builder's and reviewers' briefs name the
   screens, and say to take and look at pictures.
 - `environment` runs the project's agents on a linked machine. Work sent back always starts
   a new builder thread on the PR's branch. The cleanup can't reach that machine, so the run
@@ -1393,7 +1412,7 @@ engine on a throwaway database, with stub agents and stand-ins for GitHub, the w
 the tracker. They cover a clean merge, a CI failure fixed, review changes, reviewers taking turns or
 all at once (over a restart between two, with one that fails, and in a run from before there was a
 choice), reviews beside the tests (`test/sideBySide.test.ts`: each order they can end in, a push, a
-conflict or a check that fails between, a restart at each point, a proof, a merge card open meanwhile, and a run from before
+conflict or a check that fails between, a walk that ends after the reviews, a label that comes late, a restart at each point, a proof, a merge card open meanwhile, and a run from before
 them), late rounds, a point the builder can't settle, the builder's
 answers reaching the next round (and with nothing pushed), a ticket started again after its run
 ended, a push during review, rounds running out,

@@ -14,6 +14,7 @@ import type {
 
 import { listProjects } from "./aristotle.ts";
 import { BLANKS } from "./briefs.ts";
+import { CHECK_NAME } from "./decide.ts";
 import { BRIEF_MOST, isZone, type Plan, timesIn, WEEKDAYS, WEEKLY_BRIEF } from "./reports.ts";
 import { branchHead, treeAt } from "./github.ts";
 import { dispatcherThread, ticketRuns } from "./keys.ts";
@@ -81,15 +82,21 @@ const Entry = Schema.Struct({
   /** `turns`: one after another, up to the first finding. Absent in a run from before: at once. */
   review_order: Schema.optional(Schema.Literals(["turns", "together"])),
   /**
-   * Screens as globs (`apps/web/**`): a change to one needs pictures a reviewer named in `seeing`
-   * (the ones the app says look at pictures) looked at, or the owner is asked. A change to a
-   * `phone` path, which no box can run, always asks. Unset, no change needs pictures.
+   * Screens as globs (`apps/web/**`): a change to one needs pictures that a reviewer in `seeing` (as
+   * the app says) looked at, or the owner is asked, as a change to `phone` always does. `check`, one
+   * of `loop/checks` that answers every PR, brings its own; `guide` is its file for the builder.
    */
   pictures: Schema.optional(
     Schema.Struct({
       paths: Schema.Array(Schema.String).check(Schema.isMinLength(1)),
       phone: Schema.optional(Schema.Array(Schema.String)),
       seeing: Schema.optional(Schema.Array(Schema.String)),
+      check: Schema.optional(
+        Schema.Struct({
+          name: Schema.String.check(Schema.isPattern(CHECK_NAME)),
+          guide: Schema.optional(Schema.String),
+        }),
+      ),
     }),
   ),
   /** Review rounds before the run asks whether to go on. */

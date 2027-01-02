@@ -612,6 +612,189 @@ describe("the tests read again after a merge card, which can wait for days", () 
   });
 });
 
+describe("the pictures of a check that ends after the reviews began", () => {
+  const LOOK = "pictures/1/check/reviewer-1";
+  const PAGE = sha("page");
+  const url = `https://github.com/owner/repo/tree/${PAGE}`;
+  const status = (state: string, description: string, target_url?: string) => ({
+    context: "iPhone check",
+    state,
+    description,
+    creator: { login: "owner" },
+    ...(target_url === undefined ? {} : { target_url }),
+  });
+  const walked = ({ github }: World, head = H1) => {
+    github.status(head, status("success", "Passed in 90 min", url));
+    github.pages.set(PAGE, {
+      message: `iPhone check of pull request 7, commit ${head}\n`,
+      files: {
+        "files/differs.txt": "1 of 90 pictures\nnew duo-open/1-rain-dark.png",
+        "files/differs/duo-open/1-rain-dark.png": "picture",
+      },
+    });
+  };
+  /** The tests pass at once, and the walk ends once `ends` holds: with both reviews in by default. */
+  const walking = (
+    over: Partial<Parameters<typeof round>[0]> = {},
+    ends: (steps: Steps) => boolean = waitsForTests,
+    seeing = "first",
+  ) =>
+    round({
+      tests: (steps, world) => {
+        if (ends(steps)) walked(world);
+        return [PASSED];
+      },
+      project: {
+        pictures: {
+          paths: ["apps/web/**"],
+          phone: ["a.ts"],
+          seeing: [seeing],
+          check: { name: "iPhone check" },
+        },
+      },
+      pictures: ({ turns: had }) => ({
+        pictures: [{ step: "pictures/1/check", role: "iPhone check", commit: H1 }],
+        viewed: had.map(({ step }) => step).filter((step) => step === LOOK),
+        shown: had.flatMap(({ step }) => (step === LOOK ? [{ step, of: "pictures/1/check" }] : [])),
+      }),
+      answer: (name) => (name.startsWith("merge/") ? "Merge" : undefined),
+      ...over,
+    });
+
+  it("reach a reviewer in a look of their own, before the owner is asked or the gate", async () => {
+    const ended = await walking({
+      said: (turn, output) =>
+        turn.step === LOOK ? { ...output, saw: "The rain page is new." } : undefined,
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(merged(ended)).toEqual([H1]);
+    expect(turns(ended.world)).toEqual(["dispatch", "build", FIRST, SECOND, LOOK]);
+    const order = names(ended);
+    expect(order.findLastIndex((name) => name.endsWith("/wait"))).toBeLessThan(
+      order.indexOf("pictures/1/check"),
+    );
+    expect(order.indexOf(LOOK)).toBeLessThan(order.indexOf("pictures/1"));
+    expect(ended.steps.find((step) => step.name === LOOK)).toMatchObject({
+      points: ["In the pictures: The rain page is new."],
+    });
+    expect(prompt(ended.world, FIRST)).toContain("`iPhone check` takes of this commit come later");
+    expect(prompt(ended.world, FIRST)).not.toContain(url);
+    expect(prompt(ended.world, SECOND)).not.toContain("come later");
+    expect(prompt(ended.world, LOOK)).toContain("look at the pictures alone");
+    expect(prompt(ended.world, LOOK)).toContain(url);
+    expect(JSON.stringify(ended.world.answered[0]!.request)).toContain(
+      "This changes the phone app: see the iPhone check's pictures below.",
+    );
+    expect(JSON.stringify(ended.world.answered[0]!.request)).not.toContain("No reviewer set");
+  });
+
+  it("send the head back for what that look finds", async () => {
+    const ended = await walking({
+      said: (turn, output, world) => {
+        if (turn.step === "fix/1") world.github.status(H2, status("success", "Nothing to run"));
+        return turn.step === LOOK
+          ? { ...output, verdict: "changes", findings: finding("The title is cut off.") }
+          : undefined;
+      },
+    });
+    expect(ended.run.status).toBe("completed");
+    expect([ended.gated, merged(ended)]).toEqual([[H2], [H2]]);
+    expect(prompt(ended.world, "fix/1")).toContain("The title is cut off.");
+    expect(prompt(ended.world, "review/2/reviewer-1")).toContain("The title is cut off.");
+  });
+
+  it("send nothing back of a head that another push replaced during that look", async () => {
+    const ended = await walking({
+      said: (turn, output, world) => {
+        if (turn.step !== LOOK) return undefined;
+        world.github.status(H2, status("success", "Nothing to run"));
+        world.github.push(7, H2);
+        return { ...output, verdict: "changes", findings: finding("The title is cut off.") };
+      },
+    });
+    expect(ended.run.status).toBe("completed");
+    expect([ended.gated, merged(ended)]).toEqual([[H2], [H2]]);
+    expect(turns(ended.world)).not.toContain("fix/1");
+  });
+
+  it("are in the brief of a later review instead, where that reviewer looks at pictures", async () => {
+    const ended = await walking(
+      { holds: (step, steps) => step === FIRST && !done(steps, WATCH) },
+      (steps) => going(steps, FIRST),
+      "second",
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(turns(ended.world)).toEqual(["dispatch", "build", FIRST, SECOND]);
+    expect(prompt(ended.world, SECOND)).toContain(url);
+    expect(prompt(ended.world, SECOND)).not.toContain("look at the pictures alone");
+  });
+
+  it("are looked at once, also after a restart during that look", async () => {
+    const ended = await walking({
+      restart: { at: (steps) => going(steps, LOOK) },
+      holds: (step, _, { restarted }) => step === LOOK && restarted !== true,
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.restarted).toBe(true);
+    expect(merged(ended)).toEqual([H1]);
+    expect(turns(ended.world)).toEqual(["dispatch", "build", FIRST, SECOND, LOOK]);
+    expect(ended.world.brought).toHaveLength(1);
+  });
+});
+
+describe("a check that a label asks for late", () => {
+  const phones = (state: string) => ({
+    context: "Phones",
+    state,
+    description: "Passed",
+    creator: { login: "owner" },
+  });
+
+  it.each([
+    ["the first review", FIRST],
+    ["the last review", SECOND],
+  ])("holds the head when the label comes during %s", async (_, during) => {
+    let asked: boolean | undefined;
+    const ended = await round({
+      tests: (steps, { github }) => {
+        if (waitsForTests(steps) && asked === undefined) {
+          asked = steps.some((step) => /^(gate|merge|land)\//.test(step.name));
+          github.status(H1, phones("success"));
+        }
+        return [PASSED];
+      },
+      said: (turn, __, { github }) => {
+        if (turn.step === during) github.pulls.get(7)!.labels = ["loop-check:Phones"];
+      },
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(asked).toBe(false);
+    expect([ended.gated, merged(ended)]).toEqual([[H1], [H1]]);
+  });
+
+  it("holds the head when the label comes while the merge card is open", async () => {
+    let waited = false;
+    const ended = await round({
+      tests: (steps, { github }) => {
+        if (waitsForTests(steps)) {
+          waited = true;
+          github.status(H1, phones("success"));
+        }
+        return [PASSED];
+      },
+      gate: (_, asked) => asked > 1,
+      answer: (name, { github }) => {
+        if (!name.startsWith("merge/")) return undefined;
+        github.pulls.get(7)!.labels = ["loop-check:Phones"];
+        return "Merge";
+      },
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(waited).toBe(true);
+    expect([ended.gated, merged(ended)]).toEqual([[H1, H1], [H1]]);
+  });
+});
+
 /** The workflow as it was before a review started while the tests ran. */
 const before = () => {
   const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-before-"));
