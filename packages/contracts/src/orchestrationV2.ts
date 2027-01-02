@@ -620,6 +620,22 @@ export const sameThreadGroup = (
   b: ThreadGroup | null | undefined,
 ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
+/**
+ * The newest answer in a thread that the owner hasn't read. Its item has the whole text, and
+ * `askItemId`'s what the owner had asked; a dispatcher's news has no ask.
+ */
+export const OrchestrationV2UnreadAnswer = Schema.Struct({
+  runId: RunId,
+  itemId: TurnItemId,
+  askItemId: Schema.NullOr(TurnItemId),
+  /** The start of the answer, as one line of plain text. */
+  text: TrimmedNonEmptyString,
+  completedAt: IsoDateTime,
+  /** When the unread answers before it came, oldest first. */
+  earlier: Schema.Array(IsoDateTime),
+});
+export type OrchestrationV2UnreadAnswer = typeof OrchestrationV2UnreadAnswer.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -685,6 +701,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   toolOverrides: Schema.optional(ThreadToolOverrides),
   /** When the last result before the latest quiet scheduled runs came in. Read only while `latestRunQuiet`. */
   lastResultAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /** Kept as it was noted: a visit at or after its `completedAt` reads it. */
+  unreadAnswer: Schema.optional(Schema.NullOr(OrchestrationV2UnreadAnswer)),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -2948,6 +2966,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   toolOverrides: Schema.optional(ThreadToolOverrides),
   /** The result a quiet latest run leaves unread. Absent from older servers. */
   lastResultAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /** Null once read. Absent from older servers. */
+  unreadAnswer: Schema.optional(Schema.NullOr(OrchestrationV2UnreadAnswer)),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   opens: Schema.optional(LenientThreadOpens),
   titleRegeneration: Schema.optional(
@@ -2971,6 +2991,20 @@ export const latestResultCompletedAt = (
   >,
 ) =>
   (shell.latestRunQuiet === true ? shell.lastResultAt : null) ?? shell.latestRunCompletedAt ?? null;
+
+/** A thread's newest answer while the owner hasn't read it, here or in its chat. */
+export function unreadAnswerOf(
+  thread: Pick<OrchestrationV2ThreadShell, "unreadAnswer" | "lastVisitedAt">,
+): OrchestrationV2UnreadAnswer | null {
+  const answer = thread.unreadAnswer;
+  if (answer == null) return null;
+  const visitedAt =
+    thread.lastVisitedAt == null ? -Infinity : DateTime.toEpochMillis(thread.lastVisitedAt);
+  const isUnread = (at: string) => Date.parse(at) > visitedAt;
+  if (!isUnread(answer.completedAt)) return null;
+  const earlier = answer.earlier.filter(isUnread);
+  return earlier.length === answer.earlier.length ? answer : { ...answer, earlier };
+}
 
 export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   createdBy: Schema.optionalKey(OrchestrationV2ThreadShell.fields.createdBy),
@@ -3050,6 +3084,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   group: OrchestrationV2ThreadShell.fields.group,
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
   lastResultAt: OrchestrationV2ThreadShell.fields.lastResultAt,
+  unreadAnswer: OrchestrationV2ThreadShell.fields.unreadAnswer,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
   opens: OrchestrationV2ThreadShell.fields.opens,
   titleRegeneration: OrchestrationV2ThreadShell.fields.titleRegeneration,
@@ -4520,6 +4555,13 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     requestId: CommandId,
     message: TrimmedNonEmptyString,
+  }),
+  /** Run `runId` ended: notes its answer for the owner to read, if it gave one. */
+  Schema.Struct({
+    type: Schema.Literal("thread.answer.note"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
   }),
   /** Delivering the answer to request `requestId` failed on its last attempt. */
   Schema.Struct({

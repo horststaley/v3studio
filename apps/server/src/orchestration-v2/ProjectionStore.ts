@@ -24,6 +24,7 @@ import {
   applyOrchestrationV2ThreadVisit,
   IDLE_COMPACTION_TEXT,
   idleCompactionOf,
+  unreadAnswerOf,
   isProviderNativeSubagentThread,
   isQueuedProviderThreadPlaceholder,
   OrchestrationV2AppThreadJson as OrchestrationV2AppThreadJsonSchema,
@@ -2833,6 +2834,7 @@ export function threadShellFromProjection(
       ? {}
       : { toolOverrides: projection.thread.toolOverrides }),
     lastResultAt: projection.thread.lastResultAt ?? null,
+    unreadAnswer: unreadAnswerOf(projection.thread),
     lastVisitedAt: projection.thread.lastVisitedAt,
     opens: projection.thread.opens ?? null,
     titleRegeneration: projection.thread.titleRegeneration ?? null,
@@ -3175,6 +3177,7 @@ function shellFromState(input: {
       ? {}
       : { toolOverrides: input.state.thread.toolOverrides }),
     lastResultAt: input.state.thread.lastResultAt ?? null,
+    unreadAnswer: unreadAnswerOf(input.state.thread),
     lastVisitedAt: input.state.thread.lastVisitedAt,
     opens: input.state.thread.opens ?? null,
     titleRegeneration: input.state.thread.titleRegeneration ?? null,

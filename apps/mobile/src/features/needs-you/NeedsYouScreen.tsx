@@ -1,4 +1,5 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   needsYouAbout,
   needsYouGroups,
@@ -13,7 +14,7 @@ import {
 } from "@t3tools/client-runtime/state/needs-you-walk";
 import { StackActions, useNavigation, useNavigationState } from "@react-navigation/native";
 import { T, part, plural, useGT } from "gt-react-native";
-import { use, useEffect, useEffectEvent, useState } from "react";
+import { use, useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { Pressable, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -27,10 +28,12 @@ import { cn } from "../../lib/cn";
 import { useLayoutSettled } from "../../native/native-layout-metrics";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useEnvironments } from "../../state/environments";
-import { needsYou, needsYouWalkAtom } from "../../state/needs-you";
+import { needsYou, needsYouWalkAtom, unreadAnswersAtom } from "../../state/needs-you";
 import { goesOnFromBeside } from "../../state/needs-you-fold";
 import { useNeedsYouProjectTitle, useNeedsYouTitle } from "./NeedsYouCard";
 import { NeedsYouWalkCard, useNeedsYouWalkCard } from "./NeedsYouWalkCard";
+import { ToReadList } from "./ToReadList";
+import { UnreadAnswerCard, useOpenedAnswer } from "./UnreadAnswerCard";
 
 // From this width the open card sits beside the list, as on the web.
 const SIDE_BY_SIDE_WIDTH = 720;
@@ -80,7 +83,10 @@ function ItemRow(props: {
   );
 }
 
-/** The phone's Needs you tab: everything waiting on the user, in its groups, oldest first. */
+/**
+ * The phone's Needs you tab: everything waiting on the user, in its groups, oldest first, and under
+ * it the answers to read, which are no part of the walk from card to card.
+ */
 export function NeedsYouScreen() {
   const gt = useGT();
   const navigation = useNavigation();
@@ -91,11 +97,17 @@ export function NeedsYouScreen() {
   const { environments } = useEnvironments();
   const [walk, step] = useAtom(needsYouWalkAtom);
   const wide = width >= SIDE_BY_SIDE_WIDTH;
+  const answers = useAtomValue(unreadAnswersAtom);
+  // The message open beside the list, in the card's place.
+  const [readKey, setReadKey] = useState<string>();
+  const message = useOpenedAnswer(readKey);
+  const reading = readKey !== undefined;
   // Side by side, a card is always open while any waits: the first, until one is picked.
-  const first = wide && needsYouWalkOver(walk) ? needsYouFirst(items, walk)?.key : undefined;
+  const first =
+    wide && !reading && needsYouWalkOver(walk) ? needsYouFirst(items, walk)?.key : undefined;
   const beginning = first === undefined ? walk : needsYouWalkFrom(items, first, true, walk);
   const card = useNeedsYouWalkCard(wide ? beginning : null);
-  const openKey = card?.key;
+  const openKey = reading ? undefined : card?.key;
   // Tab panes stay mounted when hidden, and must not open a page over the shown one.
   const tabShown = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const homeOnTop = useNavigationState((state) => state.routes[state.index]?.name === "Home");
@@ -105,7 +117,7 @@ export function NeedsYouScreen() {
   const listOnTop = tabShown && homeOnTop;
   const underWay = needsYouUnderWay(walk);
   const [wentOn, setGoesOn] = useState(false);
-  const goesOn = goesOnFromBeside(wentOn, { wide, cardPageOpen, underWay });
+  const goesOn = goesOnFromBeside(wentOn, { wide, cardPageOpen, underWay, reading });
   if (goesOn !== wentOn) setGoesOn(goesOn);
   const layoutSettled = useLayoutSettled();
   // The walk can have gone on to another card since the phone began to fold.
@@ -116,14 +128,24 @@ export function NeedsYouScreen() {
     if (goOnWith !== undefined)
       navigation.dispatch(StackActions.push("NeedsYouItem", { item: goOnWith, walk: true }));
   }, [goOnWith, navigation]);
+  const readPageOpen = useNavigationState((state) =>
+    state.routes.some((route) => route.name === "UnreadAnswer"),
+  );
+  if (reading && readPageOpen) setReadKey(undefined);
+  const readOn = !wide && layoutSettled && listOnTop ? readKey : undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a folding phone closed on a message: it goes on as a page of its own
+  useEffect(() => {
+    if (readOn !== undefined)
+      navigation.dispatch(StackActions.push("UnreadAnswer", { read: readOn }));
+  }, [readOn, navigation]);
   const begin = useEffectEvent((key: string) => step({ type: "open", key, byItself: true }));
   const beginWith = listOnTop ? first : undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- side by side the first card opens with no press, and the walk from it outlasts this page
   useEffect(() => {
     if (beginWith !== undefined) begin(beginWith);
   }, [beginWith]);
-  const servers = new Set(items.map((item) => item.environmentId));
-  const serverLabel = (item: NeedsYouItem) =>
+  const servers = new Set([...items, ...answers].map((item) => item.environmentId));
+  const serverLabel = (item: Pick<NeedsYouItem, "environmentId">) =>
     servers.size > 1
       ? (environments.find((environment) => environment.environmentId === item.environmentId)
           ?.label ?? null)
@@ -173,6 +195,7 @@ export function NeedsYouScreen() {
               selected={item.key === openKey}
               serverLabel={serverLabel(item)}
               onOpen={() => {
+                setReadKey(undefined);
                 step({ type: "open", key: item.key });
                 if (!wide) {
                   navigation.dispatch(
@@ -185,33 +208,71 @@ export function NeedsYouScreen() {
         </View>
       ))}
       {more}
+      <ToReadList
+        openKey={readKey}
+        serverLabel={serverLabel}
+        onOpen={(key) => {
+          if (wide) setReadKey(key);
+          else navigation.dispatch(StackActions.push("UnreadAnswer", { read: key }));
+        }}
+      />
     </ScreenScrollView>
   );
-  if (card === null) return list;
-  return (
+  const beside = (key: string | undefined, children: ReactNode) => (
     <View className="flex-1 flex-row">
       <View className="w-96 border-r border-border-subtle">{list}</View>
       <KeyboardScrollView
-        key={card.key}
+        key={key}
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
       >
-        <View className="min-h-11 flex-row items-center justify-between px-5 pt-2">
-          <Text className="text-xs text-foreground-muted">{card.place}</Text>
-          {card.canSkip ? (
-            <Button
-              tone="text"
-              size="compact"
-              label={gt({ context: "button, goes to the next card" })`Skip`}
-              disabled={card.resting}
-              onPress={() => step({ type: "next" })}
-            />
-          ) : null}
-        </View>
-        <NeedsYouWalkCard open={card} shown={listOnTop} />
+        {children}
       </KeyboardScrollView>
     </View>
+  );
+  if (wide && message !== undefined) {
+    return beside(
+      message.key,
+      <UnreadAnswerCard
+        item={message}
+        onRead={() => setReadKey(undefined)}
+        onOpenChat={(written) => {
+          if (!written) setReadKey(undefined);
+          navigation.dispatch(
+            StackActions.push("Thread", scopeThreadRef(message.environmentId, message.thread.id)),
+          );
+        }}
+      />,
+    );
+  }
+  if (card === null) {
+    return wide && answers.length > 0
+      ? beside(
+          undefined,
+          <Text className="px-8 py-8 text-center text-base text-foreground-muted">
+            <T>Pick a message to read it here.</T>
+          </Text>,
+        )
+      : list;
+  }
+  return beside(
+    card.key,
+    <>
+      <View className="min-h-11 flex-row items-center justify-between px-5 pt-2">
+        <Text className="text-xs text-foreground-muted">{card.place}</Text>
+        {card.canSkip ? (
+          <Button
+            tone="text"
+            size="compact"
+            label={gt({ context: "button, goes to the next card" })`Skip`}
+            disabled={card.resting}
+            onPress={() => step({ type: "next" })}
+          />
+        ) : null}
+      </View>
+      <NeedsYouWalkCard open={card} shown={listOnTop} />
+    </>,
   );
 }

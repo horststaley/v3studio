@@ -327,8 +327,7 @@ import { type TerminalContextDraft } from "../lib/terminalContext";
 import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
-import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
-import { filesystemEnvironment } from "../state/filesystem";
+import { useEnvironmentQueryRefresh } from "../state/query";
 import { useEnvironmentScope } from "~/state/session";
 import {
   primaryServerKeybindingsAtom,
@@ -491,6 +490,7 @@ import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-run
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { useTimelineFollow } from "./chat/useTimelineFollow";
+import { useWorkspaceRecovery } from "./chat/useWorkspaceRecovery";
 import {
   type EnvironmentUnavailableState,
   useSystemComposerBanners,
@@ -1389,27 +1389,17 @@ export default function ChatView(props: ChatViewProps) {
   const activeProject = useProject(activeProjectRef);
   const canMoveWorkspace = useAtomValue(canMoveThreadWorkspaceAtom(environmentId));
   const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
-  const missingPath = missingWorkspacePath(serverRuntime?.lastError);
   const workspaceError =
-    missingPath !== undefined || serverRuntime?.lastErrorCode === WORKSPACE_MISSING_ERROR_CODE;
-  const workspaceRecovery = useEnvironmentQuery(
-    isServerThread && workspacePath !== undefined && missingPath === workspacePath
-      ? filesystemEnvironment.workspaceRecovery({
-          environmentId,
-          input: {
-            path: workspacePath,
-            failureKey: serverRuntime?.lastErrorSource ?? activeLatestRun?.runId ?? routeThreadKey,
-          },
-        })
-      : null,
-  );
+    missingWorkspacePath(serverRuntime?.lastError) !== undefined ||
+    serverRuntime?.lastErrorCode === WORKSPACE_MISSING_ERROR_CODE;
+  const workspaceRecovery = useWorkspaceRecovery({
+    environmentId,
+    path: isServerThread ? workspacePath : undefined,
+    runtime: serverRuntime,
+    failureKey: activeLatestRun?.runId ?? routeThreadKey,
+  });
   const missingWorkspace =
-    isServerThread &&
-    workspacePath !== undefined &&
-    missingPath === workspacePath &&
-    // A failed check, such as on a connection without filesystem read, must not block sending.
-    workspaceRecovery.error === null &&
-    workspaceRecovery.data?.entries[0]?.kind !== "directory"
+    workspaceRecovery.missing && workspacePath !== undefined
       ? {
           path: workspacePath,
           canLeaveProject: activeThreadShell !== null && threadCanChangeProject(activeThreadShell),

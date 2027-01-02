@@ -510,6 +510,8 @@ export function createThreadEnvironmentAtoms<R, E>(
       ThreadShellUpdates.setModelSelection,
     ),
     markUnread: early(commands.markUnread, () => ThreadShellUpdates.markUnread),
+    /** A visit by a press, where the chat itself isn't open: seen at once, and heard if it fails. */
+    markRead: early(commands.visit, ThreadShellUpdates.markRead),
     setGroup: early(commands.setGroup, ThreadShellUpdates.setGroup),
     archive: early(commands.archive, () => ThreadShellUpdates.archive),
     delete: early(commands.delete, ThreadShellUpdates.remove),

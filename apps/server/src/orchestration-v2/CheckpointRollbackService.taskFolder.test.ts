@@ -12,6 +12,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -505,6 +506,41 @@ it.live("rewinds the project folder and every repository a discarded turn change
         shop: [],
         api: ["a.txt"],
       });
+    }),
+  ),
+);
+
+it.live("takes back the answer to read of a discarded turn alone", () =>
+  withThread({ projectIsRepository: true }, (thread) =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const current = store.getThreadRecords(threadId, []).pipe(Effect.orDie);
+      const note = (ordinal: number) =>
+        Effect.gen(function* () {
+          yield* thread.apply({
+            type: "thread.marked-unread",
+            payload: {
+              ...(yield* current).thread,
+              unreadAnswer: {
+                runId: RunId.make(`run:rewind:${ordinal}`),
+                itemId: TurnItemId.make(`item:rewind:${ordinal}`),
+                askItemId: null,
+                text: `Answer ${ordinal}`,
+                completedAt: "2026-12-20T09:00:00.000Z",
+                earlier: [],
+              },
+            },
+          });
+        });
+      yield* thread.turn(1, Effect.void);
+      yield* thread.turn(2, Effect.void);
+      yield* note(1);
+      yield* thread.rewind(1);
+      assert.equal((yield* current).thread.unreadAnswer?.text, "Answer 1");
+      yield* thread.turn(3, Effect.void);
+      yield* note(3);
+      yield* thread.rewind(1);
+      assert.isNull((yield* current).thread.unreadAnswer);
     }),
   ),
 );

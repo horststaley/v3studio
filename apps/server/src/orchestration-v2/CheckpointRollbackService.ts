@@ -593,6 +593,24 @@ export const layer: Layer.Layer<
               }),
             );
           }
+          const unreadRunId = freshContext.thread.unreadAnswer?.runId;
+          if (freshContext.runsToRollback.some((run) => run.id === unreadRunId)) {
+            const [metadata] = events;
+            events.push(
+              yield* makeEvent({
+                type: "thread.marked-unread",
+                threadId: input.threadId,
+                providerInstanceId: freshContext.thread.providerInstanceId,
+                occurredAt: now,
+                payload: {
+                  ...(metadata?.type === "thread.metadata-updated"
+                    ? metadata.payload
+                    : freshContext.thread),
+                  unreadAnswer: null,
+                },
+              }),
+            );
+          }
           events.push(
             yield* makeEvent({
               type: "provider-thread.updated",

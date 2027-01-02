@@ -11,6 +11,7 @@ import type {
   SnoozeThreadInput,
   UnsettleThreadInput,
   UpdateThreadMetadataInput,
+  VisitThreadInput,
 } from "../operations/commands.ts";
 import type { ThreadShellUpdate } from "./threadCommandQueue.ts";
 
@@ -42,6 +43,7 @@ export const settle: ThreadShellUpdate = (thread, now, accepted) =>
         ...thread,
         pendingRuntimeRequest: null,
         settledOverride: "settled",
+        ...(thread.unreadAnswer ? { unreadAnswer: null } : {}),
         settledAt: thread.settledOverride === "settled" ? (thread.settledAt ?? now) : now,
         unsettledAt: thread.activeOrderKey == null ? thread.unsettledAt : null,
         activeOrderKey: null,
@@ -132,6 +134,17 @@ export const rename =
   (input: Pick<UpdateThreadMetadataInput, "title">): ThreadShellUpdate =>
   (thread) =>
     input.title === undefined ? thread : { ...thread, title: input.title };
+
+/** Read up to a message. A visit only moves forward, as on the server. */
+export const markRead =
+  (input: Pick<VisitThreadInput, "visitedAt">): ThreadShellUpdate =>
+  (thread) => {
+    const visitedAt = DateTime.makeUnsafe(input.visitedAt);
+    return thread.lastVisitedAt != null &&
+      DateTime.isGreaterThanOrEqualTo(thread.lastVisitedAt, visitedAt)
+      ? thread
+      : { ...thread, lastVisitedAt: visitedAt };
+  };
 
 // As the server does it: seen just before the latest result, and a snooze that is over ends,
 // or the row would say "Woke" again.

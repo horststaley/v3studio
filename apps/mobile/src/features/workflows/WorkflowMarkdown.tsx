@@ -32,6 +32,8 @@ export function WorkflowMarkdown(props: {
   readonly project: WorkflowProject | null;
   /** On a question's card, whose lines need its border's color to show. */
   readonly tone?: "input";
+  /** On a page about this text alone, at a message's size. */
+  readonly size?: "message";
   /** In a sheet: a pull request or issue opened from it takes its place. */
   readonly replace?: boolean;
 }) {
@@ -40,7 +42,10 @@ export function WorkflowMarkdown(props: {
   const theme = useUniwindTheme();
   const mayLoad = useRemoteImageMayLoad();
   const navigateToPullRequest = useNavigateToPullRequest({ replace: props.replace });
-  const { fontSize, lineHeight } = resolveScaledTextRole("footnote", appearance.baseFontSize);
+  const { fontSize, lineHeight } = resolveScaledTextRole(
+    props.size === "message" ? "body" : "footnote",
+    appearance.baseFontSize,
+  );
   const title = resolveScaledTextRole("body", appearance.baseFontSize).fontSize;
   const line = theme["--color-warning-border"];
   return (

@@ -31,6 +31,11 @@ goes away once the item is answered. Which card is open, and which comes next, i
 `NeedsYouItem` page opened with `walk` shows that walk's card, whichever it is; one opened from a
 notification or a chat shows its own card and goes back after the answer.
 
+An answer to read opens in the same place and is no part of that walk: nothing it does changes which card
+comes next. When the window narrows, it goes on as a pushed `UnreadAnswer` page, always, since there is
+no walk to come back to it. What is written back waits in
+[`unreadAnswers.ts`](../../packages/client-runtime/src/state/unreadAnswers.ts).
+
 ## UIKit and `react-native-screens` fork constraints
 
 The [react-native-screens fork](../../apps/mobile/deps/README.md#react-native-screens) preserves native header

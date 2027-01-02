@@ -314,6 +314,7 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import { noteAnswer } from "./unreadAnswer.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 import { hasOwnProviderSession } from "../workflows/WorkflowAgents.ts";
 
@@ -972,6 +973,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "queued-run.edit":
     case "runtime-request.respond":
     case "runtime-request.delivery.fail":
+    case "thread.answer.note":
     case "thread.user-input.dismiss":
     case "checkpoint.rollback":
     case "checkpoint.rollback.fail":
@@ -6554,6 +6556,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             settledOverride: "settled",
             settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
             lastResultAt: null,
+            // Put away by the owner, its answer is done with; by the clock, still unread.
+            ...(origin === "auto-settle" || !thread.unreadAnswer ? {} : { unreadAnswer: null }),
             // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
             limitRecovery: thread.limitRecovery
               ? { ...thread.limitRecovery, autoResume: false, snooze: false }
@@ -12963,6 +12967,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: thread.providerInstanceId,
         occurredAt: now,
         payload: { ...thread, linkOrigin: { ...thread.linkOrigin, adopted: true }, updatedAt: now },
+      });
+    },
+  );
+
+  const dispatchThreadAnswerNote = Effect.fn("orchestrationV2.dispatch.threadAnswerNote")(
+    function* (
+      command: Extract<OrchestrationV2InternalCommand, { readonly type: "thread.answer.note" }>,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    ) {
+      const payload = yield* projectionStore.getThread(command.threadId).pipe(
+        Effect.flatMap((thread) => noteAnswer(projectionStore, thread, command.runId)),
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+      if (payload === null) return;
+      yield* emit(
+        events,
+        command,
+      )({
+        // Read state only, as its other changes: no activity, and nothing to announce.
+        type: "thread.marked-unread",
+        threadId: command.threadId,
+        providerInstanceId: payload.providerInstanceId,
+        occurredAt: yield* DateTime.now,
+        payload,
       });
     },
   );
@@ -20668,6 +20698,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.workflow-step.continue":
         yield* dispatchThreadWorkflowStepContinue(command, events, effects);
         break;
+      case "thread.answer.note":
+        yield* dispatchThreadAnswerNote(command, events);
+        break;
       case "delegated_task.remote.complete":
         yield* dispatchRemoteDelegatedTaskComplete(command, events);
         break;
@@ -20882,6 +20915,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.background-work.settle" ||
           // A stale visit changes no read state.
           command.type === "thread.visit" ||
+          // Most runs end with no answer for the owner to read.
+          command.type === "thread.answer.note" ||
           // A read can answer a watch again before a push's reopen lands; nothing is left to clear.
           command.type === "thread.pull-request-watch.checks-reopen" ||
           // Stopping an unlinked or already-stopped watch, or repeating an active watch, changes nothing.

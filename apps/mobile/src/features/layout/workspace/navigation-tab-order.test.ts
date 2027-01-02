@@ -90,6 +90,7 @@ describe("navigation tab order", () => {
   it("starts a cold-start workflow link on Workflows", () => {
     expect(workspaceTabOf("WorkflowRun")).toBe("workflows");
     expect(workspaceTabOf("NeedsYouItem")).toBe("needsYou");
+    expect(workspaceTabOf("UnreadAnswer")).toBe("needsYou");
     expect(workspaceTabOf("Thread")).toBe("threads");
   });
 

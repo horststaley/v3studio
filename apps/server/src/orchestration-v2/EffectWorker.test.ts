@@ -54,6 +54,7 @@ function makeExecutorLayer(input: {
   readonly continueAfterRestart?: boolean;
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2Shape["execute"];
   readonly steer?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["steer"];
+  readonly finalize?: RunFinalizationService.RunFinalizationService["Service"]["finalize"];
   readonly decorateThreads: (
     threads: ThreadManagementService.ThreadManagementService["Service"],
   ) => ThreadManagementService.ThreadManagementService["Service"];
@@ -101,7 +102,9 @@ function makeExecutorLayer(input: {
     ),
     Layer.succeed(
       RunFinalizationService.RunFinalizationService,
-      RunFinalizationService.RunFinalizationService.of({ finalize: () => Effect.void }),
+      RunFinalizationService.RunFinalizationService.of({
+        finalize: input.finalize ?? (() => Effect.void),
+      }),
     ),
     Layer.succeed(
       RuntimeRequestService.RuntimeRequestServiceV2,
@@ -305,6 +308,53 @@ it.effect("settles a delegated child once its restart continuation fails for goo
       );
       assert.deepEqual(yield* Ref.get(recovered), [threadId]);
     }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("notes a run's answer before its checkpoint, whatever becomes of either", () =>
+  Effect.gen(function* () {
+    const timestamp = DateTime.formatIso(yield* DateTime.now);
+    const done = yield* Ref.make<ReadonlyArray<string>>([]);
+    const layer = makeExecutorLayer({
+      finalize: () =>
+        Effect.andThen(
+          Ref.update(done, (steps) => [...steps, "capture"]),
+          Effect.die("disk full"),
+        ),
+      decorateThreads: (threads) => ({
+        ...threads,
+        dispatch: (command) =>
+          Effect.andThen(
+            Ref.update(done, (steps) => [...steps, command.type]),
+            Effect.die("database busy"),
+          ),
+      }),
+    });
+    const exit = yield* Effect.flatMap(EffectWorker.OrchestrationEffectExecutorV2, (executor) =>
+      executor.execute(
+        {
+          id: `effect:checkpoint.capture:${runId}`,
+          commandId: CommandId.make("command:capture"),
+          threadId,
+          request: {
+            type: "checkpoint.capture",
+            runId,
+            scopeId: CheckpointScopeId.make("checkpoint-scope:answer"),
+          },
+          status: "running",
+          attemptCount: 1,
+          availableAt: timestamp,
+          leaseOwner: "test-worker",
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          completedAt: null,
+          lastError: null,
+        },
+        { willRetry: true },
+      ),
+    ).pipe(Effect.provide(layer), Effect.exit);
+    assert.isTrue(Exit.isFailure(exit));
+    assert.deepEqual(yield* Ref.get(done), ["thread.answer.note", "capture"]);
   }),
 );
 

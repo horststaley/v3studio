@@ -4,6 +4,7 @@ import {
   dropResolvedDrafts,
 } from "@t3tools/client-runtime/state/needs-you-drafts";
 import { createNeedsYouWalk } from "@t3tools/client-runtime/state/needs-you-walk";
+import { createUnreadAnswerAtoms } from "@t3tools/client-runtime/state/unread-answers";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
@@ -31,3 +32,6 @@ export const needsYouWalkAtom = createNeedsYouWalk({
   listIsWhole: needsYou.listIsWholeAtom,
   draftAtom: needsYouDraftAtom,
 });
+
+export const { answersAtom: unreadAnswersAtom, draftAtom: unreadAnswerDraftAtom } =
+  createUnreadAnswerAtoms({ threadShellsAtom: environmentThreadShells.threadShellsAtom });
