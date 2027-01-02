@@ -154,7 +154,7 @@ export const startDemo = Effect.fn("startDemo")(
       `merge/${"24".repeat(20)}`,
       "The reminder names no plant, so a bed with three kinds gets the same line three times.",
     ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
-    for (const name of ["late", "paused", "prove", "spec", "login", "key", "setup"]) {
+    for (const name of ["late", "paused", "prove", "spec", "login", "key", "setup", "change"]) {
       yield* askedLast(dbPath, name).pipe(
         Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }),
       );
