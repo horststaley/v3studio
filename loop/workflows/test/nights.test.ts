@@ -179,8 +179,10 @@ describe("how a night finds what changed", () => {
     const listed = past.map((one, index) => {
       const { at, conclusion, on, tries, old, title = "Aristotle nightly" } = one;
       const createdAt = on ?? new Date(Date.UTC(2026, 0, 9) - index * 86_400_000).toISOString();
-      const jobs = (tries ?? [conclusion === "success" ? "passed" : "none"]).map((one) => ({
+      const jobs = (tries ?? [conclusion === "success" ? "passed" : "none"]).map((one, at) => ({
         name: "review",
+        run_attempt: at + 1,
+        conclusion: one === "passed" || one === "unnamed" ? "success" : "failure",
         steps: [
           {
             name: REVIEWS,
@@ -304,6 +306,11 @@ if [ -n "$of" ]; then exec /usr/bin/jq -r "$jq" "jobs-$of.json"; fi
       "base=second",
     ],
     ["nothing, with no commit since one that passed", [passed("third")], "skip=true"],
+    [
+      "nothing, with no commit since one that passed before a later try of it didn't review",
+      [{ ...failed("third"), tries: ["passed", "none"] }],
+      "skip=true",
+    ],
   ] as const)("compares with %s", (_, past, found) => {
     const ran = find(past);
     expect([ran.code, ran.found]).toEqual([0, found]);
@@ -319,6 +326,8 @@ if [ -n "$of" ]; then exec /usr/bin/jq -r "$jq" "jobs-$of.json"; fi
     const again = find([counted("third"), passed("first")]);
     expect([again.code, again.found]).toEqual([1, null]);
     expect(again.public).toMatch(/No new commits since \S+ failed\./);
+    const later = { ...counted("third"), tries: ["passed", "counted"] } as const;
+    expect(find([later]).public).toMatch(/No new commits since \S+ failed\./);
     expect(find([counted("third"), passed("first")], "workflow_dispatch").found).toBe("base=first");
     expect(find([passed("third")], "workflow_dispatch", { since: "second" }).found).toBe(
       "base=second",
@@ -349,6 +358,12 @@ if [ -n "$of" ]; then exec /usr/bin/jq -r "$jq" "jobs-$of.json"; fi
       [passed("second")],
       { adds: Buffer.from([0x61, 0xff]) },
       "has a name that isn't UTF-8",
+    ],
+    [
+      "a file with a line break in its name",
+      [passed("second")],
+      { adds: Buffer.from("a\nProject name: b.c") },
+      "has a line break in its name",
     ],
   ])("is red, and says so, with %s", (_, past, given, says) => {
     const ran = find(past, "workflow_dispatch", given);

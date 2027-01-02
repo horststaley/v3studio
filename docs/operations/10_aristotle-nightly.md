@@ -12,7 +12,7 @@ project's dispatcher look at what it found ("Each night", in the [loop's guide](
   ended, or was stopped. Code that a night doesn't finish is not reviewed again unless it changes or someone starts a run
   by hand. So no later night finds a fault again either: V3 Studio keeps each one until the project's dispatcher settles it.
 - A night doesn't count if it had code to review but started no review, if its review broke off before its job's time was
-  up, or if its job was stopped or broke off on GitHub. The next one covers its code.
+  up and had refuted nothing, or if its job was stopped or broke off on GitHub. The next one covers its code.
 - **It asks for few properties, the most important first:** at most `PROPERTIES`, and only of functions that changed and of
   callers whose use of them did. It tells Aristotle the changed lines, as git has them. **That is a request, not a limit:**
   Aristotle can state more, or of other code, so nothing else may count on it. Each night says how many it stated.
@@ -30,7 +30,9 @@ project's dispatcher look at what it found ("Each night", in the [loop's guide](
   it. If you resume that run, nothing stops it after 3 hours or reports it, and no night starts a review until it ends.
   While it is paused, nights go on.
 - **If someone writes in a night's project on Aristotle** or starts another run there, more than 10 minutes after the night
-  made it, V3 Studio leaves that project alone: it neither stops it nor reports what it found, and says so.
+  made it, V3 Studio leaves that project alone: it neither stops it nor reports what it found, and says so. For an account
+  with conversations it can't always tell: once that other run has taken several hundred steps, Aristotle's CLI no longer
+  says when it was asked for, and V3 Studio takes it for the night's.
 - **No night starts a review while an earlier one is still going.** It is red, and the next one covers its code. To review
   sooner, wait for V3 Studio's report or cancel the run on Aristotle, and then start the workflow by hand.
 - **It is red for more than one reason.** Exit code 1: Aristotle refuted a property, or stopped with a question. Code 8:
@@ -137,15 +139,15 @@ jobs:
           SINCE: ${{ inputs.since }}
         run: |
           workflow="${GITHUB_WORKFLOW_REF%%@refs/*}"
-          # This workflow's runs on this branch, the newest first: "<id> <conclusion> <commit> <url> <start>". By when
+          # This workflow's runs on this branch, the newest first: "<id> <commit> <url> <start>". By when
           # each was made, so that an old night that GitHub runs again stays an old one. Not those from a chosen commit.
           # The newest 1000, almost three years of nights, and first the line "full" when there may be more.
           runs() {
             gh run list --repo "$GITHUB_REPOSITORY" --workflow "${workflow##*/}" --branch "$GITHUB_REF_NAME" \
-              --limit 1000 --json databaseId,conclusion,headSha,url,createdAt,displayTitle "$@" \
+              --limit 1000 --json databaseId,headSha,url,createdAt,displayTitle "$@" \
               --jq '(if length == 1000 then "full" else empty end),
                 (map(select(.displayTitle == "Aristotle nightly")) | sort_by(.createdAt, .databaseId) | reverse | .[] |
-                "\(.databaseId) \(if (.conclusion // "") == "" then "unfinished" else .conclusion end) \(.headSha) \(.url) \(.createdAt)")'
+                "\(.databaseId) \(.headSha) \(.url) \(.createdAt)")'
           }
           if [ -n "$SINCE" ]; then
             base=$(git rev-parse --verify "$SINCE^{commit}")
@@ -161,16 +163,17 @@ jobs:
             base=
             byhand=
             [ "$GITHUB_RUN_ATTEMPT" = 1 ] && [ "$GITHUB_EVENT_NAME" = schedule ] || byhand=1
-            while read -r id conclusion commit url _; do
+            while read -r id commit url _; do
               git merge-base --is-ancestor "${commit:-none}" HEAD 2> /dev/null || continue
               [ -n "$byhand" ] && [ "$commit" = "$GITHUB_SHA" ] && continue
               # Any of its tries counts: by the step after the review, or by the review's own in a night from before
-              # there was that step.
-              reviewed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=all&per_page=100" --jq '
-                any(.jobs[] | select(.name == "review") | [.steps[]?] |
+              # there was that step. How the last of those ended, which GitHub gives for the last try alone.
+              conclusion=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=all&per_page=100" --jq '
+                [.jobs[] | select(.name == "review") | select([.steps[]?] |
                   (map(select(.name == "Count this night as reviewed")) | .[0]) //
-                  (map(select(.name == "Review the changed code")) | .[0]); .conclusion == "success")')
-              [ "$reviewed" = true ] || continue
+                  (map(select(.name == "Review the changed code")) | .[0]) | .conclusion == "success")] |
+                  max_by(.run_attempt) | .conclusion // empty')
+              [ -n "$conclusion" ] || continue
               base=$commit
               break
             done <<< "$finished"
@@ -194,7 +197,7 @@ jobs:
               # cover is reviewed. Of any status, as a rerun of it is in progress. With no night yet, the past day.
               # Along main's own line, as a merge brings older commits, and from the first night's commit, as a later
               # commit can bear an older date, unless a rewrite has dropped it.
-              read -r _ _ first _ start <<< "$(tail -n 1 <<< "$all")" || true
+              read -r _ first _ start <<< "$(tail -n 1 <<< "$all")" || true
               start=$(date -u -d "${start:-now} 24 hours ago" +%FT%TZ)
               ref=HEAD
               [ -n "$first" ] && git merge-base --is-ancestor "$first" HEAD 2> /dev/null && ref=$first
@@ -212,6 +215,12 @@ jobs:
           if ! git diff --name-only --diff-filter=d -z "$base" HEAD |
             python3 -I -c 'import sys; sys.stdin.buffer.read().decode("utf-8")' 2> /dev/null; then
             echo "::error::A file changed since $base has a name that isn't UTF-8, so the review would leave it out."
+            exit 1
+          fi
+          # The CLI's log has names of changed and other files as they are, and the job reads how the review stands from
+          # that log's lines.
+          if git ls-files -z | python3 -I -c 'import sys; sys.exit(b"\n" not in sys.stdin.buffer.read())'; then
+            echo "::error::A file has a line break in its name, which would mix up the review's log. Rename it."
             exit 1
           fi
           echo "::notice::Reviewing what changed from $base to $GITHUB_SHA."
@@ -267,7 +276,7 @@ jobs:
           changed=
           if docker run --rm "${given[@]}" "$IMAGE" "${cli[@]}" --dry-run > "$out/dry" 2>&1; then
             mapfile -t files < <(awk '/^Verifying /{on=1;next} on&&!/^  /{exit} on{print substr($0,3)}' "$out/dry")
-            # Not with a line break or the like in a changed file's name, as the list doesn't show that name as it is.
+            # Not with a tab or the like in a changed file's name, as the list doesn't show that name as it is.
             listed=1
             for file in "${files[@]}"; do [ -e "$FOLDER/$file" ] || listed=; done
             if [ -n "$listed" ] &&
