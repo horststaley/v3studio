@@ -37,11 +37,12 @@ export type Built = typeof Built.Type;
 
 /**
  * The builder's answer to one finding it was sent back, by the finding's number in its brief:
- * `fixed`, or `rejected` as not a real problem. It approves nothing.
+ * `fixed`, `rejected` as not a real problem, or `blocked` when nothing it can do from its box
+ * settles it, which goes to the owner. It approves nothing.
  */
 export const Answer = Schema.Struct({
   finding: PullNumber,
-  answer: Schema.Literals(["fixed", "rejected"]),
+  answer: Schema.Literals(["fixed", "rejected", "blocked"]),
   /** Why, in a sentence. */
   reason: Schema.String,
 });
@@ -124,6 +125,8 @@ export const Ci = Schema.Struct({
   failing: Schema.Array(Schema.String),
   /** Each check still waited for that isn't GitHub's own, with what it says. Absent when none is. */
   waiting: Schema.optional(Schema.Array(Schema.String)),
+  /** GitHub hasn't worked out yet whether the PR conflicts with its base. */
+  unsure: Schema.optional(Schema.Literal(true)),
   /** Last, as a long result is shown cut. Absent unless checks failed, and from an older read. */
   logs: Schema.optional(Schema.Array(JobLog)),
 });
@@ -152,8 +155,9 @@ export type Landed = typeof Landed.Type;
 
 /**
  * The ticket as the run first reads it. `messages` marks a run that gives its builder what its
- * dispatcher told it between steps, and `approval` one that looks for the owner's changes to the
- * ticket, so one from before either replays as it was.
+ * dispatcher told it between steps, `approval` one that looks for the owner's changes to the
+ * ticket, and `beside` one that reviews while the tests run, asks less of late rounds and asks the
+ * owner about what its builder can't settle, so one from before any of them replays as it was.
  */
 export const TicketFacts = Schema.Struct({
   key: Schema.String,
@@ -165,6 +169,7 @@ export const TicketFacts = Schema.Struct({
   messages: Schema.optional(Schema.Literal(true)),
   /** When the owner's last Yes to the ticket was kept, read just before it; null without one. */
   approval: Schema.optional(Schema.NullOr(Schema.String)),
+  beside: Schema.optional(Schema.Literal(true)),
 });
 export type TicketFacts = typeof TicketFacts.Type;
 

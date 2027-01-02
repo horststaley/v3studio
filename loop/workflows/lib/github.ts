@@ -291,6 +291,8 @@ export const ciOn = Effect.fn("ciOn")(function* (
   config: GitHubConfig,
   repo: string,
   number: number,
+  /** Also the logs of what failed so far, while other checks still run. */
+  logsSoFar = false,
 ) {
   const read = yield* withRepo(config, repo, async (call): Promise<CiRead> => {
     const json = await readPullWith(call, number);
@@ -303,11 +305,15 @@ export const ciOn = Effect.fn("ciOn")(function* (
       pull.head,
       json.labels?.map((label) => label.name),
     );
-    return at.ci.state === "pending" && json.mergeable_state === "dirty"
+    if (at.ci.state !== "pending") return at;
+    return json.mergeable_state === "dirty"
       ? { ...at, ci: { ...at.ci, state: "conflict" } }
-      : at;
+      : json.mergeable_state === "unknown"
+        ? { ...at, ci: { ...at.ci, unsure: true } }
+        : at;
   });
-  if (read.ci.state !== "failing" || read.failed.length === 0) return read.ci;
+  const logs = read.ci.state === "failing" || (logsSoFar && read.ci.state === "pending");
+  if (!logs || read.failed.length === 0) return read.ci;
   return { ...read.ci, logs: yield* logsOf(config, repo, read.failed) } satisfies Ci;
 });
 

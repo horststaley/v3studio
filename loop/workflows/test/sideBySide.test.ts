@@ -1,0 +1,562 @@
+// A round's reviews and its tests at once, end to end: each order the two can end in, with a push,
+// a conflict or a restart between. Nothing here runs a real agent, box or podman.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import type { WorkflowStep } from "@t3tools/contracts/workflow";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  builds,
+  dispatches,
+  reviews,
+  runTicket,
+  type Scenario,
+  sha,
+  type Turn,
+  type World,
+} from "./harness.ts";
+
+const H1 = sha("first push");
+const H2 = sha("second push");
+const HEADS = [H1, H2, sha("third push"), sha("fourth push"), sha("fifth push")];
+const FIRST = "review/1/reviewer-1";
+const SECOND = "review/1/reviewer-2";
+const WATCH = "ci/1/beside/1";
+
+type Steps = ReadonlyArray<WorkflowStep>;
+type Said = ReturnType<typeof reviews>;
+const ACTIONS = { slug: "github-actions" };
+const PASSED = { name: "Test", status: "completed", conclusion: "success" };
+const FAILED = { name: "Test", status: "completed", conclusion: "failure", id: 11, app: ACTIONS };
+const LINT = { name: "Lint", status: "completed", conclusion: "failure", id: 12, app: ACTIONS };
+const RUNNING = { name: "Test", status: "in_progress", conclusion: null };
+
+const finding = (summary: string) => [{ summary, file: "a.ts", line: 1 }];
+const done = (steps: Steps, name: string) =>
+  steps.some((step) => step.name === name && step.status === "completed");
+const going = (steps: Steps, name: string) =>
+  steps.some((step) => step.name === name && step.status === "running");
+/** Whether both reviews are in and the run now only waits for the tests. */
+const waitsForTests = (steps: Steps) =>
+  steps.some((step) => /^ci\/1\/\d+\/wait$/.test(step.name) && step.status === "running");
+const names = (ended: { readonly steps: Steps }) => ended.steps.map((step) => step.name);
+const turns = (world: World) => world.turns.map((turn) => turn.step);
+const prompt = (world: World, step: string) =>
+  world.turns.find((turn) => turn.step === step)!.prompt;
+
+/** What the first gate on `head` rested on: each review of its round, and CI as last read before it. */
+const restsOn = (steps: Steps, head: string) => {
+  const gate = steps.findIndex(
+    (step) =>
+      step.name.startsWith("gate/") &&
+      steps.some(
+        (read) =>
+          read.name === `head/${step.name.split("/")[1]}` &&
+          (read.result as { head: string }).head === head,
+      ),
+  );
+  const at = steps[gate]!.name.split("/")[1]!;
+  const earlier = steps.slice(0, gate).filter((step) => step.status === "completed");
+  const said = (step: WorkflowStep | undefined) =>
+    step?.result as { head: string; verdict?: string; state?: string } | undefined;
+  const ci = said(earlier.findLast((step) => new RegExp(`^ci/${at}/\\d+$`).test(step.name)));
+  return [
+    ...earlier
+      .filter((step) => step.name.startsWith(`review/${at}/`))
+      .map((step) => (said(step)?.head === head ? said(step)?.verdict : "another head")),
+    ci?.head === head ? ci.state : "another head",
+  ];
+};
+
+/**
+ * A run whose first head's tests run until `tests` says how they ended, and whose agents each take
+ * until `holds` lets them go. `said` changes what a turn's agent returns.
+ */
+const round = async ({
+  tests,
+  holds,
+  said,
+  project,
+  sees,
+  ...rest
+}: Partial<Omit<Scenario, "finishes">> & {
+  /** The first head's checks from when this first holds; they run for good where it gives none. */
+  readonly tests?: (
+    steps: Steps,
+    world: World,
+  ) => ReadonlyArray<typeof PASSED | typeof FAILED | typeof RUNNING> | undefined;
+  /** Whether a turn's agent is still at work. */
+  readonly holds?: (step: string, steps: Steps, world: World) => boolean;
+  readonly said?: (turn: Turn, output: Said, world: World) => unknown;
+}) => {
+  const waiting = new Map<string, () => void>();
+  const gated: Array<string> = [];
+  let pushed = 0;
+  let latest: Steps = [];
+  const ended = await runTicket({
+    answer: () => undefined,
+    ...rest,
+    agent: (turn, world) => {
+      if (turn.step === "dispatch") return dispatches();
+      if (turn.step === "build" || turn.step.startsWith("fix/")) {
+        const output = builds(world, turn, HEADS[pushed++]!);
+        if (turn.step === "build") world.github.checks.set(H1, [RUNNING]);
+        return said?.(turn, output as never, world) ?? output;
+      }
+      const output = reviews(world, turn, "approve");
+      return said?.(turn, output, world) ?? output;
+    },
+    finishes: (turn, world) =>
+      holds?.(turn.step, latest, world) === true
+        ? new Promise<void>((resolve) => void waiting.set(turn.step, resolve))
+        : undefined,
+    sees: (steps, world) => {
+      latest = steps;
+      sees?.(steps, world);
+      const now = tests?.(steps, world);
+      if (now !== undefined) world.github.checks.set(H1, [...now]);
+      for (const [step, go] of waiting) {
+        if (holds?.(step, steps, world) === true) continue;
+        waiting.delete(step);
+        go();
+      }
+    },
+    warden: {
+      gate: ({ head }) => {
+        gated.push(head);
+        return { allow: true, reasons: ["both reviews approve it"] };
+      },
+    },
+    project: { ci: { poll: "60 millis", polls: 1_000 }, ...project },
+  });
+  for (const head of gated)
+    expect(restsOn(ended.steps, head)).toEqual(["approve", "approve", "passing"]);
+  return { ...ended, gated };
+};
+const merged = (ended: { readonly world: World }) =>
+  ended.world.github.merges.map((merge) => merge.sha);
+
+describe("a round's reviews beside its tests", () => {
+  it("starts the first review while the tests run, and merges once both are through: tests first", async () => {
+    const ended = await round({
+      tests: (steps) => (going(steps, FIRST) ? [PASSED] : undefined),
+      holds: (step, steps) => step === FIRST && !done(steps, WATCH),
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(merged(ended)).toEqual([H1]);
+    expect(turns(ended.world)).toEqual(["dispatch", "build", FIRST, SECOND]);
+    // One watch of the tests, and no wait for them after it.
+    expect(names(ended).filter((name) => name.startsWith("ci/1/") && name.includes("be"))).toEqual([
+      WATCH,
+    ]);
+    expect(names(ended).filter((name) => name.endsWith("/wait"))).toEqual([]);
+    const together = ended.steps.filter((step) => step.together !== undefined);
+    expect(together.map((step) => [step.name, step.together])).toEqual([
+      [WATCH, "A review while the tests run"],
+      [FIRST, "A review while the tests run"],
+    ]);
+    expect(prompt(ended.world, FIRST)).toContain("checks still run at this commit");
+    expect(prompt(ended.world, FIRST)).toContain("is never a finding");
+    expect(prompt(ended.world, SECOND)).not.toContain("checks still run at this commit");
+  });
+
+  it("holds nothing but the merge once both reviews are in: reviews first", async () => {
+    let asked = false;
+    const ended = await round({
+      tests: (steps) => {
+        if (!waitsForTests(steps)) return undefined;
+        asked = steps.some((step) => /^(gate|merge|pictures)\//.test(step.name));
+        return [PASSED];
+      },
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(asked).toBe(false);
+    expect(merged(ended)).toEqual([H1]);
+    expect(turns(ended.world)).toEqual(["dispatch", "build", FIRST, SECOND]);
+    const order = names(ended);
+    expect(order.findIndex((name) => name.startsWith("gate/"))).toBeGreaterThan(
+      order.findLastIndex((name) => name.startsWith("ci/1/")),
+    );
+  });
+
+  it("gives the builder a finding at once, and nobody else the head", async () => {
+    const ended = await round({
+      said: (turn, output) =>
+        turn.step === FIRST
+          ? { ...output, verdict: "changes", findings: finding("It rounds twice.") }
+          : undefined,
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(merged(ended)).toEqual([H2]);
+    expect(ended.gated).toEqual([H2]);
+    expect(turns(ended.world)).toEqual([
+      "dispatch",
+      "build",
+      FIRST,
+      "fix/1",
+      "review/2/reviewer-1",
+      "review/2/reviewer-2",
+    ]);
+    const fix = prompt(ended.world, "fix/1");
+    expect(fix).toContain("It rounds twice.");
+    expect(fix).not.toContain("Checks have also failed");
+    // The first head's tests never ended, and nothing waited for them.
+    expect(names(ended).filter((name) => name.endsWith("/wait"))).toEqual([]);
+  });
+
+  it("gives the builder a finding and the tests that failed during the review in one fix", async () => {
+    const ended = await round({
+      tests: (steps, { github }) => {
+        if (!going(steps, FIRST)) return undefined;
+        github.logs.set(11, "expected 3 to be 4\n");
+        return [FAILED];
+      },
+      holds: (step, steps) => step === FIRST && !done(steps, WATCH),
+      said: (turn, output) =>
+        turn.step === FIRST
+          ? { ...output, verdict: "changes", findings: finding("It rounds twice.") }
+          : undefined,
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(merged(ended)).toEqual([H2]);
+    expect(turns(ended.world).filter((step) => step.startsWith("fix/"))).toEqual(["fix/1"]);
+    expect(turns(ended.world)).not.toContain(SECOND);
+    const fix = prompt(ended.world, "fix/1");
+    expect(fix).toContain("It rounds twice.");
+    expect(fix).toContain("Checks have also failed on that version");
+    expect(fix).toContain("expected 3 to be 4");
+  });
+
+  it("lets the review end when the tests fail during it, then starts no other on that head", async () => {
+    const ended = await round({
+      tests: (steps) => (going(steps, FIRST) ? [FAILED] : undefined),
+      holds: (step, steps) => step === FIRST && !done(steps, WATCH),
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(merged(ended)).toEqual([H2]);
+    expect(turns(ended.world)).toEqual([
+      "dispatch",
+      "build",
+      FIRST,
+      "fix/1",
+      "review/2/reviewer-1",
+      "review/2/reviewer-2",
+    ]);
+    expect(prompt(ended.world, "fix/1")).toContain("CI failed on the pull request's last push");
+  });
+
+  it("tells a reviewer what failed so far, and asks the next only once a rerun passed", async () => {
+    let reran = false;
+    const ended = await round({
+      said: (turn, _, { github }) => {
+        if (turn.step === "build") github.checks.set(H1, [RUNNING, LINT]);
+      },
+      tests: (steps) => {
+        if (reran || !waitsForTests(steps)) return undefined;
+        reran = true;
+        return [PASSED, { ...PASSED, name: "Lint" }];
+      },
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(merged(ended)).toEqual([H1]);
+    expect(prompt(ended.world, FIRST)).toContain("Failed so far:");
+    expect(prompt(ended.world, FIRST)).toContain("Lint");
+    const order = names(ended);
+    const waited = order.findIndex((name) => /^ci\/1\/\d+\/wait$/.test(name));
+    expect(order.indexOf(FIRST)).toBeLessThan(waited);
+    expect(waited).toBeLessThan(order.indexOf(SECOND));
+  });
+
+  it("never merges a head that lists no tests at all, whatever its reviews say", async () => {
+    const ended = await round({
+      said: (turn, _, { github }) => {
+        if (turn.step === "build") github.checks.set(H1, []);
+      },
+      project: { ci: { poll: "60 millis", polls: 1 } },
+    });
+    expect(ended.run.status).toBe("stopped");
+    expect(ended.run.detail).toContain("CI didn't finish in time");
+    expect(turns(ended.world)).toEqual(["dispatch", "build", FIRST, SECOND]);
+    expect([...merged(ended), ...ended.gated]).toEqual([]);
+  });
+
+  it.each(["a conflict", "failed tests"])(
+    "starts no review on a head with %s as the round starts",
+    async (what) => {
+      const ended = await round({
+        said: (turn, _, { github }) => {
+          if (turn.step !== "build") return;
+          if (what === "a conflict") github.pulls.get(7)!.conflicted = true;
+          else github.checks.set(H1, [FAILED]);
+        },
+      });
+      expect(ended.run.status).toBe("completed");
+      expect(merged(ended)).toEqual([H2]);
+      expect(turns(ended.world)).toEqual([
+        "dispatch",
+        "build",
+        "fix/1",
+        "review/2/reviewer-1",
+        "review/2/reviewer-2",
+      ]);
+    },
+  );
+
+  it("starts no review until GitHub says whether the head conflicts", async () => {
+    const ended = await round({
+      said: (turn, _, { github }) => {
+        if (turn.step !== "build") return;
+        github.pulls.get(7)!.conflicted = true;
+        github.unknown.set(7, 1);
+      },
+      // The looks for that come on top of the ones the project gives the tests.
+      project: { ci: { poll: "60 millis", polls: 1 } },
+    });
+    expect(merged(ended)).toEqual([H2]);
+    expect(turns(ended.world)).not.toContain(FIRST);
+  });
+
+  it("sends a conflict that comes during the review back, and asks no other reviewer", async () => {
+    const ended = await round({
+      said: (turn, _, { github }) => {
+        if (turn.step === FIRST) github.pulls.get(7)!.conflicted = true;
+      },
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(merged(ended)).toEqual([H2]);
+    expect(turns(ended.world)).not.toContain(SECOND);
+    expect(prompt(ended.world, "fix/1")).toContain("no longer merges cleanly into `main`");
+  });
+
+  it("drops a head once another is pushed during both: nothing of it goes on or counts", async () => {
+    let late = 0;
+    const ended = await round({
+      said: (turn, _, { github }) => {
+        if (turn.step !== FIRST) return;
+        github.afterChecksRead = (commit) => {
+          if (commit === H1 && github.pulls.get(7)!.head !== H1) late++;
+        };
+      },
+      holds: (step, steps) => step === FIRST && !done(steps, WATCH),
+      sees: (steps, { github }) => {
+        if (going(steps, WATCH)) github.push(7, H2);
+      },
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(merged(ended)).toEqual([H2]);
+    expect(ended.gated).toEqual([H2]);
+    expect(turns(ended.world)).toEqual([
+      "dispatch",
+      "build",
+      FIRST,
+      "review/2/reviewer-1",
+      "review/2/reviewer-2",
+    ]);
+    // At most the look under way as the push came.
+    expect(late).toBeLessThanOrEqual(1);
+  });
+
+  it("runs every review and the tests at once where the project asks for that", async () => {
+    let all = false;
+    const ended = await round({
+      project: { review_order: "together" },
+      tests: () => (all ? [PASSED] : undefined),
+      holds: (step, steps) => {
+        all ||= [FIRST, SECOND, WATCH].every((name) => going(steps, name));
+        return step.startsWith("review/1/") && !all;
+      },
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(all).toBe(true);
+    expect(merged(ended)).toEqual([H1]);
+  });
+
+  it.each<{
+    readonly when: string;
+    readonly at: (steps: Steps) => boolean;
+    /** The review at work at the restart, which goes on after it. */
+    readonly working?: string;
+    /** The tests end before the restart, not after it. */
+    readonly ended?: true;
+  }>([
+    {
+      when: "both run",
+      at: (steps) => going(steps, FIRST) && going(steps, WATCH),
+      working: FIRST,
+    },
+    {
+      when: "the review runs and the tests ended",
+      at: (steps) => done(steps, WATCH),
+      working: FIRST,
+      ended: true,
+    },
+    {
+      when: "the second review and the tests run",
+      at: (steps) => going(steps, SECOND) && going(steps, "ci/1/beside/2"),
+      working: SECOND,
+    },
+    { when: "only the tests run", at: waitsForTests },
+  ])("asks nobody twice after a restart while $when", async ({ at, working, ended: first }) => {
+    const ended = await round({
+      restart: { at },
+      tests: (steps, { restarted }) =>
+        restarted === true || (first === true && going(steps, FIRST)) ? [PASSED] : undefined,
+      holds: (step, _, { restarted }) => step === working && restarted !== true,
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.restarted).toBe(true);
+    expect(merged(ended)).toEqual([H1]);
+    expect(ended.gated).toEqual([H1]);
+    expect(turns(ended.world)).toEqual(["dispatch", "build", FIRST, SECOND]);
+    expect(ended.steps.filter((step) => step.status !== "completed")).toEqual([]);
+  });
+});
+
+describe("the tests read again after a proof", () => {
+  const proved = (during: (world: World) => void) => {
+    const file = "src/ring.c";
+    return round({
+      tests: (steps) => (going(steps, FIRST) ? [PASSED] : undefined),
+      project: { prove: { wait: "1 minute", watch: "1 second" } },
+      github: (state) => {
+        state.changed = [file];
+        state.files.set(file, "int ring_push(struct ring *r, int v);\n");
+      },
+      aristotle: {
+        script: [
+          {
+            result: {
+              status: "COMPLETE",
+              summary: "Proved it.",
+              properties: [{ name: "ring_push_in_bounds", outcome: "proved" }],
+            },
+          },
+        ],
+      },
+      answer: (name, world) => {
+        if (!/^proof\/\d+\/ask$/.test(name)) return undefined;
+        if (name === "proof/1/ask") during(world);
+        return name === "proof/1/ask" ? "Prove it" : "Skip it";
+      },
+      said: (turn) =>
+        turn.step.endsWith("/offer")
+          ? {
+              worth: turn.step === "proof/1/offer",
+              why: "ring_push indexes an array with a counter.",
+              files: [file],
+              context: [],
+              properties: ["ring_push never writes past the end of data."],
+            }
+          : undefined,
+    });
+  };
+
+  it("sends a check that failed meanwhile to the builder, and never merges that head", async () => {
+    const ended = await proved(({ github }) => void github.checks.set(H1, [FAILED]));
+    expect(ended.run.status).toBe("completed");
+    expect(merged(ended)).toEqual([H2]);
+    expect(ended.gated).toEqual([H2]);
+    expect(prompt(ended.world, "fix/1")).toContain("CI failed on the pull request's last push");
+  });
+
+  it("reviews a head pushed meanwhile afresh", async () => {
+    const ended = await proved(({ github }) => github.push(7, H2));
+    expect(ended.run.status).toBe("completed");
+    expect(merged(ended)).toEqual([H2]);
+    expect(ended.gated).toEqual([H2]);
+    expect(turns(ended.world)).toContain("review/2/reviewer-2");
+  });
+});
+
+/** The workflow as it was before a review started while the tests ran. */
+const before = () => {
+  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-before-"));
+  const here = NodePath.join(import.meta.dirname, "..");
+  NodeFS.cpSync(NodePath.join(here, "lib"), NodePath.join(folder, "lib"), { recursive: true });
+  const source = NodeFS.readFileSync(NodePath.join(here, "ticket.ts"), "utf8");
+  const old = source.replace("          beside: true as const,\n", "");
+  if (old === source) throw new Error("ticket.ts no longer marks its runs.");
+  NodeFS.writeFileSync(NodePath.join(folder, "ticket.ts"), old);
+  return folder;
+};
+
+describe("a run from before reviews started with the tests", () => {
+  it("keeps its order to its end: no review until the tests passed", async () => {
+    const folder = before();
+    try {
+      const ended = await round({
+        restart: { from: NodePath.join(folder, "ticket.ts"), at: waitsForTests },
+        tests: (steps, world) =>
+          world.restarted === true && waitsForTests(steps) ? [PASSED] : undefined,
+      });
+      expect(ended.run.status).toBe("completed");
+      expect(merged(ended)).toEqual([H1]);
+      const order = names(ended);
+      expect(order.findLastIndex((name) => name.startsWith("ci/1/"))).toBeLessThan(
+        order.indexOf(FIRST),
+      );
+      expect(order.filter((name) => name.includes("/beside/"))).toEqual([]);
+      expect(prompt(ended.world, FIRST)).not.toContain("checks still run at this commit");
+    } finally {
+      NodeFS.rmSync(folder, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a point the builder can't settle from its box", () => {
+  const POINT = "The app must be looked at on a real phone.";
+  const blocked = (answer: Scenario["answer"]) =>
+    round({
+      tests: (steps) => (going(steps, FIRST) ? [PASSED] : undefined),
+      answer,
+      said: (turn, output) =>
+        turn.step === FIRST
+          ? { ...output, verdict: "changes", findings: finding(POINT) }
+          : turn.step === "fix/1"
+            ? {
+                ...output,
+                answers: [{ finding: 1, answer: "blocked", reason: "This box has no phone." }],
+              }
+            : undefined,
+    });
+
+  it("goes to the owner once, whose word every later reviewer gets", async () => {
+    const ended = await blocked((name) => (name === "blocked/1" ? "Go on without it" : undefined));
+    expect(ended.run.status).toBe("completed");
+    expect(merged(ended)).toEqual([H2]);
+    expect(ended.world.answered.map(({ name }) => name)).toEqual(["blocked/1"]);
+    const body = JSON.stringify(ended.world.answered[0]!.request);
+    expect(body).toContain(POINT);
+    expect(body).toContain("This box has no phone.");
+    for (const step of ["review/2/reviewer-1", "review/2/reviewer-2"]) {
+      expect(prompt(ended.world, step)).toContain("## Points the owner settled");
+      expect(prompt(ended.world, step)).toContain("Don't raise a point the owner settled");
+    }
+  });
+
+  it("stops the run on the owner's word", async () => {
+    const ended = await blocked((name) => (name === "blocked/1" ? "Stop" : undefined));
+    expect(ended.run.status).toBe("stopped");
+    expect(merged(ended)).toEqual([]);
+  });
+});
+
+describe("a late round", () => {
+  it("tells its reviewers what still holds the merge, from the round the project sets", async () => {
+    const ended = await round({
+      project: { late_round: 2 },
+      tests: (steps) => (going(steps, FIRST) ? [PASSED] : undefined),
+      said: (turn, output) =>
+        turn.step === FIRST
+          ? { ...output, verdict: "changes", findings: finding("It rounds twice.") }
+          : undefined,
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(prompt(ended.world, FIRST)).not.toContain("less holds the merge");
+    expect(prompt(ended.world, "review/2/reviewer-1")).toContain(
+      "This is round 2, and from round 2 on less holds the merge.",
+    );
+  });
+});

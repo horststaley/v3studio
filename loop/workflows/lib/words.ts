@@ -131,7 +131,10 @@ export const reviewsWaiting = (
     .map(({ name }) => ({ title: who(name), note: `Waits for reviewer ${at + 1}` }));
 
 /** What a round's reviews, which run at once, are called together. */
-export const reviewsTogether = (reviews: number) => count(reviews, "review", "reviews");
+export const reviewsTogether = (reviews: number, tests = false) =>
+  !tests
+    ? count(reviews, "review", "reviews")
+    : `${reviews === 1 ? "A review" : `${reviews} reviews`} while the tests run`;
 
 /** Who a refuted property's point is from, as the builder reads it. */
 export const ARISTOTLE = "Aristotle";
@@ -152,16 +155,23 @@ export const fixTask = (why: SendBack, who: (reviewer: string) => string) =>
         : why.kind === "messages"
           ? "Fix what the project's dispatcher asked for before the merge"
           : {
-              text: refutations(why)
-                ? `Fix what Aristotle refuted (${why.findings.length > REFUTED_LISTED ? `more than ${REFUTED_LISTED} properties` : count(why.findings.length, "property", "properties")})`
-                : `Fix what the reviewers found (${count(why.findings.length, "point", "points")})`,
-              points: why.findings.map((finding) => `${who(finding.reviewer)}: ${point(finding)}`),
+              text:
+                refutations(why) && why.checks === undefined
+                  ? `Fix what Aristotle refuted (${why.findings.length > REFUTED_LISTED ? `more than ${REFUTED_LISTED} properties` : count(why.findings.length, "property", "properties")})`
+                  : `Fix what the reviewers found (${count(why.findings.length, "point", "points")})${why.checks === undefined ? "" : " and make the failing tests pass"}`,
+              points: [
+                ...why.findings.map((finding) => `${who(finding.reviewer)}: ${point(finding)}`),
+                ...(why.checks?.failing ?? []),
+              ],
             };
 
+const ANSWERED = {
+  fixed: "Fixed",
+  rejected: "Not a real problem",
+  blocked: "It can't settle this from its box",
+};
 const answerWords = (answer: Answer | undefined) =>
-  answer === undefined
-    ? "No answer."
-    : `${answer.answer === "fixed" ? "Fixed" : "Not a real problem"}. ${answer.reason}`;
+  answer === undefined ? "No answer." : `${ANSWERED[answer.answer]}. ${answer.reason}`;
 
 // The points the server keeps under a step's outcome.
 const POINTS_SHOWN = 12;
@@ -207,7 +217,7 @@ export const fixTitle = (who: string, why: SendBack) =>
         ? `${who} is changing what you sent back`
         : why.kind === "messages"
           ? `${who} is fixing what the dispatcher asked for`
-          : `${who} is fixing ${why.findings.length === 1 ? "it" : "them"}`;
+          : `${who} is fixing ${why.findings.length === 1 ? "it" : "them"}${why.checks === undefined ? "" : " and the failing tests"}`;
 
 /** What a builder step was given of its dispatcher's messages, each to open whole; none, nothing. */
 export const messagesOutcome = (messages: ReadonlyArray<Message>) =>
@@ -282,6 +292,28 @@ export const ciOutcome = (base: string) => (ci: Ci) =>
           : ci.waiting === undefined
             ? "CI is still running"
             : { text: "CI is still running", points: [...ci.waiting] };
+
+/** The tests as they run beside a review: what they came to, if they ended before it did. */
+export const testsOutcome = (read: {
+  readonly outcome: string;
+  readonly value?: Pick<Ci, "state" | "failing"> | null;
+}) =>
+  read.value?.state === "passing"
+    ? "The tests passed"
+    : read.value?.state === "failing"
+      ? { text: "The tests failed", points: read.value.failing }
+      : undefined;
+
+/** The card for points the builder can't settle from its box: each, and why it can't. */
+export const blockedBody = (
+  points: ReadonlyArray<{ readonly point: string; readonly why: string }>,
+) =>
+  points
+    .map(
+      ({ point: asked, why }) =>
+        `A reviewer asked for:\n\n${written(asked)}\n\nWhy the builder can't do it:\n\n${written(why)}`,
+    )
+    .join("\n\n");
 
 // What stops a merge, by the warden's condition, as a refusal reads in words.
 const CONDITIONS = {

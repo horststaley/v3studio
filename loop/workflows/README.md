@@ -54,16 +54,17 @@ head the warden gated.
    of one project can share a key. A PR from any other branch, fork or base stops the run. A
    build run again takes over the branch its last try left, starting from what that try pushed;
    what it held that the new start lacks stays on `<branch>-kept`.
-5. Each round waits for CI on the PR's head. A failure goes back to the builder, with the end of
-   each failed job's log ("What a failed job printed", below), and so does a
-   conflict with the base, which GitHub runs no CI for. A label `loop-check:NAME` on the PR asks a
+5. Each round reviews the PR's head while its CI runs ("Reviews beside the tests", below), and a
+   head passes only once every check passed and every reviewer approved that exact head. A failure
+   goes back to the builder, with the end of each failed job's log ("What a failed job printed",
+   below), and so does a conflict with the base, which GitHub runs no CI for. A label `loop-check:NAME` on the PR asks a
    machine of the owner's for a check (`loop/checks`), and CI isn't done until that has its status.
-   Then the reviewers review that exact head one after another, each in its own agent step `review/<round>/reviewer-<n>` on a different
+   The reviewers review the head one after another, each in its own agent step `review/<round>/reviewer-<n>` on a different
    model: the first one alone, and the next only once the one before found nothing, so a finding
    ends the round there. A project can have them all at once instead ("Reviewers" under "More"), as
    every run from before there was a choice does. A verdict on any
    other head counts as asking for changes. Changes go back to the builder, which answers each
-   finding, fixed or not a real problem, with why, and pushes nothing if it fixed nothing. Every
+   finding, fixed, not a real problem or not its to settle, with why, and pushes nothing if it fixed nothing. Every
    later round's reviewers get the earlier rounds' findings and those answers, quoted, up to a size
    limit that keeps the newest rounds whole and says what it left out. An answer approves nothing:
    a reviewer who still disagrees asks for changes again, in a round that counts. A push during
@@ -148,6 +149,41 @@ required `loop/gate` check won't stop that, because the status belongs to the co
 branch. Only branch rules close the gap: the owner sets them as the warden's README says ("The
 rules the owner sets on GitHub"), and the warden's gate holds on a base whose rulesets don't
 require `loop/gate` from its App.
+
+### Reviews beside the tests
+
+A round starts its first review once GitHub says that the head doesn't conflict with the base, or
+all of them where the project has them at once. A head that conflicts, or whose tests have failed
+by then, gets no review and goes back at once. The reviewer is told that the tests still run and
+what failed so far, and that neither is a finding.
+
+- A finding goes to the builder at once. Tests that have failed by then go in the same fix step:
+  the findings whole, and the logs cut so that both stay within one limit.
+- Tests that fail during a review let it end, and no other reviewer starts on that head. If a rerun
+  turns them green, the next one does.
+- Once every reviewer approved, the run only waits for the tests, and holds no agent or box.
+- Another push drops the head: no further look at its checks, no further reviewer, no approval kept.
+
+The run decides only from CI as it reads it itself in `ci/<round>/<n>`, after each review and again
+after a proof, which can take hours (`roundStands`). So a restart takes the same steps whichever
+side ended first. `ci/<round>/beside/<n>` shows the tests on the run's page while a review runs,
+and nothing is decided from it. A run that began before this, told by `beside` missing in its stored
+`ticket` step, waits for CI before it reviews to its end, and has neither of the next two parts.
+
+**Late rounds.** From round 4 on (`late_round`, "Small points stop holding it from round"), a
+reviewer asks for changes only for a fault the last fix brought in or left, for a wrong result, a
+crash, a loss of data or a security or money fault that the ticket's own use can reach, or for
+something the ticket asks for that is missing. It approves with the rest and names it, as small
+points are named in any round. It never passes a fault in money, keys, logins or data off as
+small. Where a project's own brief for reviewers asks for more, this rule wins from that round on: a
+brief speaks to every round alike, and the rule is what ends a ticket whose rounds go on over small
+points. A project that wants its brief to hold for longer raises the number. The owner's
+instructions in a run come before both.
+
+**What the builder can't settle.** A builder may answer that nothing it can do from its box settles
+a finding, such as a look at a real phone. The owner is asked once (`blocked/<round>`), with what
+was asked for and why the builder can't: go on without it, go on with an instruction, or stop.
+Every later reviewer gets the answer as the owner's word and doesn't raise the point again.
 
 ## A ticket changed while it is built
 
@@ -1127,7 +1163,7 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
   `briefs` folder (`dispatch.md`, `builder.md`, `reviewer.md`, see
   `briefs.example/`), the models, two or more `reviewers` with distinct names and models (read
   only when the project comes into the app), an optional `review_order` (`turns`, the default, or
-  `together`), `rounds`, `merge_method`, `timeouts` and CI polling.
+  `together`), `rounds`, an optional `late_round` (4 by default), `merge_method`, `timeouts` and CI polling.
 - `on: false` has a project come into the app turned off, as the setup's own entries do. It is read only
   then; the app's switch counts afterwards.
 - `pictures` names the project's screens as globs: `paths` for those a loop box's browser can
@@ -1315,7 +1351,9 @@ GitHub client) and the end-to-end runs. The end-to-end runs use the server's own
 engine on a throwaway database, with stub agents and stand-ins for GitHub, the warden and
 the tracker. They cover a clean merge, a CI failure fixed, review changes, reviewers taking turns or
 all at once (over a restart between two, with one that fails, and in a run from before there was a
-choice), the builder's
+choice), reviews beside the tests (`test/sideBySide.test.ts`: each order they can end in, a push, a
+conflict or a check that fails between, a restart at each point, a proof, and a run from before
+them), late rounds, a point the builder can't settle, the builder's
 answers reaching the next round (and with nothing pushed), a ticket started again after its run
 ended, a push during review, rounds running out,
 points that don't fall (the owner's instruction reaching every later agent, also after a restart,

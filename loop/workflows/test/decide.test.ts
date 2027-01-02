@@ -13,9 +13,10 @@ import {
   notOurs,
   PHONE_LINE,
   picturesHold,
+  roundStands,
 } from "../lib/decide.ts";
 import { verdictOutcome } from "../lib/words.ts";
-import type { Pull, Verdict } from "../lib/schemas.ts";
+import type { Ci, Pull, Verdict } from "../lib/schemas.ts";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -195,6 +196,84 @@ describe("afterReviews", () => {
       kind: "changes",
       findings: [{ reviewer: "second", summary: "asked for changes without naming any" }],
     });
+  });
+});
+
+describe("roundStands", () => {
+  const ci = (over: Partial<Ci> = {}): Ci => ({ head: A, state: "pending", failing: [], ...over });
+  const said = (...verdicts: ReadonlyArray<Verdict>) => verdicts.map((one) => ({ verdict: one }));
+  const yes = verdict();
+  const no = verdict({ verdict: "changes", findings: [{ summary: "It rounds twice." }] });
+  const other = verdict({ head: B });
+
+  it("passes a head only with every test passed and every reviewer's approval, all for it", () => {
+    const heads = [A, B];
+    const states = ["pending", "passing", "failing", "closed", "conflict"] as const;
+    const failures = [[], ["Lint: failure"]];
+    // Every list of up to three verdicts, in every order they can come in.
+    const lists: Array<ReadonlyArray<Verdict>> = [[]];
+    for (let at = 0; lists[at]!.length < 3; at++) {
+      for (const one of [yes, no, other]) lists.push([...lists[at]!, one]);
+    }
+    let passed = 0;
+    for (const head of heads) {
+      for (const state of states) {
+        for (const failing of failures) {
+          for (const verdicts of lists) {
+            for (const reviewers of [1, 2, 3]) {
+              if (verdicts.length > reviewers) continue;
+              const stands = roundStands(
+                A,
+                ci({ head, state, failing }),
+                said(...verdicts),
+                reviewers,
+              );
+              const whole =
+                head === A &&
+                state === "passing" &&
+                verdicts.length === reviewers &&
+                verdicts.every((one) => one === yes);
+              expect([stands === "passed", head, state, verdicts.length]).toEqual([
+                whole,
+                head,
+                state,
+                verdicts.length,
+              ]);
+              if (whole) passed++;
+              // No reviewer starts on a head that is gone, conflicts or already failed, nor a next
+              // one once a check failed or a reviewer found something.
+              if (stands === "review") {
+                expect(head).toBe(A);
+                expect(["pending", "passing"]).toContain(state);
+                expect(verdicts.every((one) => one === yes)).toBe(true);
+                if (verdicts.length > 0) expect(failing).toEqual([]);
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(passed).toBe(6);
+  });
+
+  it("starts the first review while the tests run, and the next once it found nothing", () => {
+    expect(roundStands(A, ci(), [], 2)).toBe("review");
+    expect(roundStands(A, ci({ failing: ["Lint: failure"] }), [], 2)).toBe("review");
+    expect(roundStands(A, ci(), said(yes), 2)).toBe("review");
+    expect(roundStands(A, ci({ failing: ["Lint: failure"] }), said(yes), 2)).toBe("wait");
+    expect(roundStands(A, ci(), said(yes, yes), 2)).toBe("wait");
+  });
+
+  it("sends a finding back at once, beside tests that run or failed", () => {
+    for (const state of ["pending", "passing", "failing", "conflict"] as const) {
+      expect(roundStands(A, ci({ state }), said(no), 2)).toBe("changes");
+    }
+  });
+
+  it("drops the round once the head moved or the pull request closed, whatever was found", () => {
+    expect(roundStands(A, ci({ head: B, state: "passing" }), said(yes, yes), 2)).toBe("moved");
+    expect(roundStands(A, ci({ head: B, state: "failing" }), said(no), 2)).toBe("moved");
+    expect(roundStands(A, ci({ state: "closed" }), said(no), 2)).toBe("closed");
   });
 });
 

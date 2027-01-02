@@ -191,6 +191,36 @@ export const afterReviews = (
   return { kind: "changes", findings };
 };
 
+/**
+ * Where a round on `head` stands: what to do next, from CI as just read and the verdicts so far.
+ * Only `passed` goes on to a proof, the merge question or the gate. A finding goes to the builder
+ * at once. Once a check failed, no further reviewer starts on the head.
+ */
+export type RoundStands =
+  | "closed"
+  | "moved"
+  | "changes"
+  | "conflict"
+  | "failing"
+  | "review"
+  | "wait"
+  | "passed";
+
+export const roundStands = (
+  head: string,
+  ci: Ci,
+  verdicts: ReadonlyArray<{ readonly verdict: Verdict }>,
+  reviewers: number,
+): RoundStands => {
+  if (ci.state === "closed") return "closed";
+  if (ci.head !== head) return "moved";
+  if (verdicts.some(({ verdict }) => !approves(head, verdict))) return "changes";
+  if (ci.state === "conflict" || ci.state === "failing") return ci.state;
+  const all = verdicts.length >= reviewers;
+  if (verdicts.length === 0 || (!all && ci.failing.length === 0)) return "review";
+  return all && ci.state === "passing" ? "passed" : "wait";
+};
+
 /** The description the warden's `loop/gate` status has when it gated this PR in this run. */
 export const gateDescription = (gated: {
   readonly seq: number;

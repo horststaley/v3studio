@@ -7,20 +7,24 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
 import {
+  answersTo,
   builderBrief,
   changeOf,
   dispatchBrief,
   type Earlier,
+  type FailedChecks,
   fixBrief,
   type Instruction,
   point,
   reviewerBrief,
   type SendBack,
+  type Settled,
   type Ticket,
   written,
 } from "./lib/briefs.ts";
 import * as cards from "./lib/cards.ts";
 import {
+  type AfterReviews,
   afterReviews,
   approves,
   asksSooner,
@@ -30,6 +34,7 @@ import {
   notOurs,
   picturesHold,
   prName,
+  roundStands,
 } from "./lib/decide.ts";
 import { dispatcherWorkflow } from "./lib/dispatcher.ts";
 import {
@@ -102,6 +107,10 @@ const {
 } = T3;
 
 const { kept, saved } = words;
+
+/** In how many milliseconds a round looks again whether its PR conflicts, and how often it does before it slows. */
+const SOON = 10_000;
+const SOON_LOOKS = 6;
 
 /** The warden's policies and gate name a run by its workflow. */
 const WORKFLOW = "loop-ticket";
@@ -305,6 +314,7 @@ export const ticket = workflow(
         return {
           ...read,
           messages: true as const,
+          beside: true as const,
           approval: Option.getOrNull(Option.map(approval, (yes) => yes.at)),
         };
       }),
@@ -534,6 +544,9 @@ export const ticket = workflow(
     // The owner's instructions, from their answers to the run's questions: every later agent gets
     // them. A replay rebuilds them from the journaled answers.
     const instructions: Array<Instruction> = [];
+    // What the builder can't settle from its box, and the owner answered.
+    const settled: Array<Settled> = [];
+    const beside = facts.beside === true;
     let approval = facts.approval;
     /**
      * Looks, in step `at`, whether the owner approved a newer text of the ticket, which every
@@ -709,7 +722,14 @@ export const ticket = workflow(
         ...(yield* briefed(
           name,
           (told) =>
-            fixBrief(p.templates, ticketText, { ...build, pr: number }, why, instructions, told),
+            fixBrief(
+              p.templates,
+              ticketText,
+              { ...build, pr: number, settled: beside ? settled : undefined },
+              why,
+              instructions,
+              told,
+            ),
           round,
         )),
         returns: Fixed,
@@ -728,26 +748,43 @@ export const ticket = workflow(
       return fixed.value;
     });
 
-    /** Polls CI on the PR's head, in steps `<name>/<poll>`, until it's no longer pending. */
-    const ciOf = Effect.fn(function* (name: string, round: number) {
-      for (let poll = 1; ; poll++) {
-        const ci = yield* step(
-          `${name}/${poll}`,
-          {
-            returns: Ci,
-            label: {
-              title: "Checking CI",
-              group: words.round(round),
-              outcome: words.ciOutcome(p.base),
-              bookkeeping: (read) => read.state === "pending",
-            },
+    /** Reads CI on the PR's head once. `known` to have passed already, it says so no second time. */
+    const readCi = (name: string, round: number, known = false, logsSoFar = false) =>
+      step(
+        name,
+        {
+          returns: Ci,
+          label: {
+            title: "Checking CI",
+            group: words.round(round),
+            outcome: words.ciOutcome(p.base),
+            bookkeeping: (read) => read.state === "pending" || (known && read.state === "passing"),
           },
-          github.ciOn(p.github, p.repo, number),
+        },
+        github.ciOn(p.github, p.repo, number, logsSoFar),
+      );
+    /**
+     * Polls CI on the PR's head, in steps `<name>/<poll>` after the last one in `at`, until it's no
+     * longer pending; to `begin` a round's reviews, only until GitHub says whether the PR conflicts.
+     */
+    const ciOf = Effect.fn(function* (
+      name: string,
+      round: number,
+      at = { last: 0 },
+      begin = false,
+    ) {
+      for (let poll = 1; ; poll++) {
+        const ci = yield* readCi(`${name}/${++at.last}`, round);
+        const waits = ci.state === "pending" && !(begin && ci.unsure !== true);
+        // The quick looks come on top of the project's own.
+        if (!waits || poll >= p.ci.polls + (begin ? SOON_LOOKS : 0)) return ci;
+        // GitHub works a conflict out within seconds of the first look.
+        const soon = begin && poll <= SOON_LOOKS;
+        yield* sleep(
+          `${name}/${at.last}/wait`,
+          soon ? Math.min(SOON, Duration.toMillis(span(p.ci.poll))) : span(p.ci.poll),
+          { label: { title: words.ciWait(ci), group: words.round(round), ...kept } },
         );
-        if (ci.state !== "pending" || poll >= p.ci.polls) return ci;
-        yield* sleep(`${name}/${poll}/wait`, span(p.ci.poll), {
-          label: { title: words.ciWait(ci), group: words.round(round), ...kept },
-        });
       }
     });
 
@@ -1084,6 +1121,127 @@ export const ticket = workflow(
       budget++;
       pending = undefined;
     };
+    /**
+     * Ends the round on what CI came to, unless it passed, or still runs and the round `goesOn` with
+     * its reviews: failed checks and a conflict go to the builder. True once it ended the round.
+     */
+    const endedByCi = Effect.fn("endedByCi")(function* (ci: Ci, round: number, goesOn = false) {
+      if (ci.state === "closed") return yield* stop(`${pr} was closed`);
+      if (ci.state === "pending" && !goesOn) {
+        return yield* stopWith(
+          ["CI didn't finish in time", ...(ci.waiting ?? [])].join(". "),
+          `ci/${round}`,
+        );
+      }
+      if (ci.state === "failing") {
+        last = `CI failed: ${ci.failing.join("; ")}`;
+        yield* sendBack(
+          `fix/${round}`,
+          { kind: "ci", failing: ci.failing, logs: ci.logs },
+          round,
+          ci.head,
+        );
+        pending = "fix";
+        return true;
+      }
+      if (ci.state === "conflict") {
+        // The poll read the PR before its checks: a push or retarget since isn't the builder's.
+        if ((yield* recheck(`recheck/${round}/ci`, round, ci.head)) === "moved") {
+          pending = "moved";
+          return true;
+        }
+        last = `${pr} conflicts with ${p.base}`;
+        yield* sendBack(`fix/${round}`, { kind: "conflict", base: p.base }, round, ci.head);
+        pending = "fix";
+        return true;
+      }
+      return false;
+    });
+    /**
+     * Sends a round's `findings` to the builder, with the `checks` that failed by then. What it says
+     * it can't settle from its box goes to the owner, whose answer every later agent gets.
+     */
+    const sendBackFindings = Effect.fn("sendBackFindings")(function* (
+      round: number,
+      head: string,
+      findings: Earlier["findings"],
+      checks?: FailedChecks,
+    ) {
+      const fixed = yield* sendBack(
+        `fix/${round}`,
+        { kind: "review", findings, checks },
+        round,
+        head,
+      );
+      earlier.push({ round, findings, answers: fixed.answers });
+      // A builder that pushed nothing leaves the head the round just reviewed.
+      pending = fixed.head === head ? undefined : "fix";
+      if (!beside) return;
+      const answers = answersTo(findings, fixed.answers ?? []);
+      const points = findings.flatMap((finding, index) => {
+        const answer = answers[index];
+        return answer?.answer === "blocked" ? [{ point: point(finding), why: answer.reason }] : [];
+      });
+      if (points.length === 0) return;
+      const it = points.length === 1 ? "it" : "them";
+      const said = yield* cards.stuck(
+        `blocked/${round}`,
+        {
+          title: `The builder can't do ${words.count(points.length, "thing", "things")} a reviewer asked for in ${facts.displayKey}. Go on without ${it}?`,
+          go: `Go on without ${it}`,
+          goes: `No reviewer asks for ${it} again.`,
+          body: words.blockedBody(points),
+          timeout: span(p.timeouts.question),
+        },
+        { title: "The builder can't do what a reviewer asked for", group: words.round(round) },
+      );
+      if (said.kind === "stop") {
+        return yield* stopWith(
+          said.unanswered === true
+            ? "no answer about what the builder can't do itself"
+            : "the owner stopped it over what the builder can't do itself",
+          `blocked/${round}`,
+        );
+      }
+      if (said.instruction !== undefined) instructions.push({ round, ...said.instruction });
+      settled.push({ round, points, instructed: said.instruction !== undefined });
+    });
+    /**
+     * The tests while a round's reviews run, for a person to follow. Nothing is decided from it: the
+     * round reads CI itself after each review. It looks until the tests end or the reviews do.
+     */
+    const watchTests = (name: string, round: number, head: string, over: Promise<void>) =>
+      step.try(
+        name,
+        {
+          returns: Schema.NullOr(Ci),
+          label: {
+            title: "The tests are running",
+            group: words.round(round),
+            together: words.reviewsTogether(
+              p.review_order === "turns" ? 1 : p.reviewers.length,
+              true,
+            ),
+            outcome: words.testsOutcome,
+            bookkeeping: { onceDone: (read) => words.testsOutcome(read) === undefined },
+          },
+        },
+        Effect.raceFirst(
+          Effect.as(
+            Effect.promise(() => over),
+            null,
+          ),
+          Effect.gen(function* () {
+            for (;;) {
+              yield* Effect.sleep(span(p.ci.poll));
+              const read = yield* Effect.option(github.ciOn(p.github, p.repo, number));
+              if (Option.isNone(read)) continue;
+              if (read.value.head !== head) return null;
+              if (read.value.state !== "pending") return read.value;
+            }
+          }),
+        ),
+      );
     for (let round = 1; ; round++) {
       if (round > budget) {
         asked = round;
@@ -1106,36 +1264,10 @@ export const ticket = workflow(
         }
         budget += p.rounds;
       }
-      const ci = yield* ciOf(`ci/${round}`, round);
-      if (ci.state === "closed") return yield* stop(`${pr} was closed`);
-      if (ci.state === "pending") {
-        return yield* stopWith(
-          ["CI didn't finish in time", ...(ci.waiting ?? [])].join(". "),
-          `ci/${round}`,
-        );
-      }
-      if (ci.state === "failing") {
-        last = `CI failed: ${ci.failing.join("; ")}`;
-        yield* sendBack(
-          `fix/${round}`,
-          { kind: "ci", failing: ci.failing, logs: ci.logs },
-          round,
-          ci.head,
-        );
-        pending = "fix";
-        continue;
-      }
-      if (ci.state === "conflict") {
-        // The poll read the PR before its checks: a push or retarget since isn't the builder's.
-        if ((yield* recheck(`recheck/${round}/ci`, round, ci.head)) === "moved") {
-          pending = "moved";
-          continue;
-        }
-        last = `${pr} conflicts with ${p.base}`;
-        yield* sendBack(`fix/${round}`, { kind: "conflict", base: p.base }, round, ci.head);
-        pending = "fix";
-        continue;
-      }
+      const looks = { last: 0 };
+      let ci = yield* ciOf(`ci/${round}`, round, looks, beside);
+      // Only GitHub's word that it doesn't conflict lets a review start while the tests run.
+      if (yield* endedByCi(ci, round, beside && ci.unsure !== true)) continue;
       const head = ci.head;
       if (returned.has(head)) {
         // The builder pushed nothing for it, and the head's own merge question is answered.
@@ -1168,6 +1300,7 @@ export const ticket = workflow(
         reviewer: Project["reviewers"][number],
         index: number,
       ) {
+        const running = ci.state === "pending";
         const who = reviewerWord.get(reviewer.name) ?? reviewer.name;
         const reviewed = yield* agent(`review/${round}/${reviewer.name}`, {
           role: "reviewer",
@@ -1187,6 +1320,9 @@ export const ticket = workflow(
               screens: p.pictures?.paths,
               seesImages: p.pictures?.seeing?.includes(reviewer.name),
               spec,
+              running: running ? { failing: ci.failing } : undefined,
+              late: beside ? p.late_round : undefined,
+              settled,
             },
             earlier,
             instructions,
@@ -1203,8 +1339,9 @@ export const ticket = workflow(
                     index,
                     (name) => reviewerWord.get(name) ?? name,
                   ),
+                  ...(running ? { together: words.reviewsTogether(1, true) } : {}),
                 }
-              : { together: words.reviewsTogether(p.reviewers.length) }),
+              : { together: words.reviewsTogether(p.reviewers.length, running) }),
             group: words.round(round),
             outcome: words.verdictOutcome(who, head),
           },
@@ -1219,80 +1356,119 @@ export const ticket = workflow(
         return { reviewer: reviewer.name, verdict: reviewed.value };
       });
       const verdicts: Array<{ reviewer: string; verdict: Verdict }> = [];
-      if (turns) {
-        for (const [index, reviewer] of p.reviewers.entries()) {
-          const review = yield* reviewing(reviewer, index);
-          verdicts.push(review);
-          // The builder gets it at once, and the next version starts with the first reviewer again.
-          if (!approves(head, review.verdict)) break;
-        }
-      } else {
-        verdicts.push(
-          ...(yield* Effect.forEach(p.reviewers, reviewing, { concurrency: "unbounded" })),
-        );
-      }
-      const now = yield* step(
-        `head/${round}`,
-        {
-          returns: Reviewed,
-          label: {
-            title: "Reading the pull request again",
-            group: words.round(round),
-            outcome: words.headOutcome(head),
-            bookkeeping: (read) => read.head === head,
+      let next: AfterReviews | undefined;
+      let sooner = false;
+      let stands = roundStands(head, ci, verdicts, p.reviewers.length);
+      // Ends at what the round came to. Every turn of it does what the last stored read says, so a
+      // replay takes the same steps whichever of the tests and the reviews ended first.
+      for (;;) {
+        if (stands === "review") {
+          const from = verdicts.length;
+          const asked = p.reviewers.slice(from, turns ? from + 1 : undefined);
+          const running = ci.state === "pending";
+          const over = Promise.withResolvers<void>();
+          // The tests first: the apps show the step that started last as the one at work.
+          const [tests, reviews] = yield* Effect.all(
+            [
+              running
+                ? watchTests(`ci/${round}/beside/${from + 1}`, round, head, over.promise)
+                : Effect.undefined,
+              Effect.tap(
+                Effect.forEach(asked, (reviewer, at) => reviewing(reviewer, from + at), {
+                  concurrency: "unbounded",
+                }),
+                () => Effect.sync(over.resolve),
+              ),
+            ],
+            { concurrency: "unbounded" },
+          );
+          verdicts.push(...reviews);
+          if (beside) {
+            const found = reviews.some(({ verdict }) => !approves(head, verdict));
+            const known =
+              !running || (tests?.outcome === "done" && tests.value?.state === "passing");
+            ci = yield* readCi(`ci/${round}/${++looks.last}`, round, known, found);
+          }
+        } else if (stands === "wait") {
+          ci = yield* ciOf(`ci/${round}`, round, looks);
+          // Still running after all its looks, which ends the run below.
+          if (ci.state === "pending" && ci.head === head) break;
+        } else break;
+        stands = roundStands(head, ci, verdicts, p.reviewers.length);
+        // Once no more reviews can come: also before a wait for the tests, which can take hours.
+        const asksNoMore =
+          stands !== "review" && (stands !== "wait" || verdicts.length === p.reviewers.length);
+        if (next !== undefined || !asksNoMore) continue;
+        const now = yield* step(
+          `head/${round}`,
+          {
+            returns: Reviewed,
+            label: {
+              title: "Reading the pull request again",
+              group: words.round(round),
+              outcome: words.headOutcome(head),
+              bookkeeping: (read) => read.head === head,
+            },
           },
-        },
-        Effect.map(github.readPull(p.github, p.repo, number), (pull) => ({
-          ...pull,
-          sooner: true as const,
-          tells: true as const,
-        })),
-      );
-      const next = afterReviews(head, now, verdicts);
-      if (next.kind === "closed") return yield* stop(`${pr} was closed`);
-      if (next.kind === "moved") {
+          Effect.map(github.readPull(p.github, p.repo, number), (pull) => ({
+            ...pull,
+            sooner: true as const,
+            tells: true as const,
+          })),
+        );
+        sooner = now.sooner === true;
+        next = afterReviews(head, now, verdicts);
+        if (next.kind === "closed") return yield* stop(`${pr} was closed`);
+        if (next.kind === "moved") {
+          stands = "moved";
+          break;
+        }
+        // Not for a round read before this was told, which a run begun then replays.
+        if (now.tells === true) {
+          yield* step(
+            `told/${round}`,
+            {
+              returns: Schema.Void,
+              label: {
+                title: "Telling the project's dispatcher what the reviews found",
+                group: words.round(round),
+                ...kept,
+              },
+            },
+            reviewsIn({
+              loop,
+              name,
+              projectId: issue.projectId,
+              run: { id: run.id, title: `${issue.displayKey} ${issue.title}` },
+              round,
+              head,
+              verdicts: verdicts.map(({ reviewer, verdict }) => ({
+                who: reviewerWord.get(reviewer) ?? reviewer,
+                verdict,
+              })),
+              unasked: p.reviewers
+                .slice(verdicts.length)
+                .map((reviewer) => reviewerWord.get(reviewer.name) ?? reviewer.name),
+            }),
+          );
+        }
+      }
+      if (stands === "moved") {
         pending = "moved";
         continue;
       }
-      // Not for a round read before this was told, which a run begun then replays.
-      if (now.tells === true) {
-        yield* step(
-          `told/${round}`,
-          {
-            returns: Schema.Void,
-            label: {
-              title: "Telling the project's dispatcher what the reviews found",
-              group: words.round(round),
-              ...kept,
-            },
-          },
-          reviewsIn({
-            loop,
-            name,
-            projectId: issue.projectId,
-            run: { id: run.id, title: `${issue.displayKey} ${issue.title}` },
-            round,
-            head,
-            verdicts: verdicts.map(({ reviewer, verdict }) => ({
-              who: reviewerWord.get(reviewer) ?? reviewer,
-              verdict,
-            })),
-            unasked: p.reviewers
-              .slice(verdicts.length)
-              .map((reviewer) => reviewerWord.get(reviewer.name) ?? reviewer.name),
-          }),
-        );
-      }
-      if (next.kind === "changes") {
+      if (next?.kind === "changes") {
         // Only rounds that asked for changes count: an approval the run went on past isn't one.
         tally.push({ round, points: next.findings.length });
-        last = next.findings
-          .map(
+        const checks = ci.failing.length === 0 ? undefined : { failing: ci.failing, logs: ci.logs };
+        last = [
+          ...next.findings.map(
             (finding) =>
               `${reviewerWord.get(finding.reviewer) ?? finding.reviewer}: ${finding.summary}`,
-          )
-          .join("\n");
-        if (now.sooner === true && asksSooner(round, tally, asked)) {
+          ),
+          ...(checks === undefined ? [] : [`CI failed: ${checks.failing.join("; ")}`]),
+        ].join("\n");
+        if (sooner && asksSooner(round, tally, asked)) {
           asked = round;
           const said = yield* cards.stuck(
             `unsettled/${round}`,
@@ -1317,15 +1493,11 @@ export const ticket = workflow(
             instructions.push({ round, ...said.instruction });
           }
         }
-        const fixed = yield* sendBack(
-          `fix/${round}`,
-          { kind: "review", findings: next.findings },
-          round,
-          head,
-        );
-        earlier.push({ round, findings: next.findings, answers: fixed.answers });
-        // A builder that pushed nothing leaves the head the round just reviewed.
-        pending = fixed.head === head ? undefined : "fix";
+        yield* sendBackFindings(round, head, next.findings, checks);
+        continue;
+      }
+      if (stands !== "passed") {
+        yield* endedByCi(ci, round);
         continue;
       }
       // Points an approval named don't hold the merge: they go to the PR's Known limits.
@@ -1374,15 +1546,17 @@ export const ticket = workflow(
           last = proven.findings
             .map((finding) => `${finding.reviewer}: ${finding.summary}`)
             .join("\n");
-          const fixed = yield* sendBack(
-            `fix/${round}`,
-            { kind: "review", findings: proven.findings },
-            round,
-            head,
-          );
-          earlier.push({ round, findings: proven.findings, answers: fixed.answers });
-          pending = fixed.head === head ? undefined : "fix";
+          yield* sendBackFindings(round, head, proven.findings);
           continue;
+        }
+        // A proof takes hours, in which a check can have run again.
+        if (beside) {
+          ci = yield* readCi(`ci/${round}/${++looks.last}`, round, true);
+          if (ci.state === "pending") ci = yield* ciOf(`ci/${round}`, round, looks);
+          stands = roundStands(head, ci, verdicts, p.reviewers.length);
+          if (stands === "moved") pending = "moved";
+          else if (stands !== "passed") yield* endedByCi(ci, round);
+          if (stands !== "passed") continue;
         }
       }
       const held = yield* screensSeen(round, head);

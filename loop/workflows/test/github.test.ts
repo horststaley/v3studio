@@ -101,6 +101,26 @@ describe("the logs of failed checks", () => {
   );
 });
 
+describe("ciOn while checks run", () => {
+  it.live("gives the logs of what failed so far only where they are asked for", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      const app = { slug: "github-actions" };
+      github.state.checks.set(HEAD, [
+        { id: 11, name: "Lint", status: "completed", conclusion: "failure", app },
+        { id: 12, name: "Test", status: "in_progress", conclusion: null, app },
+      ]);
+      github.state.logs.set(11, "a.ts is not formatted\n");
+      const read = yield* ciOn(github.config, REPO, 7);
+      expect(read).toEqual({ head: HEAD, state: "pending", failing: ["Lint: failure"] });
+      expect(yield* ciOn(github.config, REPO, 7, true)).toEqual({
+        ...read,
+        logs: [{ name: "Lint", end: expect.stringContaining("not formatted"), cut: false }],
+      });
+    }),
+  );
+});
+
 describe("pullsFrom", () => {
   it.live(
     "gives the PRs from the repo's own branch, however the settings spell it, and no fork's",
@@ -159,8 +179,9 @@ describe("ciOn", () => {
       const github = yield* gated();
       github.state.pulls.get(7)!.conflicted = true;
       github.state.unknown.set(7, 1);
-      expect((yield* ciOn(github.config, REPO, 7)).state).toBe("pending");
-      expect((yield* ciOn(github.config, REPO, 7)).state).toBe("conflict");
+      expect(yield* ciOn(github.config, REPO, 7)).toMatchObject({ state: "pending", unsure: true });
+      const known = yield* ciOn(github.config, REPO, 7);
+      expect([known.state, known.unsure]).toEqual(["conflict", undefined]);
     }),
   );
 
