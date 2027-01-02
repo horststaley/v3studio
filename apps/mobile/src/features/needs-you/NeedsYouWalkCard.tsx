@@ -18,8 +18,8 @@ import { needsYou, needsYouBegunAtom, needsYouWalkAtom } from "../../state/needs
 import { NeedsYouCard, useNeedsYouTitle } from "./NeedsYouCard";
 
 /** Whether `opening` has stood for as long as a card that opened by itself takes no press. */
-function useStood(opening: string | null) {
-  const [stood, setStood] = useState<string | null>(null);
+function useStood(opening: number | null) {
+  const [stood, setStood] = useState<number | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer, started as the card opens
   useEffect(() => {
     if (opening === null) return;
@@ -34,7 +34,7 @@ export function useNeedsYouWalkCard(walk: NeedsYouWalk | null) {
   const gt = useGT();
   const items = useAtomValue(needsYou.itemsAtom);
   const key = needsYouOpenKey(walk);
-  const stood = useStood(walk === null || key === undefined ? null : `${walk.at} ${key}`);
+  const stood = useStood(walk === null || key === undefined ? null : walk.opening);
   if (walk === null || key === undefined) return null;
   const { place, total } = needsYouPlace(walk);
   return {

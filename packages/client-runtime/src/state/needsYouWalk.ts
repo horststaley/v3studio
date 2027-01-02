@@ -16,6 +16,8 @@ export interface NeedsYouWalk {
   readonly first: number;
   /** The open card in `cards`; past its end once there is no next one. */
   readonly at: number;
+  /** Counts the cards opened, over all walks: a thread that asks again is another opening of its card. */
+  readonly opening: number;
   /** It opened without the person picking it. */
   readonly byItself: boolean;
   /** Its answer has been started, so nothing but the person moves on from it. */
@@ -64,6 +66,7 @@ export function needsYouWalkFrom(
     waited: keys.length,
     first,
     at: 0,
+    opening: (before?.opening ?? 0) + 1,
     byItself,
     started: false,
     passed: null,
@@ -104,6 +107,7 @@ function nextCard(
   return {
     ...walk,
     at: next === -1 ? walk.cards.length : next,
+    opening: walk.opening + 1,
     byItself: true,
     started: false,
     passed,

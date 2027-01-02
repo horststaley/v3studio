@@ -105,7 +105,7 @@ export function NeedsYouScreen() {
   const listOnTop = tabShown && homeOnTop;
   const underWay = needsYouUnderWay(walk);
   const [wentOn, setGoesOn] = useState(false);
-  const goesOn = goesOnFromBeside(wentOn, { wide, listOnTop, cardPageOpen, underWay });
+  const goesOn = goesOnFromBeside(wentOn, { wide, cardPageOpen, underWay });
   if (goesOn !== wentOn) setGoesOn(goesOn);
   const layoutSettled = useLayoutSettled();
   // The walk can have gone on to another card since the phone began to fold.

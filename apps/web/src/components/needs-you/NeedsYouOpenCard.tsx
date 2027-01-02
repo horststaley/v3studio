@@ -37,12 +37,10 @@ function useSkipKey(skip: (() => void) | null) {
 const FLOATING =
   '[data-open][data-slot$="popup"]:not([data-slot="toast-popup"], [data-slot="tooltip-popup"]), [data-context-menu="true"]';
 
-const openingOf = (walk: NeedsYouWalk) => `${walk.at} ${needsYouOpenKey(walk)}`;
-
 /** Whether the walk's open card has stood for as long as one that opened by itself takes no press. */
 export function useNeedsYouStood(walk: NeedsYouWalk | null): boolean {
-  const opening = walk === null ? null : openingOf(walk);
-  const [stoodAs, setStoodAs] = useState<string | null>(null);
+  const opening = walk === null ? null : walk.opening;
+  const [stoodAs, setStoodAs] = useState<number | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer, started as the card opens
   useEffect(() => {
     if (opening === null) return;

@@ -221,6 +221,18 @@ describe("going from one waiting card to the next", () => {
     expect([app.opened(), app.place()]).toEqual(["rain", "3 of 3"]);
   });
 
+  it("counts every opening, also of the same card in the next walk", () => {
+    const app = walking(rain);
+    app.open(rain);
+    const before = app.walk();
+    app.answer(rain);
+    app.list(item("rain", 9));
+    app.open(rain);
+    const now = app.walk();
+    expect([now.at, app.opened()]).toEqual([before.at, "rain"]);
+    expect(now.opening).toBeGreaterThan(before.opening);
+  });
+
   it("keeps its place while no page shows it, as when a phone folds in the middle", () => {
     const app = walking(rain, beds, frost);
     app.open(rain);
