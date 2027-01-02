@@ -855,7 +855,7 @@ PY
         "ssh-connect: git.example.com: Forbidden",
         "stricthostkeychecking true\n",
         "updatehostkeys false\n",
-        "identityfile /home/box/.ssh/sites/git.example.com\n",
+        "identityfile /home/box/.ssh/sites/%h\n",
         "userknownhostsfile /home/box/.ssh/known_hosts\n",
         "0 644\n0 755\n0 755\n",
     ] {
