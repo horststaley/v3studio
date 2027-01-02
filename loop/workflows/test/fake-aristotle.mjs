@@ -497,6 +497,7 @@ if (command === "show" && args[1] === "--json" && args[2] === "--") {
   }
   state.lookups = (state.lookups ?? 0) + 1;
   write(state);
+  if (state.limitedLookups?.includes(state.lookups)) process.exit(6);
   const named = state.projects.filter((each) => each.name === args[3] && each.archived !== true);
   if (named.length > 1) {
     process.stderr.write(`'${args[3]}' matches ${named.length} projects.\n`);

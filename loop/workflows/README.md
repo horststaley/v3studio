@@ -313,13 +313,14 @@ one at a time for a project and the oldest first, which is the night's page unde
   long that takes. One that Aristotle paused, as without credits, counts as ended: if you resume it, nothing here stops
   it or reads it again.
 - **V3 Studio stops a night's run 3 hours after it began** (`HOURS_MOST` in `lib/night.ts`), as a limit on
-  what it costs. The time that it waits for its turn on Aristotle doesn't count. It cancels by the run's own
-  id, and only where the project has the exact name this night's job gives it and the run is the one that the
-  project was made for. The night's page shows each try as a step. GitHub's job stops none for its time, and V3 Studio looks at a night only once its job has ended, so
-  a job that waits longer than that delays the stop. If V3 Studio is down at that hour, it stops the run
-  once it is up again. If Aristotle refuses, it tries again every quarter of an hour for about a day, with
-  that in the run's title, and then ends the night as incomplete and says that its run may still use
-  credits.
+  what it costs. That is from when Aristotle says that it began, so the time it waited for its turn doesn't
+  count. Where Aristotle doesn't say, as for an account with conversations, it is from when the run was
+  made. It cancels by the run's own id, and only where the project has the exact name this night's job gives
+  it and the run is the one that the project was made for. The night's page shows each try as a step.
+  GitHub's job stops none for its time, and V3 Studio looks at a night only once its job has ended, so a job
+  that waits longer than that delays the stop. If V3 Studio is down at that hour, it stops the run once it
+  is up again. If Aristotle refuses, it tries again every quarter of an hour for about a day, with that in
+  the run's title, and then ends the night as incomplete and says that its run may still use credits.
 - **A fault** goes to the project's dispatcher with a number, once for the same words at the same function,
   and is kept until the dispatcher settles it: as a ticket, as turned down by you, or as no fault. Later
   nights skip code that one has reviewed, so one that isn't settled is told again every three days, also

@@ -897,6 +897,8 @@ const studio = async () => {
     projects: Array<object>;
     lookups?: number;
     lookupLimited?: boolean;
+    /** Only these lookups are limited, counted from 1. */
+    limitedLookups?: ReadonlyArray<number>;
     lookupBlocked?: boolean;
     refusesCancels?: number;
     calls: ReadonlyArray<ReadonlyArray<string>>;
@@ -1182,6 +1184,24 @@ describe("reading Aristotle's nights", () => {
               // The job ran out of time, and its cancel took a while. Without an answer it reads twice.
               yield* s.night(1, { how: 8, found: PUSH, ended: "CANCELED", works: 2, old: true });
               expect((yield* s.w.nights)[0]?.detail).toMatch(/^1 new possible fault\./);
+            }),
+          );
+        }),
+      )
+      .finally(s.close);
+  });
+
+  it("gives up on one only after several looks in a row without an answer", async () => {
+    const s = await studio();
+    await s.w
+      .run(
+        Effect.gen(function* () {
+          yield* begun(s);
+          yield* s.w.serve(
+            Effect.gen(function* () {
+              s.change((state) => void (state.limitedLookups = [1, 3]));
+              yield* s.night(1, { how: "left", found: PUSH, works: 2 });
+              expect(ends(yield* s.w.nights)[0]).toMatch(/^completed: 1 new fault\b/);
             }),
           );
         }),

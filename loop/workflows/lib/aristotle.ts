@@ -1225,7 +1225,7 @@ export const endedNamed = (config: AristotleConfig, name: string) =>
     };
   });
 
-/** When a task began to work, or else was made, in epoch milliseconds. */
+/** When a task began to work, or else was made, in epoch milliseconds. A conversation's shows no wait for its turn. */
 const beganAt = (task: unknown) => {
   const at = Date.parse(text(field(task, "started_at")) || text(field(task, "created_at")));
   return Number.isNaN(at) ? undefined : at;
