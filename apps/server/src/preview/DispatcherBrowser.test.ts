@@ -483,6 +483,10 @@ it.live("holds what an open page does: its popups, files and requests", () =>
       yield* garden("click", { locator: "text=open popup" }, shop.tabId);
       const docs = yield* popupOf(events);
       yield* garden("waitFor", { text: "docs.example.com" }, docs);
+      yield* garden("click", { locator: "text=leave" }, shop.tabId);
+      expect(yield* garden<PreviewAutomationSnapshot>("snapshot", {}, shop.tabId)).toMatchObject({
+        loadError: { description: expect.stringContaining("hasn't opened closed.example.com") },
+      });
       // The page's own requests don't get past the proxy either, whatever they are.
       yield* garden(
         "navigate",
@@ -600,7 +604,7 @@ it.live(
 it.live("types a stored login into a held tab, and never into one the owner opened before", () =>
   live(
     Effect.gen(function* () {
-      const { act, browser, garden, manager } = yield* bench();
+      const { act, allowed, browser, garden, later, manager } = yield* bench();
       const opened = yield* garden("open", { url: "https://shop.example.com/sign-in" });
       const at = {
         threadId: "garden-dispatcher",
@@ -633,6 +637,20 @@ it.live("types a stored login into a held tab, and never into one the owner open
       }
       const { sessions } = yield* manager.list({ threadId: ThreadId.make("garden-dispatcher") });
       expect(JSON.stringify(sessions)).not.toContain("Winter-Kettle");
+
+      // A Yes from before the owner closed the site types nothing there any more.
+      const was = allowed.get(GARDEN)!;
+      allowed.set(GARDEN, sites({ refused: ["shop.example.com"] }));
+      later.ms += 5_000;
+      const refused = { message: expect.stringContaining("said no to shop.example.com") };
+      expect(yield* browser.loginPage(at).pipe(Effect.flip)).toMatchObject(refused);
+      expect(
+        yield* browser
+          .fillStoredLogin(at, "https://shop.example.com", { username: "gardener", password: "x" })
+          .pipe(Effect.flip),
+      ).toMatchObject(refused);
+      allowed.set(GARDEN, was);
+      later.ms += 5_000;
 
       // A tab without the hold is the owner's: the dispatcher neither uses it nor signs in there.
       const chat = act(scopeOf("garden-chat", "dispatcher"));

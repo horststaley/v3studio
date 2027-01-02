@@ -2,11 +2,11 @@
   {
     "name": "browser-in-chat",
     "press": ["control:Chats", "Which Node.js to use"],
-    "shows": "control:Open browser"
+    "shows": "control:View browser"
   },
   {
     "name": "browser-open",
-    "press": ["control:Chats", "Which Node.js to use", "control:Open browser"],
+    "press": ["control:Chats", "Which Node.js to use", "control:View browser"],
     "shows": "control:Take control"
   }
 ]

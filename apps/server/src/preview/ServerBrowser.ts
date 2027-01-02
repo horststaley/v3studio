@@ -4896,6 +4896,11 @@ const make = Effect.gen(function* () {
     }
     return tab;
   };
+  /** Refuses a login in a page that the owner has closed to the dispatcher since it opened. */
+  const assertHeldLoginPage = (tab: ServerTab) =>
+    assertHeldPage(tab).catch((cause: unknown) => {
+      throw new LoginPageRefused({ message: ServerBrowserPage.toOperationError(cause).message });
+    });
   const inLoginTab = <A>({ threadId, tabId }: AgentTab, run: (tab: ServerTab) => Promise<A>) =>
     findTab(threadId, tabId).pipe(
       Effect.mapError(
@@ -4940,6 +4945,7 @@ const make = Effect.gen(function* () {
     ),
     loginPage: Effect.fn("ServerBrowser.loginPage")((at) =>
       inLoginTab(at, async (tab) => {
+        await assertHeldLoginPage(tab);
         const site = await LoginFill.readLoginSite(loginTab(tab, at).cdp);
         if (site.outcome === "failed" || site.origin === null) {
           throw new LoginPageRefused({ message: "This tab shows no web page to sign in on." });
@@ -4951,6 +4957,7 @@ const make = Effect.gen(function* () {
       inLoginTab(at, (tab) =>
         // Looked at again in its turn: a person may take the tab over while this waits for it.
         loginTab(tab, at).control.agent(at.agentSessionId, async () => {
+          await assertHeldLoginPage(tab);
           loginTab(tab, at);
           if (tab.storedLogins.busy) {
             throw new LoginPageRefused({
