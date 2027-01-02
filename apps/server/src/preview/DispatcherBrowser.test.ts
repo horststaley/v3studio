@@ -127,6 +127,7 @@ const answer = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResp
            <a href="https://closed.example.com/">leave</a>
            <button onclick="window.open('https://closed.example.com/popup')">closed popup</button>
            <button onclick="window.open('https://docs.example.com/')">open popup</button>
+           <button onclick="window.open('').document.write('<p>written here</p>')">own popup</button>
            <button onclick="setTimeout(ask)">ask first</button>
            <a id="late" download="late.txt" href="data:text/plain,late"></a>
            <script>
@@ -586,6 +587,11 @@ it.live(
           }),
         );
 
+        const events = yield* manager.subscribeEvents;
+        yield* garden("click", { locator: "text=own popup" }, opened.tabId);
+        const written = yield* popupOf(events);
+        yield* garden("waitFor", { text: "written here" }, written);
+
         yield* garden("click", { locator: "text=ask first" }, opened.tabId);
         yield* garden("status", {}, opened.tabId).pipe(
           Effect.repeat({
@@ -611,6 +617,10 @@ it.live(
           title: null,
         });
         expect(yield* garden("snapshot", {}, opened.tabId).pipe(Effect.flip)).toMatchObject({
+          message: expect.stringContaining("The owner said no to shop.example.com"),
+        });
+        // Nor what the page wrote, or still writes, into a popup without an address.
+        expect(yield* garden("snapshot", {}, written).pipe(Effect.flip)).toMatchObject({
           message: expect.stringContaining("The owner said no to shop.example.com"),
         });
         // Nor does it hear, once it has left, what the page did after that.
@@ -702,6 +712,8 @@ it.live("types a stored login into a held tab, and never into one the owner open
       expect(
         yield* browser.loginPage({ ...at, threadId: "garden-chat", tabId }).pipe(Effect.flip),
       ).toMatchObject({ message: expect.stringContaining("before the thread was") });
+      expect(yield* browser.threadTabs("garden-chat", true)).toEqual([]);
+      expect(yield* browser.threadTabs("garden-chat", false)).toMatchObject([{ tabId }]);
     }),
   ),
 );

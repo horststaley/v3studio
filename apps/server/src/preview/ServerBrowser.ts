@@ -362,9 +362,10 @@ export class ServerBrowser extends Context.Service<
 
     readonly profileReporter: Effect.Effect<ProfileReporter, never, Scope.Scope>;
 
-    /** A thread's open tabs, for its agent to name one to sign in on. */
+    /** A thread's open tabs, for its agent to name one to sign in on: a dispatcher's own only. */
     readonly threadTabs: (
       threadId: string,
+      dispatcher: boolean,
     ) => Effect.Effect<ReadonlyArray<{ readonly tabId: string; readonly url: string }>>;
     /** The origin of a page a stored login could be typed into now. */
     readonly loginPage: (tab: AgentTab) => Effect.Effect<string, LoginPageRefused>;
@@ -476,6 +477,8 @@ interface PendingDialog {
 interface HeldTab extends DispatcherBrowser.DispatcherHold {
   /** The tab's own frame, as the browser names it for each document it asks about. */
   readonly frameId: string;
+  /** Each site shown in the tab, its opener or its popups: pages that can write into one another. */
+  readonly shownSites: Set<string>;
 }
 
 interface ServerTab {
@@ -739,7 +742,7 @@ const make = Effect.gen(function* () {
     {
       readonly page: Page;
       readonly openerTabId: string;
-      readonly held: boolean;
+      readonly shownSites: Set<string> | undefined;
       readonly desktopMissed: boolean;
       readonly storedLogins: StoredLoginPages;
     }
@@ -1388,7 +1391,7 @@ const make = Effect.gen(function* () {
     const adopted = adoptedPages.get(tabKey(snapshot.threadId, snapshot.tabId));
     adoptedPages.delete(tabKey(snapshot.threadId, snapshot.tabId));
     const hold = await runPromise(dispatcherBrowser.holdOf(ThreadId.make(snapshot.threadId)));
-    if (adopted && adopted.held !== (hold !== null))
+    if (adopted && (adopted.shownSites !== undefined) !== (hold !== null))
       throw new Error("The popup's tab and its opener are not held alike.");
     const desktop =
       adopted === undefined && hold === null && (await desktopRenders(snapshot))
@@ -1463,6 +1466,7 @@ const make = Effect.gen(function* () {
       hold: hold && {
         ...hold,
         frameId: (await cdp.send("Page.getFrameTree")).frameTree.frame.id,
+        shownSites: adopted?.shownSites ?? new Set(),
       },
       desktop: desktop === null ? null : { close: desktop.close },
       desktopMissed:
@@ -1661,7 +1665,12 @@ const make = Effect.gen(function* () {
       tab.storedLogins.loaded(tab, frame.loaderId);
       for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
     });
+    const noteSite = (frame: Frame) => {
+      const url = URL.parse(frame.url());
+      if (url?.protocol === "https:") tab.hold?.shownSites.add(url.origin);
+    };
     page.on("framenavigated", (frame) => {
+      noteSite(frame);
       const open = tab.fileChooser;
       if (open) {
         void isFileChooserCurrent(open.chooser).then((current) => {
@@ -1673,7 +1682,12 @@ const make = Effect.gen(function* () {
       if (!desktop) void recordFrameCopies(tab, frame);
     });
     // An adopted popup's frames may have loaded before the tab listened.
-    if (adopted) for (const frame of page.frames()) void recordFrameCopies(tab, frame);
+    if (adopted) {
+      for (const frame of page.frames()) {
+        noteSite(frame);
+        void recordFrameCopies(tab, frame);
+      }
+    }
     /** Keeps what a page does for the agent, unless it has been closed to the dispatcher since. */
     const record = <A>(entries: Array<A>, entry: A) => {
       if (tab.hold === null) return pushBounded(entries, entry);
@@ -2163,7 +2177,7 @@ const make = Effect.gen(function* () {
           adoptedPages.set(tabKey(snapshot.threadId, snapshot.tabId), {
             page: popup,
             openerTabId: opener.tabId,
-            held: opener.hold !== null,
+            shownSites: opener.hold?.shownSites,
             desktopMissed: opener.desktopMissed,
             storedLogins: opener.storedLogins,
           }),
@@ -2578,6 +2592,13 @@ const make = Effect.gen(function* () {
     for (const frame of tab.page.frames()) {
       const refusal = await tab.hold.refusalOf(frame.url() || "about:blank");
       if (refusal) return refusal;
+    }
+    // A page without an address of its own shows what another page wrote into it.
+    if (/^(?:about:|data:|$)/.test(tab.page.url())) {
+      for (const site of tab.hold.shownSites) {
+        const refusal = await tab.hold.refusalOf(site);
+        if (refusal) return refusal;
+      }
     }
     return null;
   };
@@ -4951,10 +4972,15 @@ const make = Effect.gen(function* () {
     profileReporter,
     openDownload,
     answerFileChooser,
-    threadTabs: Effect.fn("ServerBrowser.threadTabs")((threadId) =>
+    threadTabs: Effect.fn("ServerBrowser.threadTabs")((threadId, dispatcher) =>
       Effect.sync(() =>
         [...tabs.values()]
-          .filter((tab) => tab.threadId === threadId && tab.desktop === null)
+          .filter(
+            (tab) =>
+              tab.threadId === threadId &&
+              tab.desktop === null &&
+              (!dispatcher || tab.hold !== null),
+          )
           .map((tab) => ({
             tabId: tab.tabId,
             url: shownUrl(tab, tab.page.url()),

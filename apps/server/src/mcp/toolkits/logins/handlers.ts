@@ -512,12 +512,15 @@ const useLogin = Effect.fn("logins.use")(function* (input: {
 });
 
 const list = Effect.gen(function* () {
-  const { caller } = yield* readCaller();
+  const { caller, scope } = yield* readCaller();
   if (caller === undefined) return yield* unavailable();
   const { store, logins } = yield* (yield* LoginStore.LoginStore).list.pipe(
     Effect.mapError(refused),
   );
-  const tabs = yield* (yield* ServerBrowser.ServerBrowser).threadTabs(caller.id);
+  const tabs = yield* (yield* ServerBrowser.ServerBrowser).threadTabs(
+    caller.id,
+    scope.thread?.workflowRole === "dispatcher",
+  );
   return {
     logins: logins.map(({ id, name, sites, userName, hasCode }) => ({
       login: id,

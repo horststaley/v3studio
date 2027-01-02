@@ -2880,6 +2880,16 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     change: [serverProbe(line)],
   })),
   {
+    what: "a dispatcher's browser asking the owner's settings for each host",
+    change: [
+      edit(
+        "apps/server/src/preview/DispatcherBrowser.ts",
+        "options.startProxy(async (host) =>",
+        "options.startProxy(async (host) => true ||",
+      ),
+    ],
+  },
+  {
     what: "the preview browser's download gated on its setting, off when unreadable",
     change: [
       edit(

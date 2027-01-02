@@ -2328,6 +2328,14 @@ export const GUARDS: ReadonlyArray<Guard> = [
       /\bremoteContent\s*(?:[:=]|(?:\?\?|\|\|)=)\s*true\b|(?<!export const publicProxy = makePublicProxy\(\{ )\ballowRemote\s*(?:[:=]|(?:\?\?|\|\|)=)\s*true\b(?!, allows \}\))|\byield\* publicProxy\b/,
     code: true,
   },
+  {
+    kind: "present",
+    audit: "C9",
+    what: "a dispatcher's browser asking the owner's settings for each host",
+    in: /^apps\/server\/src\//,
+    pattern:
+      /\bconst proxy = await options\.startProxy\(async \(host\) =>\s*mayLoadFrom\(await options\.sites\(\), options\.studio, host\),?\s*\);/,
+  },
   ...offByDefault("C9", "allowHeadlessBrowserDownload", "the headless browser downloading unasked"),
   {
     kind: "present",
