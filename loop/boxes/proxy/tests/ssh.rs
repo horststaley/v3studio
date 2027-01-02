@@ -278,7 +278,7 @@ fn a_site_that_isn_t_open_says_why_and_one_taken_back_is_cut_off() {
     assert!(
         said(&out).contains(
             "ssh-connect: other.example.com: the owner hasn't allowed other.example.com over SSH: \
-             ask with t3_dispatch, action `site`, with `ssh` true"
+             unless they said no to it, ask with t3_dispatch, action `site`, with `ssh` true"
         ),
         "{}",
         said(&out)

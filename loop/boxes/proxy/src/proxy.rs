@@ -491,11 +491,12 @@ impl Proxy {
         let refusal = || match standing() {
             Standing::Allowed => None,
             Standing::Refused => Some((403, format!("the owner said no to {host}"))),
+            // V3 Studio leaves a site refused over SSH alone out of the list, and doesn't say so.
             Standing::NotAsked if over_ssh => Some((
                 403,
                 format!(
-                    "the owner hasn't allowed {host} over SSH: ask with t3_dispatch, action \
-                     `site`, with `ssh` true"
+                    "the owner hasn't allowed {host} over SSH: unless they said no to it, ask \
+                     with t3_dispatch, action `site`, with `ssh` true"
                 ),
             )),
             Standing::Older => Some((

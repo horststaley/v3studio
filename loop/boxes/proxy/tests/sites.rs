@@ -411,8 +411,8 @@ fn only_a_yes_over_ssh_opens_port_22_and_it_opens_that_alone() {
     for (target, says) in [
         (
             "web.example.com:22",
-            "the owner hasn't allowed web.example.com over SSH: ask with t3_dispatch, action \
-             `site`, with `ssh` true",
+            "the owner hasn't allowed web.example.com over SSH: unless they said no to it, \
+             ask with t3_dispatch, action `site`, with `ssh` true",
         ),
         (
             "git.example.com:443",
@@ -453,7 +453,10 @@ fn only_a_yes_over_ssh_opens_port_22_and_it_opens_that_alone() {
 
     // All sites is never SSH, and lists older than SSH sites open https as ever.
     let all = dispatcher(lists(true, &[], &[]));
-    assert!(all.answer("git.example.com:22").contains("over SSH: ask"));
+    assert!(
+        all.answer("git.example.com:22")
+            .contains("over SSH: unless they said no")
+    );
     assert!(all.untouched());
     let older = dispatcher(Lists {
         ssh: None,
