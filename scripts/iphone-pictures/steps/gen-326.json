@@ -10,6 +10,12 @@
     "shows": "Made on this device."
   },
   {
+    "name": "ask-login-sign-on",
+    "press": ["control:Settings", "control:Sharing & access", "control:Sign with this phone"],
+    "shows": "This phone's code",
+    "on": ["duo-folded", "pro-upright"]
+  },
+  {
     "name": "ask-login-once",
     "press": ["control:Needs you", "Order the tulip bulbs"],
     "shows": "control:Save, and let it sign in once",
