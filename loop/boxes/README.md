@@ -233,11 +233,12 @@ The owner opens a site over SSH apart from https, each by its whole name: the li
 opens port 22, and it opens nothing else: no `allowed` entry and not "all sites" includes SSH. A
 refused entry closes both. The tunnel has the same checks, log lines and end as one to port 443.
 
-- **In the box:** the dispatcher image's `/etc/ssh/ssh_config` sends every `ssh` through the proxy
+- **In the box:** the dispatcher image's `ssh_config` sends every `ssh` through the proxy
   (`ssh-connect`, a `ProxyCommand` that asks for the tunnel and hands `ssh` the connection).
   `/usr/bin/ssh`, which git, scp and sftp run too, is a line that has OpenSSH read that file alone,
   whatever a `.ssh/config` in the checkout or the home says, and `GIT_SSH_COMMAND` names it, whatever
-  a repository's `core.sshCommand` says. OpenSSH itself is as Ubuntu has it.
+  a repository's `core.sshCommand` says. OpenSSH itself is as Ubuntu has it, its `ssh` diverted to
+  `/usr/bin/ssh.openssh`, where a project's own image file may upgrade it.
 - **Its keys:** the dispatcher makes one for each site, `~/.ssh/sites/<site>`, and `ssh` offers a site
   that one alone. They are in its home (see "The dispatcher's home"), which no other project's box,
   and no builder's or reviewer's, has mounted. No passwords: public keys alone.

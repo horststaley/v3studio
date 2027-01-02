@@ -851,7 +851,8 @@ PY
              git ls-remote aur@git.example.com:r.git
              ssh aur@git.example.com true; scp .ssh/config aur@git.example.com:
              ssh -G git.example.com; rm ~/.ssh/config
-             stat -c '%u %a' /etc/ssh/ssh_config /usr/bin/ssh /usr/local/libexec/loop-box/ssh*",
+             dpkg-divert --truename /usr/bin/ssh
+             stat -c '%u %a %n' /usr/bin/ssh /usr/local/libexec/loop-box/ssh*",
         ],
     );
     let said = text(&out);
@@ -861,7 +862,11 @@ PY
         "updatehostkeys false\n",
         "identityfile /home/box/.ssh/sites/%h\n",
         "userknownhostsfile /home/box/.ssh/known_hosts\n",
-        "0 644\n0 755\n0 755\n0 755\n0 755\n",
+        "/usr/bin/ssh.openssh\n",
+        "0 755 /usr/bin/ssh\n",
+        "0 755 /usr/local/libexec/loop-box/ssh-connect\n",
+        "0 755 /usr/local/libexec/loop-box/ssh-host-key\n",
+        "0 644 /usr/local/libexec/loop-box/ssh_config\n",
     ] {
         assert!(said.contains(part), "{part}: {said}");
     }

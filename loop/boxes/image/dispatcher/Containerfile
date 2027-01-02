@@ -31,13 +31,13 @@ RUN set -eu; unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy; \
       python3 python3-pip python3-venv openssh-client; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/* /etc/claude-code/.claude/skills/box-builder; \
-    mkdir -p /usr/local/libexec/loop-box; \
-    mv /usr/bin/ssh /usr/local/libexec/loop-box/ssh; \
+    dpkg-divert --local --rename --divert /usr/bin/ssh.openssh --add /usr/bin/ssh; \
     echo dispatcher > /etc/loop-box-role
-# ssh and git over it: through the proxy, to the sites the owner opened over SSH.
+# ssh and git over it: through the proxy, to the sites the owner opened over SSH. OpenSSH's own ssh
+# is diverted, so a project's image that installs it anew leaves the one here.
 COPY --chown=root:root --chmod=0755 image/dispatcher/ssh-connect image/dispatcher/ssh-host-key /usr/local/libexec/loop-box/
 COPY --chown=root:root --chmod=0755 image/dispatcher/ssh /usr/bin/ssh
-COPY --chown=root:root --chmod=0644 image/dispatcher/ssh_config /etc/ssh/ssh_config
+COPY --chown=root:root --chmod=0644 image/dispatcher/ssh_config /usr/local/libexec/loop-box/
 COPY --chown=root:root --chmod=0644 image/roles/dispatcher/managed-settings.json /etc/claude-code/managed-settings.json
 COPY --chown=root:root --chmod=0644 image/roles/dispatcher/CLAUDE.md /etc/claude-code/CLAUDE.md
 
