@@ -1,13 +1,21 @@
 [
   {
-    "name": "chat-read-up",
-    "press": ["control:Chats", "Make boot logs oddly beautiful"],
-    "shows": "control:Show full message"
+    "name": "title-hides",
+    "press": [
+      "control:Chats",
+      "Put the command center in your pocket",
+      "Make boot logs oddly beautiful",
+      "control:Show full message"
+    ],
+    "shows": "control:Scroll to end",
+    "gone": "control:Maximize content",
+    "on": ["duo-open"]
   },
   {
     "name": "title-in-next",
     "press": [
       "control:Chats",
+      "Put the command center in your pocket",
       "Make boot logs oddly beautiful",
       "control:Show full message",
       "Make remote coding feel local"
@@ -19,6 +27,7 @@
     "name": "title-in-one-after",
     "press": [
       "control:Chats",
+      "Put the command center in your pocket",
       "Make boot logs oddly beautiful",
       "control:Show full message",
       "Make remote coding feel local",
@@ -29,13 +38,25 @@
   },
   {
     "name": "title-back-down",
-    "press": ["control:Chats", "Make boot logs oddly beautiful", "control:Show full message"],
+    "press": [
+      "control:Chats",
+      "Put the command center in your pocket",
+      "Make boot logs oddly beautiful",
+      "control:Show full message"
+    ],
     "shows": "control:Maximize content",
     "on": ["duo-open"]
   },
   {
     "name": "question-read-up",
     "press": ["control:Chats", "Sort the open orders"],
-    "shows": "Here is every open order"
+    "shows": "Here is every open order",
+    "on": ["duo-folded", "duo-open-turned", "pro-upright"]
+  },
+  {
+    "name": "question-read-wide",
+    "press": ["control:Chats", "Garden dispatcher"],
+    "shows": "Keep an eye on frost this week",
+    "on": ["duo-open"]
   }
 ]
