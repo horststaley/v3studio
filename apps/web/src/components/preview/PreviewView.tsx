@@ -6,6 +6,7 @@ import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
   DEFAULT_BROWSER_PROFILE_ID,
+  DISPATCHER_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
 } from "@t3tools/contracts/browserProfile";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
@@ -156,6 +157,7 @@ function previewProfileName(
   profileId: string,
   resolve: MessageResolver,
 ): string {
+  if (profileId === DISPATCHER_BROWSER_PROFILE_ID) return resolve(msg("Project's dispatcher"));
   return (
     profiles.find((profile) => profile.id === profileId)?.name ?? resolve(msg("Removed profile"))
   );

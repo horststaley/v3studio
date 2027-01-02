@@ -190,6 +190,35 @@ it.layer(layer)("PreviewManager", (it) => {
       }),
   );
 
+  it.effect("opens a held thread's server tabs headless, so no desktop app ever loads one", () =>
+    Effect.gen(function* () {
+      const [held, other, lost] = [freshThreadId(), freshThreadId(), freshThreadId()];
+      const manager = yield* PreviewManager.PreviewManager;
+      manager.registerHeld((threadId) =>
+        Effect.succeed(threadId === lost ? null : threadId === held),
+      );
+      const collector = yield* collectEvents;
+      yield* manager.open({ threadId: held, runtime: "server", profileId: "work" });
+      yield* manager.open({ threadId: other, runtime: "server", profileId: "work" });
+      yield* manager.open({ threadId: held });
+      yield* manager.open({ threadId: lost, runtime: "server", profileId: "work" });
+      yield* manager.open({ threadId: other, runtime: "server", profileId: "dispatcher" });
+      // In the event itself: a desktop app acts on that, before anything could mark the tab.
+      expect(
+        (yield* collector.drain).map(
+          (event) => event.type === "opened" && [event.snapshot.headless, event.snapshot.profileId],
+        ),
+      ).toEqual([
+        [true, "dispatcher"],
+        [undefined, "work"],
+        [undefined, undefined],
+        // Whose it is can't be told: no desktop, and no dispatcher's name on it either.
+        [true, "work"],
+        [undefined, undefined],
+      ]);
+    }),
+  );
+
   it.effect("failed events carry the current Back/Forward availability", () =>
     Effect.gen(function* () {
       const threadId = freshThreadId();

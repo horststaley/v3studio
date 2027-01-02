@@ -934,6 +934,16 @@ covers `example.com` and every site under it. Its log sites are the ones GitHub 
 at `https://api.github.com/meta`, by number: when GitHub adds one, the dispatcher asks for it as
 for any site.
 
+Its browser (the `preview_*` tools but for scripts, recordings and appearance) is held to the same
+sites by V3 Studio itself, as a page's traffic never passes the box: `DispatcherBrowser.ts` in
+`apps/server/src/preview/`. Each project has a browser process and profile of its own, behind a
+proxy that dials only https to public addresses of sites the owner hasn't refused. Each document, in
+a tab, frame or popup and after each redirect, comes only from a site open to the box. The lists are
+read at most five seconds old, and open connections are judged again as often. What a page loads
+besides comes from any public site not refused, so an open page can pass on what is typed into it.
+The server can't know a public address that only leads to it through a router: list that name among
+the sites the dispatcher may never open. GitHub's cookies are removed before each request to it and with each answer.
+
 Nothing it reads widens what it may do: a ticket's text can't approve itself. A V3 Studio project
 with a dispatcher on has one loop entry: the settings refuse another entry in it. Of settings saved
 otherwise before that rule, only the first entry by name with a dispatcher has it on, and no entry

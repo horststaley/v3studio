@@ -3,9 +3,11 @@ FROM docker.io/library/node:${NODE_VERSION}-bookworm-slim AS node
 
 FROM docker.io/library/ubuntu:24.04
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-  build-essential ca-certificates curl ffmpeg file fuse-overlayfs git iproute2 jq libatomic1 \
-  libegl1 libgl1 libvulkan1 libx11-6 libxext6 libxrandr2 mesa-vulkan-drivers openssl procps \
-  python3 unzip util-linux xz-utils zstd && rm -rf /var/lib/apt/lists/*
+  build-essential ca-certificates curl ffmpeg file fontconfig fonts-liberation fuse-overlayfs git \
+  iproute2 jq libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatomic1 libatspi2.0-0t64 \
+  libdbus-1-3 libegl1 libexpat1 libgbm1 libgl1 libglib2.0-0t64 libnspr4 libnss3 libvulkan1 \
+  libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 \
+  mesa-vulkan-drivers openssl procps python3 unzip util-linux xz-utils zstd && rm -rf /var/lib/apt/lists/*
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 ARG PNPM_VERSION

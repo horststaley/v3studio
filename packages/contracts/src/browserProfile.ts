@@ -27,6 +27,8 @@ export type BrowserProfile = typeof BrowserProfile.Type;
 
 export const DEFAULT_BROWSER_PROFILE_ID: BrowserProfileId = "default";
 export const INCOGNITO_BROWSER_PROFILE_ID: BrowserProfileId = "incognito";
+/** Names, on its tabs alone, the profile a project's dispatcher has on the server; no one picks it. */
+export const DISPATCHER_BROWSER_PROFILE_ID: BrowserProfileId = "dispatcher";
 
 export const BUILT_IN_BROWSER_PROFILES: ReadonlyArray<BrowserProfile> = [
   { id: DEFAULT_BROWSER_PROFILE_ID, name: "Default", kind: "persistent" },

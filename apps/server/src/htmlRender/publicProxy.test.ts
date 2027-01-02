@@ -1,10 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { makePublicProxy, publicProxy } from "./publicProxy.ts";
+import { makePublicProxy, publicProxy, PublicProxyNet } from "./publicProxy.ts";
 
 const OWN_PUBLIC_IPV4 = "198.51.100.7";
 
@@ -135,6 +137,121 @@ describe("publicProxy", () => {
         socket.destroy();
         expect(code).toBe(2);
       }
+    }),
+  );
+
+  /** A made-up internet: names and where they lead, and a server that every dial ends at. */
+  const standIn = (names: Record<string, ReadonlyArray<string>>) =>
+    Effect.gen(function* () {
+      const asked: Array<string> = [];
+      const server = yield* Effect.acquireRelease(
+        Effect.callback<NodeNet.Server>((resume) => {
+          const server = NodeNet.createServer((socket) => socket.on("error", () => {}));
+          server.listen(0, "127.0.0.1", () => resume(Effect.succeed(server)));
+        }),
+        (server) => Effect.callback<void>((resume) => void server.close(() => resume(Effect.void))),
+      );
+      const { port } = server.address() as NodeNet.AddressInfo;
+      return {
+        asked,
+        net: {
+          lookup: async (host: string) => {
+            asked.push(host);
+            return (names[host] ?? []).map((address) => ({
+              address,
+              family: NodeNet.isIP(address),
+            }));
+          },
+          connect: () => NodeNet.connect(port, "127.0.0.1"),
+        },
+      };
+    });
+  const codeOf = (port: number, target: Buffer) =>
+    connectThrough(port, target).pipe(
+      Effect.map(({ code, socket }) => {
+        socket.destroy();
+        return code;
+      }),
+    );
+
+  it.effect("with a judge, dials only https to the public addresses of names it allows", () =>
+    Effect.gen(function* () {
+      const offInternet = {
+        "private.example.com": ["10.1.2.3"],
+        "half.example.com": ["93.184.215.14", "192.168.1.9"],
+        "tailnet.example.com": ["100.101.102.103"],
+        "metadata.example.com": ["169.254.169.254"],
+        "near.example.com": ["93.184.220.9"],
+        "documentation.example.com": ["203.0.113.5"],
+        "isatap.example.com": ["2600::5efe:a00:5"],
+        "unassigned.example.com": ["4000::1"],
+        "ula.example.com": ["fd00:ec2::254"],
+      };
+      const { asked, net } = yield* standIn({
+        "shop.example.com": ["93.184.215.14"],
+        "six.example.com": ["2606:4700::1111"],
+        ...offInternet,
+      });
+      const { port } = yield* makePublicProxy({
+        allowRemote: true,
+        allows: async (host) => host.endsWith(".example.com") && host !== "no.example.com",
+      }).pipe(
+        Effect.provideService(PublicProxyNet, net),
+        Effect.provideService(HostProcess.NetworkInterfaces, () => ({
+          lan: [
+            {
+              address: "93.184.220.1",
+              netmask: "255.255.255.0",
+              family: "IPv4",
+              mac: "00:00:00:00:00:00",
+              internal: false,
+              cidr: "93.184.220.1/24",
+            },
+          ],
+        })),
+      );
+      expect(yield* codeOf(port, domainTarget("shop.example.com", 443))).toBe(0);
+      expect(yield* codeOf(port, domainTarget("six.example.com", 443))).toBe(0);
+      for (const name of Object.keys(offInternet)) {
+        expect(yield* codeOf(port, domainTarget(name, 443)), name).toBe(2);
+      }
+      const before = asked.length;
+      for (const target of [
+        domainTarget("shop.example.com", 80),
+        domainTarget("shop.example.com", 22),
+        domainTarget("no.example.com", 443),
+        ipv4Target("93.184.215.14", 443),
+      ]) {
+        expect(yield* codeOf(port, target)).toBe(2);
+      }
+      // What it doesn't allow is never looked up, which would tell the name to others.
+      expect(asked.length).toBe(before);
+    }),
+  );
+
+  it.effect("with a judge, closes an open connection once its host is refused", () =>
+    Effect.gen(function* () {
+      const { net } = yield* standIn({
+        "shop.example.com": ["93.184.215.14"],
+        "docs.example.com": ["93.184.215.14"],
+      });
+      const refused = new Set<string>();
+      const { port } = yield* makePublicProxy({
+        allowRemote: true,
+        allows: async (host) => !refused.has(host),
+      }).pipe(Effect.provideService(PublicProxyNet, net));
+      const shop = yield* connectThrough(port, domainTarget("shop.example.com", 443));
+      const docs = yield* connectThrough(port, domainTarget("docs.example.com", 443));
+      expect([shop.code, docs.code]).toEqual([0, 0]);
+      const closed = Effect.callback<void>((resume) => {
+        shop.socket.on("close", () => resume(Effect.void));
+      });
+      refused.add("shop.example.com");
+      const waiting = yield* Effect.forkChild(closed, { startImmediately: true });
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(waiting);
+      expect(docs.socket.destroyed).toBe(false);
+      docs.socket.destroy();
     }),
   );
 });

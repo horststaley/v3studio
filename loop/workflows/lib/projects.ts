@@ -1096,7 +1096,7 @@ export const LOOP = {
     dispatcher_sites: {
       kind: "text",
       title: "Sites it may open",
-      help: "GitHub and the usual package sites are always open. Put a space between others, such as docs.example.com. For a site and every site under it, write *.example.com. It asks you before it uses a new one.",
+      help: "GitHub and the usual package sites are always open. Put a space between others, such as docs.example.com. For a site and every site under it, write *.example.com. It asks you before it uses a new one. Its browser opens only these sites too.",
       optional: true,
       ...DISPATCHER_MORE,
     },

@@ -9,6 +9,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { SHOWCASE_PROJECTS, seedShowcaseEnvironment } from "../mobile-showcase-environment.ts";
 import { issuePairingCredential, waitForPort } from "../mobile-showcase.ts";
 import { run, ScenarioError } from "../scenarios/shell.ts";
+import { keepBrowser, serveSite, startBrowser } from "./demo-browser.ts";
 import { startLinear } from "./demo-linear.ts";
 import { startLogins } from "./demo-logins.ts";
 import { adviseOn, askedLast, encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
@@ -44,9 +45,11 @@ const decodeQuestions = Schema.decodeEffect(
 /**
  * A server with made-up projects, threads and tickets, a dispatcher with its background runs, and
  * fifteen questions waiting, until the scope closes.
+ * With `browser`, a dispatcher also has a page open in its chat, for which the server downloads its
+ * browser once for each `port`.
  */
 export const startDemo = Effect.fn("startDemo")(
-  function* (port: number) {
+  function* (port: number, { browser = false }: { readonly browser?: boolean } = {}) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -58,25 +61,32 @@ export const startDemo = Effect.fn("startDemo")(
     yield* fs.makeDirectory(workspace, { recursive: true });
     yield* fs.writeFileString(
       path.join(baseDir, "userdata", "settings.json"),
-      yield* encodeJson(yield* serverSettings),
+      yield* encodeJson(yield* serverSettings(browser)),
     );
 
     const linear = yield* startLinear(baseDir);
     const loginStore = yield* startLogins(baseDir);
+    if (browser) yield* keepBrowser(baseDir, port);
+    const site = browser ? yield* serveSite(baseDir) : { node: [], env: {} };
     const cli = (...args: ReadonlyArray<string>) => ["apps/server/src/bin.ts", ...args];
     const serve = spawner
       .spawn(
         ChildProcess.make(
           "node",
-          cli("serve", "--host", "127.0.0.1", "--port", String(port), "--base-dir", baseDir).concat(
-            ["--no-browser", "--log-level", "error", workspace],
-          ),
+          [
+            ...site.node,
+            ...cli("serve", "--host", "127.0.0.1", "--port", String(port), "--base-dir", baseDir),
+            "--no-browser",
+            "--log-level",
+            "error",
+            workspace,
+          ],
           // It prints a pairing code to stdout.
           {
             stdin: "ignore",
             stdout: "ignore",
             stderr: "inherit",
-            env: { ...linear.env, T3CODE_LOGIN_STORE: loginStore.socketPath },
+            env: { ...linear.env, ...site.env, T3CODE_LOGIN_STORE: loginStore.socketPath },
             extendEnv: true,
           },
         ),
@@ -117,8 +127,11 @@ export const startDemo = Effect.fn("startDemo")(
       ),
       Effect.scoped,
     );
-    const { garden, workshop, attic, greenhouse } = yield* placeLoop(baseDir, dbPath, (...args) =>
-      run("node", cli(...args)).pipe(Effect.map(({ stdout }) => stdout)),
+    const { garden, workshop, attic, greenhouse } = yield* placeLoop(
+      baseDir,
+      dbPath,
+      (...args) => run("node", cli(...args)).pipe(Effect.map(({ stdout }) => stdout)),
+      browser,
     );
     const ask = (kind: string, key: string, ticket?: object) =>
       start("demo-ticket", { kind, project: kind === "naming" ? greenhouse : garden, ticket }, key);
@@ -155,6 +168,7 @@ export const startDemo = Effect.fn("startDemo")(
     for (const kind of ["naming", "sent-back", "advised"]) yield* ask(kind, kind);
     yield* startWork(start, garden);
     yield* giveChat(dbPath);
+    if (browser) yield* startBrowser(dbPath, start, garden);
     // A command returns once its run is there, which may be before its question.
     yield* adviseOn(
       dbPath,

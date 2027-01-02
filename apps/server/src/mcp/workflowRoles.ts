@@ -45,8 +45,8 @@ export const BUILDER_TOOLS: ReadonlySet<string> = new Set([
 /**
  * What a project's dispatcher may call besides: its own project's tickets and runs, which it reads,
  * resumes and cancels, and `t3_dispatch`: its questions to the owner, its proposals and starts,
- * which the loop holds to the owner's Yes and number, and its messages to its runs' builders. The
- * handlers hold it to its thread's project. Nothing that merges or answers.
+ * which the loop holds to the owner's Yes and number, and its messages to its runs' builders; and
+ * the browser. The handlers hold it to its thread's project. Nothing that merges or answers.
  */
 export const DISPATCHER_TOOLS: ReadonlySet<string> = new Set([
   ...ROLE_TOOLS,
@@ -56,6 +56,16 @@ export const DISPATCHER_TOOLS: ReadonlySet<string> = new Set([
   // It only asks: V3 Studio signs in, on the owner's signed Yes.
   "t3_logins",
   "t3_workflow",
+  // The server's own browser, in the project's profile, on the sites its box may reach
+  // (`DispatcherBrowser`). No scripts, recordings or files of this server.
+  "preview_status",
+  "preview_open",
+  "preview_navigate",
+  "preview_snapshot",
+  "preview_act",
+  "preview_wait_for",
+  "preview_dialog",
+  "preview_resize",
 ]);
 
 const TOOLS_OF: Record<WorkflowAgentRole, ReadonlySet<string>> = {

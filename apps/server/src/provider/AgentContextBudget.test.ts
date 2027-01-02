@@ -67,6 +67,7 @@ import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DesktopBrowserChannel from "../preview/DesktopBrowserChannel.ts";
+import * as DispatcherBrowser from "../preview/DispatcherBrowser.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
@@ -217,6 +218,7 @@ const layerIdentityAndStores = Layer.mergeAll(
   PreviewAutomationBroker.layer,
   DesktopBrowserChannel.layer,
   PreviewAgentActivity.layer,
+  Layer.succeed(DispatcherBrowser.DispatcherBrowser, { holdOf: () => Effect.succeed(null) }),
   VcsProjectConfig.layer,
   TaskFolderStore.layer,
   LayoutCommandApprovals.layer,

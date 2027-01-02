@@ -124,7 +124,8 @@ changes, after the standing pages, on every phone in light and dark:
   that is asked for. Usage is a row in Settings. `{ "gone": "…" }` between two presses waits until that
   is gone, and presses nothing.
 - `shows`: what must be on the screen then. `gone`, if given, is what must not be.
-  Most of the screen must also turn dark with the phone.
+  Most of the screen must also turn dark with the phone. `turns`, if given, is how much is enough, from
+  5 to 50 percent: for a page with something on it that keeps its own colors, such as a website.
 - `on`, if given, is where the page is: `duo-folded`, `duo-open`, `duo-open-turned`, `pro-upright`.
 
 Text is what a screen reader reads, as in a picture's `.txt`, up to 120 characters; a part of a
@@ -136,7 +137,8 @@ The demo server's data is all there is to press. A pull request that needs more,
 question or ticket, changes or adds `scripts/iphone-pictures/demo-*` files, again with plain names.
 `gate` and `check` take those that the commit has changed, added or removed since it left main, whole,
 and the rest from the checkout; `report.txt` names them. They are code that runs in the walk itself, so
-a reviewer reads them as such. The walk stays the checkout's: data that breaks a standing page misses
+a reviewer reads them as such. A walk whose steps press the chat "Which Node.js to use" also gets a
+server's browser, which the first such walk downloads for each phone, with a made-up page open in that chat. The walk stays the checkout's: data that breaks a standing page misses
 that step.
 
 ### Requiring it

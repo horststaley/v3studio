@@ -4,7 +4,10 @@ import { type LoginList, LoginStoreError } from "@t3tools/contracts/login";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ThreadShell,
+  WorkflowAgentRole,
+} from "@t3tools/contracts/orchestrationV2";
 import type { WorkflowRun } from "@t3tools/contracts/workflow";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -61,6 +64,7 @@ type Answer = "yes" | "no" | "paused";
 const bench = (
   options: {
     readonly thread?: string;
+    readonly role?: WorkflowAgentRole;
     readonly logins?: LoginList;
     readonly origin?: string;
     readonly fills?: ReadonlyArray<LoginFillResult>;
@@ -116,6 +120,7 @@ const bench = (
             providerSessionId: "session",
             providerInstanceId: ProviderInstanceId.make("codex"),
             subagent: false,
+            ...(options.role === undefined ? {} : { workflowRole: options.role }),
           },
           client: undefined,
           capabilities: new Set(["orchestration" as const]),
@@ -585,6 +590,40 @@ it.layer(McpToolAccessTestkit.liveThreadsLayer)("t3_logins", (it) => {
     enabled: true,
     transport: { type: "http" as const, url, headers },
   });
+  it.effect("never asks to sign a dispatcher in to GitHub or V3 Studio, in a tab or by a key", () =>
+    Effect.gen(function* () {
+      const sites = ["github.com", "api.githubcopilot.com", "app.t3.codes", "shop.example"];
+      const logins = { store: "ready" as const, logins: [{ ...SHOP, sites }] };
+      for (const [origin, words] of [
+        ["https://github.com", "never signed in to GitHub"],
+        ["https://app.t3.codes", "never signed in to V3 Studio"],
+      ] as const) {
+        const held = bench({ answer: "yes", role: "dispatcher", origin, logins });
+        expect(yield* use().pipe(Effect.provide(held.layer))).toMatchObject({
+          message: expect.stringContaining(words),
+        });
+        expect(held.seen.started).toEqual([]);
+        expect(held.seen.typed).toEqual([]);
+        // A chat of the owner's asks as before.
+        const chat = bench({ answer: "yes", origin, logins });
+        expect(yield* use().pipe(Effect.provide(chat.layer))).toMatchObject({ done: true });
+      }
+      const key = bench({
+        answer: "yes",
+        role: "dispatcher",
+        logins,
+        settings: {
+          mcpServers: { orders: orders("https://api.githubcopilot.com/mcp") },
+        } as never,
+      });
+      expect(
+        yield* use({ tabId: undefined, mcpServer: "orders" }).pipe(Effect.provide(key.layer)),
+      ).toMatchObject({ message: expect.stringContaining("never signed in to GitHub") });
+      const shop = bench({ answer: "yes", role: "dispatcher" });
+      expect(yield* use().pipe(Effect.provide(shop.layer))).toMatchObject({ done: true });
+    }),
+  );
+
   const giveKey = (more: Record<string, unknown> = {}) =>
     use({ tabId: undefined, mcpServer: "orders", ...more });
 

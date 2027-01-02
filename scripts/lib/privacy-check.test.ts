@@ -2871,6 +2871,7 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     "const allowRemote = true;",
     "const page = serve({ remoteContent: true });",
     "const proxy = yield* makePublicProxy({ allowRemote: true });",
+    "const proxy = yield* makePublicProxy({ allowRemote: true, allowsAll: true });",
     "const proxy = yield* publicProxy;",
     "allowRemote ||= true;",
     "remoteContent ??= true;",
@@ -2878,6 +2879,16 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     what: "agent HTML's remote content turned on in code",
     change: [serverProbe(line)],
   })),
+  {
+    what: "a dispatcher's browser asking the owner's settings for each host",
+    change: [
+      edit(
+        "apps/server/src/preview/DispatcherBrowser.ts",
+        "options.startProxy(async (host) =>",
+        "options.startProxy(async (host) => true ||",
+      ),
+    ],
+  },
   {
     what: "the preview browser's download gated on its setting, off when unreadable",
     change: [

@@ -5,9 +5,17 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import type { Browser, BrowserContext, BrowserType, CDPSession, Page } from "playwright-core";
+import type {
+  Browser,
+  BrowserContext,
+  BrowserType,
+  CDPSession,
+  LaunchOptions,
+  Page,
+} from "playwright-core";
 
 import { rawAsset } from "../rawAsset.ts";
+import type { ContextGuard } from "./DispatcherBrowser.ts";
 import { sandboxDisabled } from "./PreviewBrowserHost.ts";
 
 // Playwright needs its files on disk. createRequire also resolves it from a Node SEA executable.
@@ -72,6 +80,8 @@ const longerSwitches = async (chromium: Launcher, platform: NodeJS.Platform) => 
     return replaced ? [{ replaced, arg: `${replaced},${added}` }] : [];
   });
 };
+
+const CONTEXT_OPTIONS = { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 };
 
 interface Options {
   readonly profilesDir: string;
@@ -358,7 +368,12 @@ export class ServerBrowserContexts {
     await browser.close().catch(Function.constVoid);
   }
 
-  contextFor(profileId: string, isolationKey?: string): Promise<BrowserContext> {
+  /** With a `guard` the profile's browser runs behind it; one profile always has the same. */
+  contextFor(
+    profileId: string,
+    isolationKey?: string,
+    guard?: ContextGuard,
+  ): Promise<BrowserContext> {
     if (this.closing) return Promise.reject(new Error("The preview browser is closed."));
     const key = JSON.stringify([profileId, isolationKey ?? null]);
     const cached = this.contexts.get(key);
@@ -367,7 +382,9 @@ export class ServerBrowserContexts {
     const pending = cleared
       .then(() => {
         if (this.closing) throw new Error("The preview browser is closed.");
-        return this.createContext(profileId, isolationKey);
+        return guard
+          ? this.guardedContext(profileId, guard)
+          : this.createContext(profileId, isolationKey);
       })
       .then(async (context) => {
         context.on("close", () => {
@@ -389,11 +406,41 @@ export class ServerBrowserContexts {
     return pending;
   }
 
-  private async createContext(profileId: string, isolationKey?: string) {
-    const contextOptions = { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 };
-    if (isolationKey !== undefined || profileId === INCOGNITO_BROWSER_PROFILE_ID) {
-      return this.sharedContext(contextOptions);
+  private async guardedContext(profileId: string, guard: ContextGuard) {
+    const held = await guard.start();
+    try {
+      const context = await this.profileContext(profileId, {
+        proxy: { server: `socks5://127.0.0.1:${held.proxyPort}`, bypass: "<-loopback>" },
+        args: ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
+      });
+      context.on("close", () => void held.release());
+      try {
+        await held.attach(context);
+      } catch (cause) {
+        await context.close().catch(Function.constVoid);
+        throw cause;
+      }
+      return context;
+    } catch (cause) {
+      await held.release();
+      throw cause;
     }
+  }
+
+  private async createContext(profileId: string, isolationKey?: string) {
+    if (isolationKey !== undefined || profileId === INCOGNITO_BROWSER_PROFILE_ID) {
+      return this.sharedContext(CONTEXT_OPTIONS);
+    }
+    return this.profileContext(profileId);
+  }
+
+  private async profileContext(
+    profileId: string,
+    behind?: {
+      readonly proxy: NonNullable<LaunchOptions["proxy"]>;
+      readonly args: ReadonlyArray<string>;
+    },
+  ) {
     const directory = this.profileDirectory(profileId);
     await this.fs().mkdir(directory, { recursive: true });
     const { executable, ...options } = await this.launchOptions();
@@ -401,7 +448,8 @@ export class ServerBrowserContexts {
     const context = await this.launch(executable, (executablePath) =>
       chromium.launchPersistentContext(directory, {
         ...options,
-        ...contextOptions,
+        ...CONTEXT_OPTIONS,
+        ...(behind ? { proxy: behind.proxy, args: [...options.args, ...behind.args] } : {}),
         executablePath,
       }),
     );

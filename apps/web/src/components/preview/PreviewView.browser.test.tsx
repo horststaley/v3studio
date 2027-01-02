@@ -2,6 +2,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   BUILT_IN_BROWSER_PROFILES,
   DEFAULT_BROWSER_PROFILE_ID,
+  DISPATCHER_BROWSER_PROFILE_ID,
 } from "@t3tools/contracts/browserProfile";
 import {
   DEFAULT_PREVIEW_APPEARANCE,
@@ -37,6 +38,7 @@ const mocks = vi.hoisted(() => ({
   loading: false,
   nativeServerTab: false,
   streamedServerTab: false,
+  profileId: undefined as string | undefined,
   serverEpoch: null as string | null,
   servers: [] as PreviewableServer[],
   recordingTabIds: new Set<string>(),
@@ -147,6 +149,7 @@ vi.mock(import("~/previewStateStore"), async (original) => ({
               tabId: "tab-1",
               runtime: mocks.nativeServerTab || mocks.streamedServerTab ? "server" : "desktop",
               navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },
+              ...(mocks.profileId === undefined ? {} : { profileId: mocks.profileId }),
               canGoBack: false,
               canGoForward: false,
               updatedAt: "2026-07-13T00:00:00.000Z",
@@ -253,6 +256,7 @@ function setup() {
   mocks.loading = false;
   mocks.nativeServerTab = false;
   mocks.streamedServerTab = false;
+  mocks.profileId = undefined;
   mocks.serverEpoch = null;
   mocks.servers = [];
   mocks.recordingTabIds = new Set();
@@ -333,5 +337,13 @@ describe("PreviewView", () => {
     await expect
       .element(page.getByRole("button", { name: "Float preview over chat" }))
       .toBeEnabled();
+  });
+
+  it("names a dispatcher's own profile on its tab, never one of the owner's", async () => {
+    setup();
+    mocks.streamedServerTab = true;
+    mocks.profileId = DISPATCHER_BROWSER_PROFILE_ID;
+    await using _screen = await render(view());
+    await expect.element(page.getByText("Project's dispatcher", { exact: true })).toBeVisible();
   });
 });

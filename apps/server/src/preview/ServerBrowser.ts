@@ -87,6 +87,7 @@ import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
+import * as DispatcherBrowser from "./DispatcherBrowser.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
@@ -361,9 +362,10 @@ export class ServerBrowser extends Context.Service<
 
     readonly profileReporter: Effect.Effect<ProfileReporter, never, Scope.Scope>;
 
-    /** A thread's open tabs, for its agent to name one to sign in on. */
+    /** A thread's open tabs, for its agent to name one to sign in on: a dispatcher's own only. */
     readonly threadTabs: (
       threadId: string,
+      dispatcher: boolean,
     ) => Effect.Effect<ReadonlyArray<{ readonly tabId: string; readonly url: string }>>;
     /** The origin of a page a stored login could be typed into now. */
     readonly loginPage: (tab: AgentTab) => Effect.Effect<string, LoginPageRefused>;
@@ -384,6 +386,7 @@ interface AgentTab {
   readonly tabId: string;
   /** Who acts, as `PreviewAutomationRequest` names them. */
   readonly agentSessionId: string;
+  readonly dispatcher?: boolean;
 }
 
 interface PageSize {
@@ -471,6 +474,13 @@ interface PendingDialog {
   readonly dismiss: () => Promise<void>;
 }
 
+interface HeldTab extends DispatcherBrowser.DispatcherHold {
+  /** The tab's own frame, as the browser names it for each document it asks about. */
+  readonly frameId: string;
+  /** Each site shown in the tab, its opener or its popups: pages that can write into one another. */
+  readonly shownSites: Set<string>;
+}
+
 interface ServerTab {
   readonly threadId: ThreadId;
   readonly tabId: string;
@@ -494,6 +504,8 @@ interface ServerTab {
   readonly onFileChooser: (chooser: FileChooser) => void;
 
   readonly isolatedContext: boolean;
+  /** Set in the chat of a project's dispatcher, whoever opened the tab. */
+  readonly hold: HeldTab | null;
 
   readonly desktop: { readonly close: () => Promise<void> } | null;
   /** A desktop app was connected but did not take the tab, so it runs without the user's profile. */
@@ -596,6 +608,21 @@ const READ_OPERATIONS: ReadonlySet<PreviewAutomationRequest["operation"]> = new 
   "status",
   "snapshot",
   "waitFor",
+]);
+
+const isDownloadRequired = Schema.is(PreviewBrowser.PreviewBrowserDownloadRequiredError);
+/** An address as a tab's agent and apps see it: without a page's own data or a stored login's secret. */
+const shownUrl = (tab: Pick<ServerTab, "storedLogins">, url: string) =>
+  tab.storedLogins.hide(ServerBrowserPage.withoutDataPayload(url));
+
+/** Its second sentence is for the owner, who has no other word of it in the dispatcher's chat. */
+const NO_BROWSER_FOR_DISPATCHER =
+  'This server has no browser yet: V3 Studio downloads one only when the owner asks. Tell them in this one line: "Your server has no browser for me yet: in the web app press Download under Settings → Browser." Then go on with other work.';
+
+/** What a dispatcher may still do in a tab whose page the owner has closed to it since. */
+const PAGELESS_OPERATIONS: ReadonlySet<PreviewAutomationRequest["operation"]> = new Set([
+  "navigate",
+  "resize",
 ]);
 
 const AGENT_TAB_LIMIT = 8;
@@ -715,6 +742,7 @@ const make = Effect.gen(function* () {
     {
       readonly page: Page;
       readonly openerTabId: string;
+      readonly shownSites: Set<string> | undefined;
       readonly desktopMissed: boolean;
       readonly storedLogins: StoredLoginPages;
     }
@@ -724,6 +752,7 @@ const make = Effect.gen(function* () {
   let viewerResizeOrder = 0;
 
   const contextsProvider = yield* ServerBrowserContextsProvider;
+  const dispatcherBrowser = yield* DispatcherBrowser.DispatcherBrowser;
   const contexts = contextsProvider.create({
     profilesDir: NodePath.join(config.stateDir, "server-browser", "profiles"),
     idleBrowserMs: 5 * 60_000,
@@ -764,7 +793,7 @@ const make = Effect.gen(function* () {
     const key = tabKey(tab.threadId, tab.tabId);
     if (tabs.get(key) !== tab) return;
     const crash = {
-      url: ServerBrowserPage.withoutDataPayload(tab.page.url()).slice(0, 2048),
+      url: shownUrl(tab, tab.page.url()).slice(0, 2048),
       code: -2,
       description: "Page crashed",
     };
@@ -978,7 +1007,7 @@ const make = Effect.gen(function* () {
       return;
     report(tab, {
       _tag: "Success",
-      url: ServerBrowserPage.withoutDataPayload(url).slice(0, 2048),
+      url: shownUrl(tab, url).slice(0, 2048),
       // Agents list the tabs too. Hidden before the cut, which could leave a value's start.
       title: truncatePreviewTitle(tab.storedLogins.hide(title)),
     });
@@ -1219,6 +1248,13 @@ const make = Effect.gen(function* () {
   };
 
   const unloadingTabs = new WeakMap<ServerTab, Promise<void>>();
+  // A thread that can't be looked up gets no desktop page either; opening its tab then fails.
+  manager.registerHeld((threadId) =>
+    dispatcherBrowser.holdOf(ThreadId.make(threadId)).pipe(
+      Effect.map((hold) => hold !== null),
+      Effect.orElseSucceed(() => null),
+    ),
+  );
   yield* manager.registerBeforeClose((snapshots) =>
     Effect.suspend(() =>
       Effect.forEach(
@@ -1354,8 +1390,11 @@ const make = Effect.gen(function* () {
   ): Promise<ServerTab> => {
     const adopted = adoptedPages.get(tabKey(snapshot.threadId, snapshot.tabId));
     adoptedPages.delete(tabKey(snapshot.threadId, snapshot.tabId));
+    const hold = await runPromise(dispatcherBrowser.holdOf(ThreadId.make(snapshot.threadId)));
+    if (adopted && (adopted.shownSites !== undefined) !== (hold !== null))
+      throw new Error("The popup's tab and its opener are not held alike.");
     const desktop =
-      adopted === undefined && (await desktopRenders(snapshot))
+      adopted === undefined && hold === null && (await desktopRenders(snapshot))
         ? await connectDesktop(snapshot)
         : null;
     if (desktop) opened.push(desktop.close);
@@ -1372,15 +1411,18 @@ const make = Effect.gen(function* () {
     const isolatedContext =
       adopted === undefined &&
       desktop === null &&
+      hold === null &&
       ((snapshot.automationOwner !== undefined && snapshot.profileId === undefined) ||
         snapshot.profileId === INCOGNITO_BROWSER_PROFILE_ID);
     const context =
       adopted?.page.context() ??
       desktop?.page.context() ??
-      (await contexts.contextFor(
-        snapshot.profileId ?? "default",
-        isolatedContext ? tabKey(snapshot.threadId, snapshot.tabId) : undefined,
-      ));
+      (hold
+        ? await contexts.contextFor(hold.profileId, undefined, hold)
+        : await contexts.contextFor(
+            snapshot.profileId ?? "default",
+            isolatedContext ? tabKey(snapshot.threadId, snapshot.tabId) : undefined,
+          ));
     if (isolatedContext) opened.push(() => context.close());
     if (adopted?.page.isClosed()) throw new Error("The popup closed before it opened.");
     const page = adopted?.page ?? desktop?.page ?? (await context.newPage());
@@ -1421,9 +1463,15 @@ const make = Effect.gen(function* () {
           .catch(Function.constVoid);
       },
       isolatedContext,
+      hold: hold && {
+        ...hold,
+        frameId: (await cdp.send("Page.getFrameTree")).frameTree.frame.id,
+        shownSites: adopted?.shownSites ?? new Set(),
+      },
       desktop: desktop === null ? null : { close: desktop.close },
-      desktopMissed: adopted?.desktopMissed ?? (desktopChannel.available && desktop === null),
-      profileId: snapshot.profileId,
+      desktopMissed:
+        adopted?.desktopMissed ?? (desktopChannel.available && desktop === null && hold === null),
+      profileId: hold ? undefined : snapshot.profileId,
       openerTabId: adopted?.openerTabId,
       downloads: [],
       fileChooser: null,
@@ -1567,7 +1615,10 @@ const make = Effect.gen(function* () {
       frame(): unknown;
     }) => appLinkUrl(request.url()) === null && isMainFrameNavigation(request);
     const navigationGenerations = new WeakMap<object, number>();
+    /** The documents a held tab's request is for: it may end once another page is open. */
+    const requestedBy = new WeakMap<object, ReadonlyArray<string>>();
     page.on("request", (request) => {
+      if (tab.hold) requestedBy.set(request, isMainNavigation(request) ? [] : heldDocuments(tab));
       if (appLinkUrl(request.url()) !== null && isMainFrameNavigation(request)) {
         // A redirect into an app link ends the navigation that led there.
         const redirectedFrom = request.redirectedFrom();
@@ -1600,7 +1651,7 @@ const make = Effect.gen(function* () {
       }
       report(tab, {
         _tag: "Loading",
-        url: ServerBrowserPage.withoutDataPayload(request.url()).slice(0, 2048),
+        url: shownUrl(tab, request.url()).slice(0, 2048),
         title: "",
       });
     });
@@ -1617,7 +1668,12 @@ const make = Effect.gen(function* () {
       tab.storedLogins.loaded(tab, frame.loaderId);
       for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
     });
+    const noteSite = (frame: Frame) => {
+      const url = URL.parse(frame.url());
+      if (url?.protocol === "https:") tab.hold?.shownSites.add(url.origin);
+    };
     page.on("framenavigated", (frame) => {
+      noteSite(frame);
       const open = tab.fileChooser;
       if (open) {
         void isFileChooserCurrent(open.chooser).then((current) => {
@@ -1629,17 +1685,31 @@ const make = Effect.gen(function* () {
       if (!desktop) void recordFrameCopies(tab, frame);
     });
     // An adopted popup's frames may have loaded before the tab listened.
-    if (adopted) for (const frame of page.frames()) void recordFrameCopies(tab, frame);
+    if (adopted) {
+      for (const frame of page.frames()) {
+        noteSite(frame);
+        void recordFrameCopies(tab, frame);
+      }
+    }
+    /** Keeps what a page does for the agent, unless it has been closed to the dispatcher since. */
+    const record = <A>(entries: Array<A>, entry: A, request?: object) => {
+      if (tab.hold === null) return pushBounded(entries, entry);
+      void heldPageRefusal(tab, request && requestedBy.get(request)).then((refusal) => {
+        if (refusal === null) pushBounded(entries, entry);
+      }, Function.constVoid);
+    };
     page.on("requestfailed", (request) => {
-      const errorText = request.failure()?.errorText ?? "";
-      pushBounded(tab.networkEntries, {
-        url: tab.storedLogins.hide(ServerBrowserPage.withoutDataPayload(request.url())),
+      const failure = request.failure()?.errorText ?? "";
+      const errorText = heldFailure(tab, failure, { url: request.url() })?.words ?? failure;
+      const entry = {
+        url: shownUrl(tab, request.url()),
         method: tab.storedLogins.hide(request.method()),
         status: null,
         failed: true,
         errorText,
         timestamp: new Date().toISOString(),
-      });
+      };
+      record(tab.networkEntries, entry, request);
       if (!isMainNavigation(request)) return;
       // Newer navigations own status; untracked initial popup requests yield to any tracked navigation.
       const generation = navigationGenerations.get(request) ?? 0;
@@ -1665,22 +1735,27 @@ const make = Effect.gen(function* () {
         return;
       }
       tab.loading = false;
-      const { code, description } = ServerBrowserPage.parseNetError(errorText);
-      const url = ServerBrowserPage.withoutDataPayload(request.url()).slice(0, 2048);
+      const { code, description } = {
+        ...ServerBrowserPage.parseNetError(failure),
+        ...(errorText === failure ? {} : { description: errorText }),
+      };
+      const url = shownUrl(tab, request.url()).slice(0, 2048);
       tab.loadError = { url, code, description };
       report(tab, { _tag: "LoadFailed", url, title: "", code, description });
     });
     page.on("response", (response) => {
-      pushBounded(tab.networkEntries, {
-        url: tab.storedLogins.hide(ServerBrowserPage.withoutDataPayload(response.url())),
-        method: tab.storedLogins.hide(response.request().method()),
+      const request = response.request();
+      const entry = {
+        url: shownUrl(tab, response.url()),
+        method: tab.storedLogins.hide(request.method()),
         status: response.status(),
         failed: false,
         timestamp: new Date().toISOString(),
-      });
+      };
+      record(tab.networkEntries, entry, request);
     });
     page.on("console", (message) => {
-      pushBounded(tab.consoleEntries, {
+      record(tab.consoleEntries, {
         level: message.type(),
         // Hidden before the cut, which could leave a value's start.
         text: tab.storedLogins.hideLine(ServerBrowserPage.consoleText(message)).slice(0, 2_000),
@@ -1689,7 +1764,7 @@ const make = Effect.gen(function* () {
     });
     // Playwright reports what a page throws and never catches here, not as a console message.
     page.on("pageerror", (error) => {
-      pushBounded(tab.consoleEntries, {
+      record(tab.consoleEntries, {
         level: "error",
         text: tab.storedLogins.hideLine(`Uncaught ${String(error)}`).slice(0, 2_000),
         timestamp: new Date().toISOString(),
@@ -1730,6 +1805,17 @@ const make = Effect.gen(function* () {
     page.on("crash", () => reopenCrashedTab(tab));
     tabs.set(key, tab);
     reportLiveTabs();
+    // A popup's first page can be kept out before these listeners attach.
+    const kept = adopted && tab.hold?.blocked({ frameId: tab.hold.frameId });
+    if (kept) {
+      const failure = {
+        url: shownUrl(tab, kept.url).slice(0, 2048),
+        ...ServerBrowserPage.parseNetError("ERR_BLOCKED_BY_CLIENT"),
+        description: kept.words,
+      };
+      tab.loadError = failure;
+      report(tab, { _tag: "LoadFailed", title: "", ...failure });
+    }
     // Desktop pages and popups navigate on their own and can finish loading before these listeners attach.
     if (desktop || adopted)
       void page.waitForLoadState("load").then(() => reportLoaded(tab), Function.constVoid);
@@ -1803,7 +1889,7 @@ const make = Effect.gen(function* () {
     }
     report(tab, {
       _tag: "LoadFailed",
-      url: ServerBrowserPage.withoutDataPayload(url).slice(0, 2048),
+      url: shownUrl(tab, url).slice(0, 2048),
       title: "",
       code: -3,
       description: "ERR_ABORTED",
@@ -1825,6 +1911,13 @@ const make = Effect.gen(function* () {
     if (navigation !== null) clearAbortedNavigation(tab);
     let offered: { readonly id: string; readonly fileName: string } | undefined;
     try {
+      if (
+        tab.hold &&
+        ((await tab.hold.refusalOf(download.url())) || (await heldPageRefusal(tab)))
+      ) {
+        await download.cancel();
+        return;
+      }
       if (await download.failure()) return;
       await NodeFSP.mkdir(downloadDir(tab), { recursive: true, mode: 0o700 });
       // mkdir leaves the mode of a folder that already exists, such as one an older build made.
@@ -1842,7 +1935,7 @@ const make = Effect.gen(function* () {
         fileName: suggested.slice(0, 255) || "download",
         path,
         sizeBytes: size,
-        url: ServerBrowserPage.withoutDataPayload(download.url()).slice(0, 2048),
+        url: shownUrl(tab, download.url()).slice(0, 2048),
         completedAt: new Date().toISOString(),
       };
       tab.downloads.push(saved);
@@ -1953,6 +2046,12 @@ const make = Effect.gen(function* () {
     return true;
   };
   const uploadFiles = async (tab: ServerTab, input: PreviewAutomationUploadInput) => {
+    if (tab.hold && input.paths.length > 0)
+      throw new ServerBrowserPage.ServerBrowserOperationError({
+        tag: "PreviewAutomationExecutionError",
+        message:
+          "A dispatcher can't send files of this server. The owner can take over the tab and choose the file.",
+      });
     const relative = input.paths.find((path) => !NodePath.isAbsolute(path));
     if (relative !== undefined)
       throw new ServerBrowserPage.ServerBrowserOperationError({
@@ -2084,6 +2183,7 @@ const make = Effect.gen(function* () {
           adoptedPages.set(tabKey(snapshot.threadId, snapshot.tabId), {
             page: popup,
             openerTabId: opener.tabId,
+            shownSites: opener.hold?.shownSites,
             desktopMissed: opener.desktopMissed,
             storedLogins: opener.storedLogins,
           }),
@@ -2195,7 +2295,7 @@ const make = Effect.gen(function* () {
   // A Playwright launch must settle before its capacity can be released.
   const openTab = Effect.fn("ServerBrowser.openTab")(function* (
     input: Parameters<typeof manager.open>[0],
-    options: { readonly reclaimIdleSlot?: boolean } = {},
+    options: { readonly reclaimIdleSlot?: boolean; readonly dispatcher?: boolean } = {},
   ) {
     let key: string = NodeCrypto.randomUUID();
     const reservation = { agentId: input.automationOwner ?? null };
@@ -2232,7 +2332,12 @@ const make = Effect.gen(function* () {
             Effect.flatMap((snapshot) =>
               Effect.tryPromise({
                 try: () => ensureTab(snapshot),
-                catch: ServerBrowserPage.toOperationError,
+                catch: (cause) =>
+                  ServerBrowserPage.toOperationError(
+                    options.dispatcher && isDownloadRequired(cause)
+                      ? new Error(NO_BROWSER_FOR_DISPATCHER)
+                      : cause,
+                  ),
               }).pipe(
                 Effect.onError(() =>
                   manager
@@ -2466,11 +2571,59 @@ const make = Effect.gen(function* () {
     // A desktop failure from before CDP attached is superseded by any navigation we observe.
     if (tab.loadError || !tab.desktop || tab.navigationGeneration > 0) return tab.loadError;
     const reported = desktopChannel.loadFailure({ threadId: tab.threadId, tabId: tab.tabId });
-    return reported && { ...reported, url: ServerBrowserPage.withoutDataPayload(reported.url) };
+    return reported && { ...reported, url: shownUrl(tab, reported.url) };
+  };
+
+  /** Why a dispatcher's page didn't open, in place of the browser's own code for it. */
+  const heldFailure = (
+    tab: ServerTab,
+    failure: string,
+    at: Parameters<DispatcherBrowser.DispatcherHold["blocked"]>[0] = {
+      frameId: tab.hold?.frameId ?? "",
+    },
+  ): DispatcherBrowser.PageRefusal | undefined => {
+    if (tab.hold === null) return undefined;
+    if (failure.includes("ERR_BLOCKED_BY_CLIENT")) return tab.hold.blocked(at);
+    return /ERR_(?:SOCKS|PROXY|TUNNEL)/.test(failure)
+      ? {
+          words:
+            "There was no connection to this site. Either it can't be reached on the public internet, or a dispatcher's browser doesn't connect to it: a site the owner refused, V3 Studio, this server or a private network.",
+        }
+      : undefined;
+  };
+
+  /** The addresses a held tab's page is judged by now: its own and its frames'. */
+  const heldDocuments = (tab: ServerTab): ReadonlyArray<string> => [
+    ...tab.page.frames().map((frame) => frame.url() || "about:blank"),
+    // A page without an address of its own shows what another page wrote into it.
+    ...(/^(?:about:|data:|$)/.test(tab.page.url()) ? (tab.hold?.shownSites ?? []) : []),
+  ];
+  /** Why the owner no longer lets the dispatcher open the tab's page, or a frame in it. */
+  const heldPageRefusal = async (tab: ServerTab, documents = heldDocuments(tab)) => {
+    if (tab.hold === null) return null;
+    for (const address of documents) {
+      const refusal = await tab.hold.refusalOf(address);
+      if (refusal) return refusal;
+    }
+    return null;
+  };
+  const assertHeldPage = async (tab: ServerTab, hint = "") => {
+    const refusal = await heldPageRefusal(tab);
+    if (refusal) throw refusedPage(refusal, hint);
+  };
+  const refusedPage = ({ words, ask }: DispatcherBrowser.PageRefusal, hint = "") => {
+    const message = (ask === undefined ? words : `${words} ${ask}`) + hint;
+    return new ServerBrowserPage.ServerBrowserOperationError({
+      tag: "PreviewAutomationExecutionError",
+      message,
+      detail: { reason: message },
+    });
   };
 
   const assertNavigationSucceeded = (tab: ServerTab) => {
     const failure = loadErrorOf(tab);
+    const refusal = failure && tab.hold?.blocked({ frameId: tab.hold.frameId });
+    if (failure && refusal && failure.description === refusal.words) throw refusedPage(refusal);
     if (failure) {
       const diagnosticUrl = URL.parse(failure.url);
       if (diagnosticUrl) {
@@ -2479,9 +2632,7 @@ const make = Effect.gen(function* () {
         diagnosticUrl.search = "";
         diagnosticUrl.hash = "";
       }
-      const url = diagnosticUrl
-        ? ServerBrowserPage.withoutDataPayload(diagnosticUrl.href)
-        : "the requested page";
+      const url = diagnosticUrl ? shownUrl(tab, diagnosticUrl.href) : "the requested page";
       throw new ServerBrowserPage.ServerBrowserOperationError({
         tag: "PreviewAutomationExecutionError",
         message: `Navigation to ${url} failed: ${failure.description}`,
@@ -2511,7 +2662,7 @@ const make = Effect.gen(function* () {
   };
 
   const statusUrlOf = (tab: ServerTab, loadError = loadErrorOf(tab)): string | null => {
-    const url = ServerBrowserPage.withoutDataPayload(tab.page.url());
+    const url = shownUrl(tab, tab.page.url());
     return loadError?.url ?? (url === "about:blank" ? null : url);
   };
 
@@ -2519,6 +2670,7 @@ const make = Effect.gen(function* () {
     tab: ServerTab | undefined,
     agentSessionId?: string,
     explicitReveal = false,
+    dispatcher = false,
   ): Promise<PreviewAutomationStatus> => {
     if (!tab) {
       return {
@@ -2528,12 +2680,14 @@ const make = Effect.gen(function* () {
         url: null,
         title: null,
         loading: false,
-        ...profileStatus(),
+        ...(dispatcher ? {} : profileStatus()),
       };
     }
     const loadError = loadErrorOf(tab);
     const statusUrl = statusUrlOf(tab, loadError);
-    const shown = (text: string) => tab.storedLogins.hide(text);
+    // A page closed to the dispatcher since tells it nothing more; the address says which tab to leave.
+    const closed = (await heldPageRefusal(tab)) !== null;
+    const shown = (text: string) => (closed ? "" : tab.storedLogins.hide(text));
     const [viewport, title] = await Promise.all([
       // A late measurement still lands in desktopViewport for the next status.
       tab.desktop
@@ -2565,13 +2719,19 @@ const make = Effect.gen(function* () {
         generation: tab.control.generation,
       },
       dialog: dialogStatus(tab, shown),
-      fileChooser: tab.fileChooser
-        ? { multiple: tab.fileChooser.chooser.isMultiple(), accept: tab.fileChooser.accept }
-        : null,
+      fileChooser:
+        tab.fileChooser && !closed
+          ? { multiple: tab.fileChooser.chooser.isMultiple(), accept: tab.fileChooser.accept }
+          : null,
       viewportSetting: tab.setting,
       ...(viewport ? { viewport } : {}),
       tabs: [...tabs.values()]
-        .filter((candidate) => candidate.threadId === tab.threadId && candidate.control.isOpen)
+        .filter(
+          (candidate) =>
+            candidate.threadId === tab.threadId &&
+            candidate.control.isOpen &&
+            (tab.hold === null || candidate.hold !== null),
+        )
         .map((candidate) => ({
           tabId: candidate.tabId,
           url: statusUrlOf(candidate),
@@ -2581,7 +2741,7 @@ const make = Effect.gen(function* () {
           visible: candidate === tab ? visible : isVisible(candidate),
           ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
         })),
-      ...profileStatus(),
+      ...(tab.hold ? {} : profileStatus()),
       downloads: tab.downloads.map(({ fileName, path, sizeBytes, url, completedAt }) => ({
         fileName,
         path,
@@ -2651,6 +2811,8 @@ const make = Effect.gen(function* () {
             message: `${url} is a file this browser cannot show, so it was downloaded instead. preview_status lists it under downloads.`,
           });
         }
+        const held = heldFailure(tab, message);
+        if (held) throw refusedPage(held);
         if (/ERR_[A-Z_]+/.test(message)) {
           throw new ServerBrowserPage.ServerBrowserOperationError({
             tag: "PreviewAutomationExecutionError",
@@ -3106,6 +3268,19 @@ const make = Effect.gen(function* () {
     return tab;
   };
 
+  /** A tab opened before its thread was a dispatcher's has the owner's profile and no hold. */
+  const assertHeldFor = (
+    request: PreviewAutomationRequest,
+    tab: { readonly hold: DispatcherBrowser.DispatcherHold | null },
+  ) => {
+    if (request.dispatcher && tab.hold === null)
+      throw new ServerBrowserPage.ServerBrowserOperationError({
+        tag: "PreviewAutomationExecutionError",
+        message:
+          "This tab was opened before the thread was a dispatcher's, so it isn't yours. Open one with preview_open and reuseExistingTab=false.",
+      });
+  };
+
   const markUsed = (request: PreviewAutomationRequest) => {
     const now = Date.now();
     for (const tab of tabs.values()) {
@@ -3129,12 +3304,13 @@ const make = Effect.gen(function* () {
           request.tabId === undefined
             ? latestThreadTab(request.threadId, request.agentSessionId)
             : tabs.get(tabKey(request.threadId, request.tabId));
+        if (tab) assertHeldFor(request, tab);
         // The tool icon only needs the URL. A busy renderer can hold up title and viewport reads.
         if ((input as { urlOnly?: boolean } | undefined)?.urlOnly === true) {
           tab?.control.assertOpen();
           return { url: tab ? statusUrlOf(tab) : null };
         }
-        return statusWithTitle(tab, request.agentSessionId);
+        return statusWithTitle(tab, request.agentSessionId, false, request.dispatcher);
       }
       case "open": {
         if (!request.agentSessionId)
@@ -3187,7 +3363,20 @@ const make = Effect.gen(function* () {
             ? found
             : undefined;
         const navigationTimeout = Math.min(request.timeoutMs, NAVIGATION_TIMEOUT_MS);
-        const profileId = existing ? undefined : resolveOpenProfile(open.profileId);
+        if (request.dispatcher && open.profileId !== undefined)
+          throw new ServerBrowserPage.ServerBrowserOperationError({
+            tag: "PreviewAutomationExecutionError",
+            message:
+              "A dispatcher's tabs always use its project's own browser profile. Leave `profileId` out.",
+          });
+        assertHeldFor(
+          request,
+          existing ?? {
+            hold: await runPromise(dispatcherBrowser.holdOf(ThreadId.make(request.threadId))),
+          },
+        );
+        const profileId =
+          existing || request.dispatcher ? undefined : resolveOpenProfile(open.profileId);
         if (!existing) closeIdleAgentTabs();
         const tab =
           existing ??
@@ -3201,7 +3390,7 @@ const make = Effect.gen(function* () {
                 reveal: false,
                 automationOwner: request.agentSessionId,
               },
-              { reclaimIdleSlot: true },
+              { reclaimIdleSlot: true, dispatcher: request.dispatcher === true },
             ),
           ));
         if (existing?.dialog)
@@ -3241,9 +3430,10 @@ const make = Effect.gen(function* () {
                   if (cause instanceof Error && cause.message.includes("Download is starting")) {
                     throw cause;
                   }
+                  const held = heldFailure(tab, String(cause));
                   await runPromise(manager.close({ threadId: tab.threadId, tabId: tab.tabId }));
                   dropTab(tab, false);
-                  throw cause;
+                  throw held ? refusedPage(held) : cause;
                 });
             }
             const reveal = open.open ?? open.show;
@@ -3335,6 +3525,7 @@ const make = Effect.gen(function* () {
     } finally {
       startsFindingTab.delete(start);
     }
+    assertHeldFor(request, tab);
     // Closing must unblock an action waiting on a dialog, without queueing behind it.
     if (request.operation === "close") {
       if (tab.control.agentId === null)
@@ -3365,6 +3556,9 @@ const make = Effect.gen(function* () {
           reason: "dialogPending",
         });
       const { dialogId, accept, promptText, authChallengeId } = response;
+      // A page closed since gets no yes. A dismissal, or leaving it, has to work: a dialog blocks navigation.
+      if (accept && tab.dialog?.type !== "beforeunload")
+        await assertHeldPage(tab, " Dismiss the dialog, then open another page.");
       await resolveDialog(tab, { dialogId, accept, promptText, authChallengeId });
       return statusWithTitle(tab, request.agentSessionId);
     }
@@ -3440,6 +3634,7 @@ const make = Effect.gen(function* () {
         detail: { reason: refusal },
       });
     }
+    if (!PAGELESS_OPERATIONS.has(request.operation)) await assertHeldPage(tab);
     switch (request.operation) {
       case "navigate": {
         const navigateInput = request.input as PreviewAutomationNavigateInput;
@@ -3551,7 +3746,9 @@ const make = Effect.gen(function* () {
             : ServerBrowserPage.snapshot(rendering),
         );
         const loadError = loadErrorOf(tab);
-        return loadError ? { ...snapshot, url: loadError.url, loadError } : snapshot;
+        return loadError
+          ? { ...snapshot, url: loadError.url, loadError }
+          : { ...snapshot, url: shownUrl(tab, snapshot.url) };
       }
       case "click":
         await recordAction(tab, "click", () =>
@@ -4707,10 +4904,16 @@ const make = Effect.gen(function* () {
   );
 
   /** The tab, unless a stored login can't go into its page now. */
-  const loginTab = (tab: ServerTab, agentSessionId: string) => {
+  const loginTab = (
+    tab: ServerTab,
+    { agentSessionId, dispatcher }: Pick<AgentTab, "agentSessionId" | "dispatcher">,
+  ) => {
     const refuse = (message: string) => {
       throw new LoginPageRefused({ message });
     };
+    if (dispatcher && tab.hold === null) {
+      refuse("This tab was opened before the thread was a dispatcher's. Open a new one.");
+    }
     if (tab.desktop !== null) {
       refuse(
         "This tab is in the owner's desktop app. V3 Studio types stored logins only in its own browser on the server.",
@@ -4737,6 +4940,11 @@ const make = Effect.gen(function* () {
     }
     return tab;
   };
+  /** Refuses a login in a page that the owner has closed to the dispatcher since it opened. */
+  const assertHeldLoginPage = (tab: ServerTab) =>
+    assertHeldPage(tab).catch((cause: unknown) => {
+      throw new LoginPageRefused({ message: ServerBrowserPage.toOperationError(cause).message });
+    });
   const inLoginTab = <A>({ threadId, tabId }: AgentTab, run: (tab: ServerTab) => Promise<A>) =>
     findTab(threadId, tabId).pipe(
       Effect.mapError(
@@ -4769,19 +4977,25 @@ const make = Effect.gen(function* () {
     profileReporter,
     openDownload,
     answerFileChooser,
-    threadTabs: Effect.fn("ServerBrowser.threadTabs")((threadId) =>
+    threadTabs: Effect.fn("ServerBrowser.threadTabs")((threadId, dispatcher) =>
       Effect.sync(() =>
         [...tabs.values()]
-          .filter((tab) => tab.threadId === threadId && tab.desktop === null)
+          .filter(
+            (tab) =>
+              tab.threadId === threadId &&
+              tab.desktop === null &&
+              (!dispatcher || tab.hold !== null),
+          )
           .map((tab) => ({
             tabId: tab.tabId,
-            url: ServerBrowserPage.withoutDataPayload(tab.page.url()),
+            url: shownUrl(tab, tab.page.url()),
           })),
       ),
     ),
     loginPage: Effect.fn("ServerBrowser.loginPage")((at) =>
       inLoginTab(at, async (tab) => {
-        const site = await LoginFill.readLoginSite(loginTab(tab, at.agentSessionId).cdp);
+        await assertHeldLoginPage(tab);
+        const site = await LoginFill.readLoginSite(loginTab(tab, at).cdp);
         if (site.outcome === "failed" || site.origin === null) {
           throw new LoginPageRefused({ message: "This tab shows no web page to sign in on." });
         }
@@ -4791,8 +5005,9 @@ const make = Effect.gen(function* () {
     fillStoredLogin: Effect.fn("ServerBrowser.fillStoredLogin")((at, origin, values) =>
       inLoginTab(at, (tab) =>
         // Looked at again in its turn: a person may take the tab over while this waits for it.
-        loginTab(tab, at.agentSessionId).control.agent(at.agentSessionId, async () => {
-          loginTab(tab, at.agentSessionId);
+        loginTab(tab, at).control.agent(at.agentSessionId, async () => {
+          await assertHeldLoginPage(tab);
+          loginTab(tab, at);
           if (tab.storedLogins.busy) {
             throw new LoginPageRefused({
               message:

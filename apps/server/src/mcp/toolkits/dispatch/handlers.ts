@@ -1,5 +1,6 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -161,7 +162,7 @@ const proposeExperiment = Effect.fn("dispatch.proposeExperiment")(function* (
   return yield* askedNow(workflows, runId);
 });
 
-/** Asks the owner, on a card, to let the dispatcher's box reach a site. */
+/** Asks the owner, on a card, to let the dispatcher's box and browser reach a site. */
 const askForSite = Effect.fn("dispatch.askForSite")(function* (
   workflows: Workflows.Workflows["Service"],
   projectId: ProjectId,
@@ -171,9 +172,9 @@ const askForSite = Effect.fn("dispatch.askForSite")(function* (
     return yield* invalid("site needs `site` and, in `text`, why you need it.");
   }
   const site = input.site.trim().toLowerCase().replace(/\.$/, "");
-  if (!DispatcherSites.isSiteName(site)) {
+  if (!DispatcherSites.isSiteName(site) || isPrivateNetworkHost(site)) {
     return yield* invalid(
-      "`site` is one site's whole name, such as docs.example.com: no address, local name, port, path or *.",
+      "`site` is one public site's whole name, such as docs.example.com: no address, name in a private network or the tailnet, port, path or *.",
     );
   }
   const why = input.text.trim();
@@ -189,7 +190,7 @@ const askForSite = Effect.fn("dispatch.askForSite")(function* (
   const standing = DispatcherSites.standingOf(sites, site);
   if (standing === "allowed") {
     return yield* invalid(
-      `${site} is open to your box already, over https on its usual port. If it still fails, the trouble is elsewhere.`,
+      `${site} is open to your box and browser already, over https on its usual port. If it still fails, the trouble is elsewhere.`,
     );
   }
   if (standing === "refused") {
