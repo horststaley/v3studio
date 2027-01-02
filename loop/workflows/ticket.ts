@@ -1083,6 +1083,9 @@ export const ticket = workflow(
             asked === undefined
               ? "The gate needs your answer."
               : words.unlistedDevice(asked.device);
+          // A check can fail while the gate is asked, and no card is shown for a head that did.
+          const since = yield* testsSince(round, head, looks);
+          if (since !== null) return since;
           const back = yield* askMerge(round, head, proving.mergeWhy(proofs, head, reason), small);
           if (back !== null) return back;
           continue;

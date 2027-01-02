@@ -592,6 +592,24 @@ describe("the tests read again after a merge card, which can wait for days", () 
     expect([ended.gated, merged(ended)]).toEqual([[H1, H2], [H2]]);
     expect(prompt(ended.world, "review/2/reviewer-1")).toContain("checks still run at this commit");
   });
+
+  it("asks the owner nothing about a head with a check that failed while the gate said no", async () => {
+    let world: World | undefined;
+    const ended = await round({
+      tests: (steps) => (going(steps, FIRST) ? [PASSED] : undefined),
+      said: (_, __, now) => void (world = now),
+      gate: (head) => {
+        if (head !== H1) return true;
+        world!.github.checks.set(H1, [FAILED]);
+        return false;
+      },
+      answer: () => "Merge",
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.answered).toEqual([]);
+    expect([ended.gated, merged(ended)]).toEqual([[H1, H2], [H2]]);
+    expect(prompt(ended.world, "fix/1")).toContain("CI failed on the pull request's last push");
+  });
 });
 
 /** The workflow as it was before a review started while the tests ran. */
