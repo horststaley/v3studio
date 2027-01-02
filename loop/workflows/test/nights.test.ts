@@ -1190,6 +1190,15 @@ describe("the parts of reading a night", () => {
     const third = lookedAt(second.next, [night], at, "off");
     const fourth = lookedAt(third.next, [night], at + 20 * hour, "off");
     expect(lookedAt(fourth.next, [night], at + 31 * hour, "off").missing).not.toBeNull();
+    // Nor while one is still going, as an old one that someone ran again.
+    const going = lookedAt(
+      fourth.next,
+      [{ ...night, attempt: 2, done: false }],
+      at + 31 * hour,
+      "off",
+    );
+    expect(going.missing).toBeNull();
+    expect(lookedAt(going.next, [night], at + 32 * hour, "off").missing?.last).toBe(at);
     // Switched off, then on again: the next is due a day later, not at once.
     const off = lookedAt(was, [], then, "off", { on: false });
     expect(off.missing?.last).toBe(last);

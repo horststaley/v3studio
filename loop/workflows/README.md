@@ -302,9 +302,10 @@ one at a time for a project and the oldest first, which is the night's page unde
   finish, as far as the exit code or Aristotle says. It never says that there are no faults. A night that
   didn't finish, or can't be read, shows as stopped.
 - **A missing night** is said once for each reason: 30 hours after the last one started, as GitHub can be hours
-  late. The next is said only after a night came, or for another reason. When GitHub itself doesn't answer, that is
-  said once it hasn't for 30 hours, as no one can tell then whether a night ran. A workflow that someone switched off
-  on GitHub is no missing night: one run says that it is off, which by itself is no reason to send a digest.
+  late, but not while one is still going. The next is said only after a night came, or for another reason. When GitHub
+  itself doesn't answer, that is said once it hasn't for 30 hours, as no one can tell then whether a night ran. A
+  workflow that someone switched off on GitHub is no missing night: one run says that it is off, which by itself is no
+  reason to send a digest.
 - **A fault** goes to the project's dispatcher, once for the same words at the same function. A later night
   reviews the same code again and may word it anew: the message then names what was found in that function
   before, and the dispatcher judges, with the open tickets and its own proposals. A night that reviewed some

@@ -422,7 +422,8 @@ export const lookedAt = (
   // none until now, none was due.
   const anew = now - was.looked > DAY || (on && !was.on);
   const waits = Math.max(was.waits, last, anew ? now : 0);
-  const missing = now - waits > LATE;
+  // One that waits for a runner, or that someone ran again, may end yet.
+  const missing = now - waits > LATE && runs.every(({ done }) => done);
   const came = runs.some(({ createdAt }) => createdAt > was.last);
   const missed = missing ? why : came ? undefined : was.missed;
   return {
