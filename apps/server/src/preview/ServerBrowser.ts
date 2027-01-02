@@ -3369,12 +3369,13 @@ const make = Effect.gen(function* () {
             message:
               "A dispatcher's tabs always use its project's own browser profile. Leave `profileId` out.",
           });
-        assertHeldFor(
-          request,
-          existing ?? {
-            hold: await runPromise(dispatcherBrowser.holdOf(ThreadId.make(request.threadId))),
-          },
-        );
+        const hold = existing
+          ? existing.hold
+          : await runPromise(dispatcherBrowser.holdOf(ThreadId.make(request.threadId)));
+        assertHeldFor(request, { hold });
+        // While its dispatcher is off, not even an empty tab opens, nor the browser for it.
+        const closed = existing ? null : await hold?.refusalOf("about:blank");
+        if (closed) throw refusedPage(closed);
         const profileId =
           existing || request.dispatcher ? undefined : resolveOpenProfile(open.profileId);
         if (!existing) closeIdleAgentTabs();

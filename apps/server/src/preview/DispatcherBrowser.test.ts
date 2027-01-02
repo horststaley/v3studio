@@ -640,9 +640,14 @@ it.live(
         expect(yield* garden("status", {}, opened.tabId)).toMatchObject({ downloads: [] });
         // Its dispatcher is off: nothing opens at all.
         allowed.delete(ORCHARD);
-        expect(yield* orchard("navigate", shop).pipe(Effect.flip)).toMatchObject({
-          message: expect.stringContaining("This project's dispatcher is off"),
-        });
+        for (const [operation, input] of [
+          ["navigate", shop],
+          ["open", { reuseExistingTab: false }],
+        ] as const) {
+          expect(yield* orchard(operation, input).pipe(Effect.flip), operation).toMatchObject({
+            message: expect.stringContaining("This project's dispatcher is off"),
+          });
+        }
       }),
     ),
 );
@@ -834,6 +839,7 @@ it("opens nothing while an entry among the refused sites can't be read", () => {
   const refusal = (address: string, given = sites({ all: true })) =>
     DispatcherBrowser.pageRefusal(given, studio, address)?.words ?? null;
   expect(refusal("https://shop.example.com/", unreadable)).toContain("names no site");
+  expect(refusal("about:blank", unreadable)).toContain("names no site");
   expect(DispatcherBrowser.mayLoadFrom(unreadable, studio, "cdn.example.net")).toBe(false);
   expect(refusal("https://anything.example.org/")).toBeNull();
   expect(refusal("https://app.t3.codes/")).toContain("V3 Studio never opens");

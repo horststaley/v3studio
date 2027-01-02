@@ -76,8 +76,6 @@ export const pageRefusal = (
   address: string,
 ): PageRefusal | null => {
   const url = URL.parse(address);
-  // A page the browser makes itself, or one written by the page that opened it.
-  if (url && ["about:", "data:", "chrome-error:"].includes(url.protocol)) return null;
   if (url?.protocol === "blob:") return pageRefusal(sites, studio, url.pathname);
   if (sites === null) return { words: "This project's dispatcher is off, so its browser is too." };
   if (!refusalsReadable(sites)) {
@@ -86,6 +84,8 @@ export const pageRefusal = (
         "The sites the owner refused this project's dispatcher have an entry that names no site, so no page opens until it is fixed in the project's workflow settings.",
     };
   }
+  // A page the browser makes itself, or one written by the page that opened it.
+  if (url && ["about:", "data:", "chrome-error:"].includes(url.protocol)) return null;
   if (
     (url?.protocol !== "https:" && url?.protocol !== "http:") ||
     url.port !== "" ||
