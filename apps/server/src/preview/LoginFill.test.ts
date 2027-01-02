@@ -330,6 +330,20 @@ describe("sign-in fill", () => {
       refused: ["password"],
     });
     for (const name of ["new", "again"]) expect(await value(`[name=${name}]`)).toBe("");
+    // A repeat that the page brings up only now is filled as well, on whichever side it comes.
+    const added = fresh("again").replaceAll('"', "&quot;");
+    for (const [on, where] of [
+      ["focus", "afterend"],
+      ["input", "afterend"],
+      ["input", "beforebegin"],
+    ]) {
+      const more = `on${on}="this.on${on} = null; this.insertAdjacentHTML('${where}', '${added}')"`;
+      await open(`${SITE}/late-repeat`, `<form>${user}${fresh("new", more)}</form>`);
+      expect(await fill()).toEqual(both);
+      for (const name of ["new", "again"]) {
+        expect(await value(`[name=${name}]`), `${on} ${where}`).toBe(PASSWORD);
+      }
+    }
     // The owner's own fill leaves a new password to them, as before.
     await open(`${SITE}/own`, `<form>${fresh("new")}${fresh("again")}</form>`);
     expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({ outcome: "noField" });
