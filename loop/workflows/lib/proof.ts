@@ -1,7 +1,7 @@
 // What may go to Aristotle and how a proof reads: the files a proof can take, the text that is
 // never sent, the prompt, the PR's comment and the lines the run shows. Pure, for the proof steps.
 import type { Cost, Property, Refutation, Result, Short, Standing, Stands } from "./aristotle.ts";
-import { quoted, spelled } from "./briefs.ts";
+import { quoted, spelled, written } from "./briefs.ts";
 import type {
   ProofChecked,
   ProofFar,
@@ -1127,7 +1127,10 @@ export const farNow = (
     : `${farAs(when, proved, refuted, unresolved + open, earlier)}${changed === null ? "" : ` The numbers last changed ${dayTime(changed, zone)}.`}${costs}`;
 };
 
-/** What a run under way refuted, as that card names it: the newest first, by what it states. */
+/**
+ * What a run under way refuted, as that card names it: the newest first, by what it states, and as
+ * it is written, since a card's text is markdown.
+ */
 export const refutedNow = (progress: ProofProgress | undefined) => {
   const { refutations = [] } = progress ?? {};
   if (refutations.length === 0) return undefined;
@@ -1135,11 +1138,14 @@ export const refutedNow = (progress: ProofProgress | undefined) => {
     .slice(0, 3)
     .map(
       ({ name, says, carried }) =>
-        `${inQuotes(clipped(says?.states || name, 200))}${byWhom(carried)}`,
+        `- ${inQuotes(clipped(says?.states || name, 200))}${byWhom(carried)}`,
     );
   const more = refutations.length - shown.length;
-  const names = listing(more === 0 ? shown : [...shown, `${more} more`]);
-  return `Refuted so far, as Aristotle says: ${ended(names)} It checks that only when the run ends.`;
+  return [
+    "Refuted so far, as Aristotle says:",
+    written(shown.join("\n")),
+    `${more === 0 ? "" : `And ${more} more. `}Aristotle checks that only when the run ends.`,
+  ].join("\n");
 };
 
 /** The most of a step's title the server keeps. */
@@ -1229,9 +1235,9 @@ const inPoints = (text: string, most: number): ReadonlyArray<string> => {
     const lead = points.length === 0 ? "" : "…";
     if (lead.length + rest.length <= POINT) return [...points, `${lead}${rest}`];
     if (points.length === most - 1) return [...points, `${lead}${clipped(rest, POINT - 1)}`];
-    // At the last space, unless that leaves the point near empty.
+    // At the last space, unless that leaves much of the point empty.
     const space = rest.lastIndexOf(" ", POINT - 1);
-    const point = startOf(rest, space > POINT / 2 ? space : POINT - 1);
+    const point = startOf(rest, space > POINT - 200 ? space : POINT - 1);
     points.push(`${lead}${point}`);
     rest = rest.slice(point.length).trimStart();
   }

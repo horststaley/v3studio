@@ -704,7 +704,8 @@ export const propertiesOf = (config: AristotleConfig, project: string) =>
     async (signal) => (await declarationsOf(config, project, CALL_MS, signal))?.map(marked) ?? null,
   );
 
-// The most of each of a refutation's texts, so that one fits two points of a step.
+// The most of each of a refutation's texts, so that one fits two points of a step, as `inPoints` in
+// `proof.ts` splits them.
 const REFUTED_MAX = { name: 160, states: 800, why: 1500, path: 200, paths: 5 } as const;
 /** Aristotle's words without secrets, what wouldn't show spelled out, and only then cut. */
 const words = (given: string, max: number) => cut(spelled(scrub(given)), max);

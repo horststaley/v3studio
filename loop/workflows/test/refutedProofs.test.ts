@@ -278,7 +278,7 @@ describe("what a proof that is going has refuted", () => {
       }),
     );
     expect(late(ended).split("\n\n")[1]).toBe(
-      "Refuted so far, as Aristotle says: “d holds.”, “c holds.”, “b holds.” and 1 more. It checks that only when the run ends.",
+      "Refuted so far, as Aristotle says:\n```\n- “d holds.”\n- “c holds.”\n- “b holds.”\n```\nAnd 1 more. Aristotle checks that only when the run ends.",
     );
   });
 

@@ -286,11 +286,13 @@ maintainer could get wrong:
   proof that paused or asked gets no new "Wait for a proof" for it, as the owner gave it none.
   However long Aristotle can't be read, the card stays. An answer that comes first counts, and the
   time the card was open doesn't count against the wait. After "Wait on", a look of its own
-  (`…/late/<n>/far`) gives the page what came meanwhile. The card says how far the proof was at the
-  last look: how many properties were proved, refuted and still open, when that last changed, what
-  it has cost so far, and that such numbers can stand still for hours and then jump. Its times have
-  their day, as its text stays as it was asked, and are in the project's "Time zone". Where that is
-  the server's own, as when none is picked, or the run began before runs kept it, they name it.
+  (`…/late/<n>/far`) gives the page how the proof stands by then: what Aristotle refuted and took
+  back while the card was open was never on the page, and only the dispatcher is told of it. The
+  card says how far the proof was at the last look: how many properties were proved, refuted and
+  still open, when that last changed, what it has cost so far, and that such numbers can stand still
+  for hours and then jump. Its times have their day, as its text stays as it was asked, and are in
+  the project's "Time zone". Where that is the server's own, as when none is picked, or the run
+  began before runs kept it, they name it.
 - Each look at a proof under way also says what it refuted so far, from the same
   `aristotle properties` call that gives the numbers (`standing` in `lib/aristotle.ts`), and what the
   run has cost. Each refuted property has its name, statement, counterexample, place in the code and

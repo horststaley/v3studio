@@ -587,12 +587,13 @@ describe("how a proof reads in the Workflows tab", () => {
     };
     const carried = progressOf([earlier], [], AT, [{ id: "1", mark: "refuted" }]);
     expect(refutedNow(carried)).toBe(
-      "Refuted so far, as Aristotle says: “n < 8” (by an earlier run). It checks that only when the run ends.",
+      "Refuted so far, as Aristotle says:\n```\n- “n < 8” (by an earlier run)\n```\nAristotle checks that only when the run ends.",
     );
-    // A statement's own full stop ends the sentence.
-    const stated = { ...earlier, refutation: { ...earlier.refutation, states: "n is below 8." } };
-    expect(refutedNow(progressOf([stated], [], AT))).toBe(
-      "Refuted so far, as Aristotle says: “n is below 8.” It checks that only when the run ends.",
+    // The card's text is markdown, which none of Aristotle's words are read as.
+    const states = "see ```\n[this](https://example.com) **now**";
+    const marked = { ...earlier, refutation: { ...earlier.refutation, states } };
+    expect(refutedNow(progressOf([marked], [], AT))).toBe(
+      "Refuted so far, as Aristotle says:\n````\n- “see ``` [this](https://example.com) **now**”\n````\nAristotle checks that only when the run ends.",
     );
     // One that an earlier run refuted can be taken back too.
     const proved = { ...standing("1", "proved") };
@@ -602,6 +603,27 @@ describe("how a proof reads in the Workflows tab", () => {
     expect(wholes(30, []).at(-1)).toMatch(/^Also refuted: “p\d+”, /);
     // None at all says nothing of claims.
     expect(waitingTask(["src/a.c"], progressOf([], [], AT), undefined).points).toHaveLength(1);
+  });
+
+  it("holds the longest refuted property whole, wherever its words break", () => {
+    const at = `src/${"f".repeat(196)}`;
+    const longest = {
+      ...standing("1", "refuted"),
+      name: "n".repeat(160),
+      refutation: {
+        states: "s".repeat(800),
+        // The only space near the first point's end is just past its middle.
+        why: `${"w".repeat(170)} ${"w".repeat(1329)}`,
+        at,
+        paths: Array.from({ length: 5 }, (_, n) => `${n}${"p".repeat(199)}`),
+        morePaths: 8,
+      },
+    };
+    const progress = progressOf([longest], [], AT, [{ id: "1", mark: "refuted" }]);
+    const [, first, second] = waitingTask(["src/a.c"], progress, undefined).points;
+    expect(first).toMatch(/^Refuted by an earlier run: /);
+    expect(second!.endsWith(`Its name: “${longest.name}”. In the file: “${at}”.`)).toBe(true);
+    expect([first!.length <= 2000, second!.length <= 2000]).toEqual([true, true]);
   });
 
   it("tells each refuted one once, and takes none back for a status it doesn't know", () => {
