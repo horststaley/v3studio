@@ -253,13 +253,13 @@ const STUDIO_TAKES_FROM = {
   "thread.issue.unlink": "anyone",
 } as const satisfies Record<OrchestrationV2Command["type"], "owner" | "anyone">;
 
-/** The chats a command is about: a fork and its merge name two, a delegated task its parent's. */
-const threadsNamedBy = (command: OrchestrationV2Command): ReadonlyArray<ThreadId> =>
-  "threadId" in command
-    ? [command.threadId]
-    : "parentThreadId" in command
-      ? [command.parentThreadId]
-      : [command.sourceThreadId, command.targetThreadId];
+/** The chats a command is about: a fork, its merge and a record of a new chat name two. */
+const threadsNamedBy = (command: OrchestrationV2Command): ReadonlyArray<ThreadId> => [
+  ...("threadId" in command ? [command.threadId] : []),
+  ...("parentThreadId" in command ? [command.parentThreadId] : []),
+  ...("sourceThreadId" in command ? [command.sourceThreadId] : []),
+  ...("targetThreadId" in command ? [command.targetThreadId] : []),
+];
 
 /**
  * Who a client's command comes from, where that matters: into a dispatcher's thread, and into the

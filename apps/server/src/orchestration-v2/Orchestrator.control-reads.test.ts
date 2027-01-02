@@ -795,6 +795,31 @@ it.effect("the Studio chat is listed, takes only its owner's words and stays in 
       } as never),
     );
     assert.include(JSON.stringify(moved), "belongs to no project");
+    // A workflow given this chat to continue: only the chat's own, which name its role, may.
+    const continueAs = (role?: "studio" | "builder") =>
+      orchestrator.dispatch({
+        type: "thread.workflow-step.continue",
+        commandId: CommandId.make(`continue:studio-${role}`),
+        threadId,
+        environmentId: EnvironmentId.make("environment:studio"),
+        runId: "run-card",
+        workflow: "loop-studio-change",
+        step: "tell/0",
+        ...(role === undefined ? {} : { role }),
+      });
+    for (const role of [undefined, "builder"] as const) {
+      const taken = yield* Effect.flip(continueAs(role));
+      assert.include(String("cause" in taken ? taken.cause : ""), "is the Studio chat");
+    }
+    assert.deepEqual(
+      (yield* projections.getThreadProjection(threadId)).thread.workflowRun,
+      thread.workflowRun,
+    );
+    yield* continueAs("studio");
+    assert.include((yield* projections.getThreadProjection(threadId)).thread.workflowRun, {
+      step: "tell/0",
+      role: "studio",
+    });
     yield* send("message:studio", []);
     const [running] = (yield* projections.getThreadProjection(threadId)).runs;
     // Nor by another way, whose follow-up would also write in the chat.

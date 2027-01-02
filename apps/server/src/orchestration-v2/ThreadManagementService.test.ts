@@ -274,7 +274,7 @@ it.effect("takes from any client only what neither has the Studio chat act nor c
       const named = Object.keys(member.fields).filter((field) =>
         ["threadId", "parentThreadId", "sourceThreadId", "targetThreadId"].includes(field),
       );
-      for (const field of named.includes("parentThreadId") ? ["parentThreadId"] : named) {
+      for (const field of named) {
         const other = ThreadId.make("thread:thread-management:other");
         const command = {
           type,

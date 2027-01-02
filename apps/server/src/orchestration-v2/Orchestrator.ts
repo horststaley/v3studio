@@ -13087,6 +13087,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         `Thread ${thread.id} wasn't started by a workflow step, so a step cannot continue it.`,
       );
     }
+    // Under another role it would be that step's chat, with that step's tools, and no more the
+    // owner's Studio chat. A card's workflow, which tells the chat how it ended, keeps the role.
+    if (origin.role === "studio" && command.role !== "studio") {
+      return yield* reject(`Thread ${thread.id} is the Studio chat, so a step cannot continue it.`);
+    }
     // A linked environment's run may continue only a thread its own link started for that run,
     // and only while it is still that run's: never the owner's, another link's or another run's.
     if (
