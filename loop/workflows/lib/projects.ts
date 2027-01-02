@@ -1009,6 +1009,7 @@ export const LOOP = {
       help: "From this round on, reviewers ask for changes only for what the last fix broke, for a serious fault and for what the ticket asks for and is missing. They still name everything else they find.",
       min: 1,
       max: 100,
+      picks: [1, 2, 3, 4, 5, 8, 10],
       default: LATE_ROUND,
       ...REVIEWS,
     },
