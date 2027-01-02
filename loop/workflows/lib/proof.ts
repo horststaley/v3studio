@@ -962,8 +962,9 @@ export const progressOf = (
 };
 
 /**
- * How far a proof is after `look`, from how far it `had` come. What the look couldn't read stays as
- * it last was, with its time; a cost that no look could read is null.
+ * How far a proof is after `look`, from how far it `had` come. Numbers the look couldn't read stay as
+ * they last were, with their time and cost. With numbers of its own it says too where it couldn't
+ * read the cost, as an older one would seem to be of that time.
  */
 export const later = (had: ProofFar, look: ProofFar): ProofFar => {
   const progress = look.progress ?? had.progress;
@@ -1077,32 +1078,34 @@ const byWhom = (carried: true | undefined) => (carried ? " (by an earlier run)" 
  */
 const refutedSoFar = (progress: ProofProgress, room: number): ReadonlyArray<string> => {
   const { refutations = [], back = [] } = progress;
-  const after = [
-    ...named(
-      "Aristotle took back that it refuted",
-      back.map(({ name, now }) => `${inQuotes(name)} (now ${standingWord(now)})`),
-      1,
-    ),
-    ...(refutations.length === 0
+  const claim =
+    refutations.length === 0
       ? []
       : [
           "This is what Aristotle says. It checks that only when the run ends: until then it can be looked into, but passes, fails and stops nothing.",
-        ]),
-  ];
+        ];
+  const after = claim.length + (back.length === 0 ? 0 : 1);
   const points: Array<string> = [];
   let shown = 0;
   for (const { name, says, carried } of refutations) {
     if (says === undefined) break;
     const next = inPoints(refutedPoint(name, says, carried === true), 2);
     const rest = shown + 1 < refutations.length ? 1 : 0;
-    if (points.length + next.length + rest > room - after.length) break;
+    if (points.length + next.length + rest > room - after) break;
     points.push(...next);
     shown++;
   }
   const rest = refutations
     .slice(shown)
     .map(({ name, carried }) => `${inQuotes(name)}${byWhom(carried)}`);
-  return [...points, ...named(shown === 0 ? "Refuted so far" : "Also refuted", rest, 1), ...after];
+  const lead = shown === 0 ? "Refuted so far" : "Also refuted";
+  points.push(...named(lead, rest, room - after - points.length));
+  const taken = named(
+    "Aristotle took back that it refuted",
+    back.map(({ name, now }) => `${inQuotes(name)} (now ${standingWord(now)})`),
+    room - claim.length - points.length,
+  );
+  return [...points, ...taken, ...claim];
 };
 
 /**
@@ -1197,7 +1200,7 @@ export const waitingTask = (
     total === 0
       ? `At ${clock(at, at)}, Aristotle listed no property of this run yet.`
       : `At ${clock(at, at)}, of ${count(total, "property", "properties")}: ${counted({ refuted, unresolved, proved, open })}.`;
-  const rest = [
+  const facts = [
     ...(spent === "" ? [] : [spent]),
     ...(changed === null ? [] : [`The numbers last changed at ${clock(changed, at)}.`]),
     ...(earlier === 0
@@ -1205,13 +1208,15 @@ export const waitingTask = (
       : [
           `Not counted: ${count(earlier, "other property", "other properties")} of the project, as an earlier run left ${earlier === 1 ? "it" : "them"}${earlierRefuted === 0 ? "" : `, ${earlierRefuted} refuted`}.`,
         ]),
-    ...named(
-      "Its other properties",
-      others.map(({ name, outcome }) => `${inQuotes(name)} (${standingWord(outcome)})`),
-      1,
-    ),
   ];
-  return { text, points: [numbers, ...refutedSoFar(progress, POINTS - 1 - rest.length), ...rest] };
+  const room = POINTS - 1 - facts.length;
+  const found = refutedSoFar(progress, others.length === 0 ? room : room - 1);
+  const rest = named(
+    "Its other properties",
+    others.map(({ name, outcome }) => `${inQuotes(name)} (${standingWord(outcome)})`),
+    room - found.length,
+  );
+  return { text, points: [numbers, ...found, ...facts, ...rest] };
 };
 
 export const watchOutcome = (watched: { readonly state: string }) =>

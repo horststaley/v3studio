@@ -605,6 +605,29 @@ describe("how a proof reads in the Workflows tab", () => {
     expect(waitingTask(["src/a.c"], progressOf([], [], AT), undefined).points).toHaveLength(1);
   });
 
+  it("names every other property while there is room, and what was refuted or taken back first", () => {
+    const names = (outcome: "proved" | "refuted", from: number, to: number) =>
+      Array.from({ length: to - from }, (_, n) => ({
+        ...standing(`${from + n}`, outcome),
+        name: `property_number_${from + n}`,
+        updated: null,
+      }));
+    const pointsOf = (progress: ReturnType<typeof progressOf>) =>
+      waitingTask(["src/a.c"], progress, undefined).points;
+    const proved = pointsOf(progressOf(names("proved", 100, 300), [], AT));
+    expect(proved.join(" ").match(/property_number_\d+/g)).toHaveLength(200);
+    expect(proved.length).toBeGreaterThan(4);
+    // Of each kind too many to name them all: each has its point, and says how many more there are.
+    const before = progressOf(names("refuted", 1_000, 2_000), [], AT);
+    const listed = [...names("proved", 1_000, 1_500), ...names("refuted", 1_500, 2_500)];
+    const full = pointsOf(progressOf(listed, [], AT, [], before));
+    expect(full).toHaveLength(12);
+    expect(full.every((point) => point.length <= 2_000)).toBe(true);
+    const leads = ["Refuted so far: ", "Aristotle took back ", "Its other properties: "];
+    for (const lead of leads) expect(full.some((point) => point.startsWith(lead))).toBe(true);
+    expect(full.filter((point) => / and \d+ more, on Aristotle$/.test(point))).toHaveLength(3);
+  });
+
   it("holds the longest refuted property whole, wherever its words break", () => {
     const at = `src/${"f".repeat(196)}`;
     const longest = {
@@ -685,6 +708,9 @@ describe("how a proof reads in the Workflows tab", () => {
     const since = later({ progress: numbers }, { cost: more! }).progress;
     expect(since).toEqual({ ...numbers, cost: more });
     expect(later({ progress: numbers }, { cost: null }).progress).toEqual(numbers);
+    // New numbers never have an older cost beside them.
+    const unpriced = { ...numbers, cost: null };
+    expect(later({ progress: numbers }, { progress: unpriced }).progress).toEqual(unpriced);
     // An older watch's numbers have no cost, which a look since then couldn't read.
     const { cost: _, ...older } = numbers;
     expect(later({ progress: older }, {}).progress).toEqual(older);

@@ -647,7 +647,7 @@ describe("proving a PR with Aristotle", () => {
     });
   });
 
-  const MARKS = '{ ...read, looks: "once" as const }';
+  const MARKS = '...(read.state === "asked" ? { looks: "once" as const } : {}),';
 
   /** The workflow in a folder of its own, with each text of a file in `lib` as it was before. */
   const olderVersion = (
@@ -675,7 +675,7 @@ describe("proving a PR with Aristotle", () => {
         'return { state: "asked", questions };',
       ],
       // Nor did its watches say that the next one looks before the owner is asked to wait on.
-      ["proving.ts", MARKS, "read"],
+      ["proving.ts", MARKS, ""],
     ]);
 
   it.each([
@@ -792,7 +792,7 @@ describe("proving a PR with Aristotle", () => {
   });
 
   it("asks nothing new of a run whose older version put the wait off at every question", async () => {
-    const before = olderVersion([["proving.ts", MARKS, "{ ...read, looks: true as const }"]]);
+    const before = olderVersion([["proving.ts", MARKS, MARKS.replace('"once"', "true")]]);
     try {
       const at = "proof/1/owner/7";
       const ended = await runTicket(
@@ -931,7 +931,9 @@ describe("proving a PR with Aristotle", () => {
       "proof/1/late/2",
     ]);
     // Nothing cancelled it, and nothing went on the PR as its result.
-    expect(commands(ended.world)).toEqual(["submit", "show", "properties", "show", "properties"]);
+    const look = ["show", "properties"];
+    // Each watch looks how far it is, and so does the run once the owner waits on.
+    expect(commands(ended.world)).toEqual(["submit", ...look, ...look, ...look]);
     expect(prComments(ended.world).some((body) => body.startsWith("Aristotle checked"))).toBe(
       false,
     );
