@@ -1,5 +1,5 @@
 // What may go to Aristotle, and how a proof's result reads.
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import "./globals.ts";
 import { ENDED } from "../lib/aristotle.ts";
@@ -8,6 +8,7 @@ import {
   checkedOutcome,
   contentProblems,
   differing,
+  farNow,
   folderOf,
   mergeLine,
   nameless,
@@ -534,6 +535,48 @@ describe("how a proof reads in the Workflows tab", () => {
     expect(waitingTask(["src/a.c"], progressOf([], [], AT), undefined).points).toEqual([
       "At 14:10 UTC, Aristotle listed no property of this run yet.",
     ]);
+  });
+
+  it("says on a card how far it is, with the day, by the clock the settings name", () => {
+    const listed = [
+      standing("0", "proved"),
+      standing("1", "refuted"),
+      standing("2", "unresolved"),
+      standing("3", "unknown"),
+    ];
+    const progress = progressOf(listed, [], AT);
+    const far = "1 proved, 1 refuted and 2 still open.";
+    expect(farNow(progress, "America/Los_Angeles")).toBe(
+      `On Dec 20 at 6:10 AM: ${far} The numbers last changed on Dec 20 at 5:05 AM.`,
+    );
+    expect(farNow(progress, "Asia/Vladivostok")).toBe(
+      `On Dec 21 at 12:10 AM: ${far} The numbers last changed on Dec 20 at 11:05 PM.`,
+    );
+    // UTC is named, so no one takes it for their own clock.
+    for (const zone of ["UTC", "Etc/UTC"]) {
+      expect(farNow(progress, zone)).toBe(
+        `On Dec 20 at 2:10 PM UTC: ${far} The numbers last changed on Dec 20 at 1:05 PM UTC.`,
+      );
+    }
+    expect(farNow(progressOf(listed, [{ id: "0", mark: "proved" }], AT), "UTC")).toBe(
+      "On Dec 20 at 2:10 PM UTC: 0 proved, 1 refuted and 2 still open. Not counted: 1 other property the project held before, which reads as it did. The numbers last changed on Dec 20 at 1:05 PM UTC.",
+    );
+    expect(farNow(progressOf([], [], AT), "UTC")).toBe(
+      "On Dec 20 at 2:10 PM UTC, Aristotle listed no property of this run yet.",
+    );
+    expect(farNow(undefined, "UTC")).toBeUndefined();
+  });
+
+  it.each([
+    ["UTC", "On Dec 20 at 2:10 PM UTC:"],
+    ["America/Los_Angeles", "On Dec 20 at 6:10 AM PST:"],
+  ])("names the server's own zone, %s, on that card where the settings name none", (own, says) => {
+    vi.stubEnv("TZ", own);
+    try {
+      expect(farNow(progressOf([standing("0", "proved")], [], AT), undefined)).toContain(says);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("says who answered each question, or that no one did", () => {

@@ -506,7 +506,31 @@ export const prove = (
   );
 };
 
-/** Another run still goes in the project a proof is to continue: true to wait on for it. */
+/** An answer to whether to wait on, or undefined where there is none. */
+const waitsOn = (answer: Given) => {
+  const choice = chosen(answer);
+  return choice === undefined ? undefined : choice === "Wait on";
+};
+
+/** What a run came to that went on past a card about waiting, answered so or not at all. */
+export const WENT_ON = {
+  busy: "Went on without sending anything",
+  late: (purpose: Purpose) =>
+    `Went on without the ${NOUN[purpose]}, which keeps running and may use more credits`,
+};
+
+/** Why the loop takes a card about waiting back, as the run's history says it. */
+export const noWait = (purpose: Purpose) => ({
+  over: "The other run is over",
+  ended: `The ${NOUN[purpose]} finished`,
+  paused: `Aristotle paused the ${NOUN[purpose]}`,
+  asked: `Aristotle asked something about the ${NOUN[purpose]}`,
+});
+
+/**
+ * Another run still goes in the project a proof is to continue: true to wait on for it. Like
+ * `proofLate`, undefined when no one answered, or the card was taken back.
+ */
 export const proofBusy = (
   name: string,
   asked: {
@@ -528,10 +552,14 @@ export const proofBusy = (
       kind: "proofLate",
       label: {
         ...label,
-        outcome: (answer) =>
-          chosen(answer) === "Wait on"
-            ? `Waiting up to ${asked.waited} more for the other run`
-            : "Went on without sending anything",
+        outcome: (answer) => {
+          const choice = chosen(answer);
+          return choice === undefined
+            ? undefined
+            : choice === "Wait on"
+              ? `Waiting up to ${asked.waited} more for the other run`
+              : WENT_ON.busy;
+        },
       },
       title: cut(
         `Another run still ${asked.paused ? "waits for you" : "goes"} in the Aristotle project “${cut(project, 60)}”. Wait on, for ${asked.ticket}?`,
@@ -546,16 +574,18 @@ export const proofBusy = (
       ],
       data: {
         ticket: asked.ticket,
-        body: asked.paused
-          ? "That run is paused on Aristotle, where only you can continue or stop it."
-          : "One run goes in an Aristotle project at a time, whoever started it.",
+        body: `${
+          asked.paused
+            ? "That run is paused on Aristotle, where only you can continue or stop it."
+            : "One run goes in an Aristotle project at a time, whoever started it."
+        } This card goes away once that run is over.`,
       },
       ...(asked.url === null
         ? {}
         : { links: [{ label: "The project on Aristotle", url: asked.url }] }),
       timeout: asked.timeout,
     }),
-    (answer) => chosen(answer) === "Wait on",
+    waitsOn,
   );
 };
 
@@ -626,13 +656,19 @@ export const proofQuestion = (
   );
 };
 
-/** The proof ran past the wait: true to wait on, false to go on without it. */
+/**
+ * The proof ran past the wait: true to wait on, false to go on without it. Undefined when no one
+ * answered, or the card was taken back.
+ */
 export const proofLate = (
   name: string,
   asked: {
     readonly purpose: Purpose;
     readonly ticket: string;
     readonly waited: string;
+    /** How far it is, where Aristotle gave its numbers. */
+    readonly far: string | undefined;
+    readonly url: string | null;
     readonly timeout: Duration.Input;
   },
   label?: AskLabel,
@@ -642,10 +678,14 @@ export const proofLate = (
       kind: "proofLate",
       label: {
         ...label,
-        outcome: (answer) =>
-          chosen(answer) === "Wait on"
-            ? `Waiting up to ${asked.waited} more for the ${NOUN[asked.purpose]}`
-            : `Went on without the ${NOUN[asked.purpose]}, which keeps running and may use more credits`,
+        outcome: (answer) => {
+          const choice = chosen(answer);
+          return choice === undefined
+            ? undefined
+            : choice === "Wait on"
+              ? `Waiting up to ${asked.waited} more for the ${NOUN[asked.purpose]}`
+              : WENT_ON.late(asked.purpose);
+        },
       },
       title: cut(
         `Aristotle hasn't finished ${asked.ticket}'s ${NOUN[asked.purpose]} in ${asked.waited}. Wait on?`,
@@ -658,10 +698,20 @@ export const proofLate = (
           description: `Go on to the ${NEXT[asked.purpose]} without the result. The run keeps going on Aristotle.`,
         },
       ],
-      data: { ticket: asked.ticket, body: "" },
+      data: {
+        ticket: asked.ticket,
+        body: [
+          asked.far ?? "How far it is couldn't be read.",
+          "",
+          "The numbers can stand still for hours and then jump.",
+          "",
+          `This card goes away once the ${NOUN[asked.purpose]} finishes, pauses or asks something.`,
+        ].join("\n"),
+      },
+      ...(asked.url === null ? {} : { links: [{ label: "The run on Aristotle", url: asked.url }] }),
       timeout: asked.timeout,
     }),
-    (answer) => chosen(answer) === "Wait on",
+    waitsOn,
   );
 
 /** Why a proof is paused, as its card's title says it, and then its body. */

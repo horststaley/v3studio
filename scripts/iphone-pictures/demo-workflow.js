@@ -74,6 +74,7 @@ export const demo = workflow(
       naming: "Naming",
       prove: "Prove part of a pull request",
       proofPaused: "Proof paused",
+      proofLate: "Proof still running",
     },
   },
   Effect.fn(function* ({ kind, project, ticket: known }) {
@@ -245,6 +246,16 @@ export const demo = workflow(
         credits: "none",
         far: "So far: 5 proved, 1 refuted and 12 still open.",
         url: "https://example.com/valves",
+        timeout: "7 days",
+      });
+    } else if (kind === "late") {
+      yield* ticket(project, "DEMO-32", "Mix the compost by weight");
+      yield* loopCards.proofLate("late", {
+        purpose: "proof",
+        ticket: "DEMO-32",
+        waited: "6 hours",
+        far: "On Mar 2 at 7:40 AM: 7 proved, 1 refuted and 4 still open. The numbers last changed on Mar 2 at 4:05 AM.",
+        url: "https://example.com/compost",
         timeout: "7 days",
       });
     } else if (kind === "advised") {

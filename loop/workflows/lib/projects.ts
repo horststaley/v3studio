@@ -273,6 +273,8 @@ export const Project = Schema.Struct({
   github: Machine.fields.github,
   boxes: Schema.optional(Schema.String),
   aristotle: Schema.optional(Aristotle),
+  /** The project's time zone, for the card about a late proof; absent where it is the server's own. */
+  zone: Schema.optional(Schema.String),
   templates: Schema.Struct({
     dispatch: Schema.String,
     builder: Schema.String,
@@ -446,9 +448,12 @@ interface Fields {
   readonly brief_weekly?: string;
 }
 
+/** The project's time zone, the server's unless its settings name one. */
+const zoneOf = (fields: Fields) => (fields.dispatcher_zone ?? SERVER_ZONE).trim();
+
 /** When a project's digest and weekly report go out, each only while it is on. */
 const plansOf = (fields: Fields): { readonly digest?: Plan; readonly weekly?: Plan } => {
-  const zone = (fields.dispatcher_zone ?? SERVER_ZONE).trim();
+  const zone = zoneOf(fields);
   const digest = timesIn(fields.dispatcher_digest_times ?? DIGEST_TIMES);
   const weekly = timesIn(fields.dispatcher_weekly_time ?? WEEKLY_TIME);
   if (!isZone(zone)) return {};
@@ -633,7 +638,7 @@ const problems = (
           message: `Write at most ${BRIEF_MOST.toLocaleString("en-US")} characters`,
         });
       }
-      if (!isZone((fields.dispatcher_zone ?? SERVER_ZONE).trim())) {
+      if (!isZone(zoneOf(fields))) {
         found.push({
           field: "dispatcher_zone",
           message: "Write the time zone as its region and city, such as Europe/Paris, or UTC",
@@ -921,6 +926,13 @@ export const LOOP = {
       help: "The branch that finished changes merge into.",
       ...PROJECT,
     },
+    dispatcher_zone: {
+      kind: "text",
+      title: "Time zone",
+      help: "For the times on cards, the digest and the weekly report, such as America/Los_Angeles or Europe/Paris.",
+      default: SERVER_ZONE,
+      ...PROJECT,
+    },
     labels: {
       kind: "choices",
       from: "tracker-labels",
@@ -1120,14 +1132,6 @@ export const LOOP = {
       ...DISPATCHER_MORE,
       when: ["dispatcher_weekly"],
     },
-    dispatcher_zone: {
-      kind: "text",
-      title: "Time zone",
-      help: "For the digest and the weekly report, such as America/Los_Angeles or Europe/Paris.",
-      default: SERVER_ZONE,
-      ...DISPATCHER_MORE,
-      when: ["dispatcher_digest", "dispatcher_weekly"],
-    },
     brief_dispatch: {
       kind: "long-text",
       title: "Planner's brief",
@@ -1284,6 +1288,9 @@ export const readProject = (loop: Loop, name: string) =>
                 : { folders: fields.prove_folders }),
             }
           : undefined;
+      const zone = zoneOf(fields);
+      // The settings fill in the server's own where none is picked.
+      const zoned = zone === SERVER_ZONE || !isZone(zone) ? {} : { zone };
       const reviewers = fields.reviewers ?? [];
       return {
         project: fields.project,
@@ -1325,7 +1332,7 @@ export const readProject = (loop: Loop, name: string) =>
         github: machine.github,
         ...(machine.boxes === undefined ? {} : { boxes: machine.boxes }),
         // Only a project that proves carries where Aristotle is.
-        ...(prove === undefined || aristotle === undefined ? {} : { prove, aristotle }),
+        ...(prove === undefined || aristotle === undefined ? {} : { prove, aristotle, ...zoned }),
         templates: {
           dispatch: fields.brief_dispatch,
           builder: fields.brief_builder,

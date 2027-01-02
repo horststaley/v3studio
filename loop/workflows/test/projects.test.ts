@@ -195,6 +195,15 @@ describe("the loop's settings", () => {
       weekly: { times: ["09:00"], zone, day: 5 },
     });
   });
+  it("shows the time zone whatever else is on, with the server's as its default", () => {
+    settingsWith({});
+    const field = LOOP.fields.dispatcher_zone;
+    expect(field).toMatchObject({
+      title: "Time zone",
+      default: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
+    expect(field).not.toHaveProperty("when");
+  });
   it("refuses a time or a time zone that isn't one, and a brief no message could hold", () => {
     settingsWith({});
     const wrong = {
@@ -489,6 +498,23 @@ describe("readProject", () => {
         const nights = yield* readProject(declared(), "example");
         expect(nights.prove).toEqual({ each: "night", wait: "6 hours" });
       }),
+  );
+  it.effect("keeps a time zone other than the server's own, for a project that proves", () =>
+    Effect.gen(function* () {
+      const zoned = (values: Record<string, unknown>) =>
+        Effect.map(
+          readProject(
+            savedAs((now) => ({ ...now, ...values })),
+            "example",
+          ),
+          ({ zone }) => zone,
+        );
+      settingsWith({ prove: { wait: "6 hours" } }, {}, { aristotle });
+      expect(yield* zoned({})).toBeUndefined();
+      expect(yield* zoned({ dispatcher_zone: " Europe/Paris " })).toBe("Europe/Paris");
+      expect(yield* zoned({ dispatcher_zone: "Paris time" })).toBeUndefined();
+      expect(yield* zoned({ prove: false })).toBeUndefined();
+    }),
   );
   it("refuses a relative path to Aristotle's CLI or login", () => {
     settingsWith(

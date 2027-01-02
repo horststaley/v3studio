@@ -375,6 +375,19 @@ export const CreditsLeft = Schema.NullOr(Schema.Literals(["some", "none"]));
 export const PauseOver = Schema.Literals(["went on", "came", "answered", "unsaid"]);
 
 /**
+ * What ended the looks beside a card that asks whether to wait on: the proof `ended`, `paused` or
+ * `asked` something, the other run in its project is `over`, or the card was `answered` or not.
+ */
+export const LateOver = Schema.Literals([
+  "ended",
+  "paused",
+  "asked",
+  "over",
+  "answered",
+  "unanswered",
+]);
+
+/**
  * What every watch keeps: how long it waited, and, since watches kept it, how long it might. `seen`
  * where it saw the run paused, so that a later one which doesn't find the run is an error.
  */

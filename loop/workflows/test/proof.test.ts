@@ -2176,7 +2176,7 @@ const withoutProofs = () => {
     [/\n {2}prove: Schema\.optional\([\s\S]*?\n {2}\),/, ""],
     [/\n {8}\.\.\.\(prove === undefined[^\n]*/, ""],
   ]);
-  if (/proving|proofs/.test(ticket) || /\{ prove, aristotle \}/.test(settings)) {
+  if (/proving|proofs/.test(ticket) || /\{ prove, aristotle/.test(settings)) {
     throw new Error("The copy still proves.");
   }
   return folder;

@@ -1358,6 +1358,9 @@ export const standsNow = (
     return { stands: answered ? "ended" : "unknown", url };
   }).pipe(Effect.orElseSucceed(() => ({ stands: "unknown" as const, url: null })));
 
+/** Whether an answer to a question can still reach Aristotle, as where it doesn't say. */
+const isPending = (question: unknown) => ["", "PENDING"].includes(text(field(question, "state")));
+
 /** The questions of the task with no answer, or null when the CLI doesn't list them. */
 const openQuestions = async (
   config: AristotleConfig,
@@ -1374,12 +1377,11 @@ const openQuestions = async (
   const asked = field(json(exit), "questions");
   if (!Array.isArray(asked)) return null;
   return asked
-    .filter((question) => ["PENDING", "UNANSWERED"].includes(text(field(question, "state"))))
+    .filter((question) => isPending(question) || field(question, "state") === "UNANSWERED")
     .map((question) => ({
       id: text(field(question, "question_id")),
       content: questionText(question),
-      /** Whether an answer can still reach Aristotle. */
-      pending: field(question, "state") === "PENDING",
+      pending: isPending(question),
     }));
 };
 
@@ -1422,10 +1424,7 @@ export const watch = (
     const asked = field(reply, "questions");
     if (exit.code === 10 && Array.isArray(asked) && status !== "PAUSED") {
       const questions = asked
-        .filter((question) => {
-          const state = text(field(question, "state"));
-          return state === "" || state === "PENDING";
-        })
+        .filter(isPending)
         .map((question) => ({
           id: text(field(question, "question_id")),
           content: questionText(question),
@@ -1505,6 +1504,41 @@ export const wentOn = (
         : (status !== "" || now === null) && exit.code !== 2 && exit.code !== 5;
     return passes ? false : null;
   }).pipe(Effect.orElseSucceed(() => null));
+
+/**
+ * What the next `watch` of a run under way would find: that it `ended` or `paused`, or `asked`
+ * something not `handled` yet; null while it works on, or Aristotle doesn't say. `watch` itself
+ * decides, as only it learns whether the CLI waits for an answer. It is asked only where a look that
+ * waits for nothing leaves it something to find, as it waits for as long as a run works.
+ */
+export const newsOf = Effect.fn("newsOf")(
+  function* (
+    config: AristotleConfig,
+    project: string,
+    task: string | null,
+    before: Before | undefined,
+    handled: ReadonlyArray<string>,
+  ) {
+    const maybe = yield* attempt(async (signal) => {
+      const now = field(await look(config, project, task, signal), "task");
+      const status = text(field(now, "status"));
+      if (WORKING.has(status)) {
+        const open = await openQuestions(config, project, task, signal);
+        return open?.some(({ id, pending }) => pending && !handled.includes(id)) === true;
+      }
+      // One that hasn't moved past `before` still shows its last run.
+      const updated = text(field(now, "last_updated_at")) || null;
+      return ENDED.has(status) && (before?.updated === undefined || newer(updated, before.updated));
+    });
+    if (!maybe) return null;
+    const found = yield* watch(config, project, task, LOOK_MS, before);
+    if (found.state === "ended" || found.state === "paused") return found.state;
+    const fresh =
+      found.state === "asked" && found.questions.some(({ id }) => !handled.includes(id));
+    return fresh ? ("asked" as const) : null;
+  },
+  Effect.orElseSucceed(() => null),
+);
 
 /**
  * Sends one answer, if a look right before it finds the task still working: `ended` or `paused` when

@@ -87,11 +87,12 @@ const taskJson = (task, status) => ({
       : (task.script.result?.summary ?? ""),
   out_of_credits_scope: status === "PAUSED" ? (task.script.result.scope ?? null) : null,
 });
-/** The task's questions with no answer, less those it went on without. */
+/** The task's questions with no answer, less those it went on without or asks only later. */
 const openOf = (task) =>
   (task.script.questions ?? []).filter(
     (question) =>
       !(question.id in task.answers) &&
+      (task.looks ?? 0) >= (task.script.asksAtLook ?? 0) &&
       !(task.script.goesOnAfter !== undefined && task.watches > task.script.goesOnAfter),
   );
 /** Whether it has ended with its questions open, which its next watch or look then finds. */
@@ -519,9 +520,20 @@ if (command === "show" && !args.includes("--non-interactive")) {
   if (state.looks === "limited") process.exit(6);
   const task = taskById(state, option("--task"));
   const project = state.projects.find((each) => each.id === task.project);
+  task.looks = (task.looks ?? 0) + 1;
+  const unread = task.script.lookExits?.[task.looks];
+  if (unread !== undefined) {
+    write(state);
+    process.stderr.write(unread === 5 ? "Not signed in\n" : "The server didn't answer\n");
+    process.exit(unread);
+  }
   const pause = pausedNow(state, task, task.watches);
-  if (endedAsking(task)) end(state, task);
+  if (endedAsking(task) || task.looks >= task.script.endsAtLook) end(state, task);
   write(state);
+  if (task.script.lookTakes !== undefined) {
+    release();
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, task.script.lookTakes);
+  }
   const limit = Number(option("--limit") ?? 0);
   print({
     project_id: project.id,
@@ -603,12 +615,13 @@ if (command === "show") {
   // Once ended, only a conversation project that completed still gives its questions, and then
   // without its properties. Any other end reads as if nothing had been asked.
   const { conversation } = state.projects.find((each) => each.id === task.project);
+  const over = task.ended && task.again !== true;
   const asksOn =
     conversation && ["COMPLETE", "COMPLETE_WITH_ERRORS"].includes(task.script.result?.status);
   const ask = () => {
     print({
       project_id: task.project,
-      task: endsAsking
+      task: over
         ? taskJson(task, task.script.result.status)
         : waits(task)
           ? waitingJson(task)
@@ -617,14 +630,14 @@ if (command === "show") {
         question_id: question.id,
         content: question.content,
         suggestions: question.suggestions ?? [],
-        state: "PENDING",
+        state: over && task.script.closes === true ? "UNANSWERED" : (question.state ?? "PENDING"),
       })),
     });
     process.exit(10);
   };
   // It asks only as the first watch's time runs out.
   const late = task.script.asksLate === true && task.watches === 1;
-  if (open.length > 0 && (!endsAsking || asksOn) && !late) ask();
+  if (open.length > 0 && (!over || asksOn) && !late) ask();
   if (task.watches === task.script.signedOutAt) {
     // The login is gone.
     process.stderr.write("Not signed in\n");
@@ -632,7 +645,7 @@ if (command === "show") {
   }
   const holding =
     late ||
-    ((task.script.hold === true || task.again === true) &&
+    (((task.script.hold === true && !task.ended) || task.again === true) &&
       (task.script.endOnWatch === undefined || task.watches < task.script.endOnWatch));
   if (holding) {
     release();
@@ -710,7 +723,7 @@ if (command === "questions" && !args.includes("--answer")) {
               ? "IGNORED"
               : task.ended && (!project.conversation || task.script.closes === true)
                 ? "UNANSWERED"
-                : "PENDING",
+                : (question.state ?? "PENDING"),
       })),
     ),
   });
