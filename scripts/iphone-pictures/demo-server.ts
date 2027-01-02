@@ -12,6 +12,7 @@ import { startLinear } from "./demo-linear.ts";
 import { startLogins } from "./demo-logins.ts";
 import { adviseOn, askedLast, encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
 import { giveChat, startWork } from "./demo-dispatcher.ts";
+import { lengthenChats } from "./demo-long-chats.ts";
 import { addSeedOrder, addThread, askForLogin } from "./demo-secret.ts";
 import { waterTicket } from "./demo-tickets.ts";
 
@@ -116,6 +117,7 @@ export const startDemo = Effect.fn("startDemo")(
       // Below the seed order, which an open Duo's list has no room for further down.
       minutes: 1510,
     });
+    yield* lengthenChats(dbPath);
     yield* serve;
     yield* askForLogin(dbPath);
     yield* linear.bringOver(port);
@@ -144,7 +146,8 @@ export const startDemo = Effect.fn("startDemo")(
     // A command returns once its run is there, which may be before its question.
     yield* adviseOn(
       dbPath,
-      "advised",
+      // The loop names a merge question by the commit it is about.
+      `merge/${"24".repeat(20)}`,
       "The reminder names no plant, so a bed with three kinds gets the same line three times.",
     ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
     for (const name of ["late", "paused", "prove", "spec", "login", "key", "setup"]) {

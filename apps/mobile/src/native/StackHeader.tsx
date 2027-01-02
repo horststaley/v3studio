@@ -170,6 +170,7 @@ function stabilizeOptionFunctions(
 
 export type ScreenOptions = NativeStackNavigationOptions & {
   readonly headerMinimizationDisabled?: boolean;
+  readonly unstable_headerMinimizationBehavior?: "onScrollUp" | "never";
 };
 
 /**
