@@ -13,6 +13,7 @@ import { isEditableFocused } from "../../lib/editableFocus";
 import { surfaceShortcutKey } from "../../lib/surfaceShortcutKey";
 import { cn } from "../../lib/utils";
 import { needsYouBegunAtom } from "../../state/needsYou";
+import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "../chat/composerFocusRedirect";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 
@@ -23,7 +24,7 @@ function useSkipKey(skip: (() => void) | null) {
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     if (surfaceShortcutKey(event) !== "s" || isEditableFocused(event.target)) return;
     // An open dialog or menu keeps its keys, wherever the focus is.
-    if (document.querySelector(FLOATING) !== null) return;
+    if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null) return;
     event.preventDefault();
     skip();
   });
@@ -34,8 +35,6 @@ function useSkipKey(skip: (() => void) | null) {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
 }
-const FLOATING =
-  '[data-open][data-slot$="popup"]:not([data-slot="toast-popup"], [data-slot="tooltip-popup"]), [data-context-menu="true"]';
 
 /** Whether the walk's open card has stood for as long as one that opened by itself takes no press. */
 export function useNeedsYouStood(walk: NeedsYouWalk | null): boolean {
@@ -138,7 +137,7 @@ export function NeedsYouOpenCard({
   const card = useRef<HTMLDivElement>(null);
   const key = needsYouOpenKey(walk) ?? "";
   const resting = needsYouRests(walk, stood);
-  const movedOn = walk.at > 0 && walk.byItself && stood;
+  const movedOn = walk.opening > 1 && walk.byItself && stood;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the button that was pressed is gone with its card, which leaves the keyboard nowhere: DOM focus goes to the new card once it takes a press
   useEffect(() => {
     const focused = document.activeElement;

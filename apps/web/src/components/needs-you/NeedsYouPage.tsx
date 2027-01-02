@@ -173,7 +173,13 @@ export function NeedsYouPage() {
   const gt = useGT();
   const navigate = useNavigate();
   const router = useRouter();
-  const search = useSearch({ from: "/_chat/needs-you" });
+  const searched = useSearch({ from: "/_chat/needs-you" }).item;
+  // The route's own search comes a moment after the walk has moved, which would show the card before once more.
+  const address = useLocation({
+    select: ({ pathname, search }) =>
+      pathname !== "/needs-you" ? null : typeof search.item === "string" ? search.item : undefined,
+  });
+  const named = address === null ? searched : address;
   const items = useAtomValue(needsYou.itemsAtom);
   const unlisted = useAtomValue(needsYou.unlistedAtom);
   const [walk, step] = useAtom(needsYouWalkAtom);
@@ -184,15 +190,12 @@ export function NeedsYouPage() {
   const walkKey = needsYouOpenKey(walk);
   // A notification names its card in the address, without a walk through the others.
   const notified = useLocation({ select: (location) => location.state.notifiedCard });
-  const isNotified = search.item !== undefined && notified === search.item;
+  const isNotified = named !== undefined && notified === named;
   const linked =
-    search.item === walkKey && !isNotified
-      ? undefined
-      : items.find((item) => item.key === search.item);
+    named === walkKey && !isNotified ? undefined : items.find((item) => item.key === named);
   // A card opened from elsewhere, whose answer was begun here when it went away.
-  const begun = useAtomValue(needsYouBegunAtom(search.item ?? ""));
-  const held =
-    linked === undefined && search.item !== walkKey && begun !== null ? search.item : undefined;
+  const begun = useAtomValue(needsYouBegunAtom(named ?? ""));
+  const held = linked === undefined && named !== walkKey && begun !== null ? named : undefined;
   const first =
     wide && linked === undefined && held === undefined && needsYouWalkOver(walk)
       ? needsYouFirst(items, walk)?.key
@@ -204,15 +207,14 @@ export function NeedsYouPage() {
   }, [first]);
   // The address still names a card that the walk passed over while this page was away.
   const behind =
-    search.item !== undefined &&
-    search.item !== walkKey &&
+    named !== undefined &&
+    named !== walkKey &&
     linked === undefined &&
     held === undefined &&
     !isNotified &&
     walk !== null &&
-    walk.cards.slice(0, walk.at).some((card) => card.key === search.item);
-  const followed =
-    behind || (linked === undefined && search.item !== undefined && search.item === walkKey);
+    walk.cards.slice(0, walk.at).some((card) => card.key === named);
+  const followed = behind || (linked === undefined && named !== undefined && named === walkKey);
   const walking =
     linked !== undefined || held !== undefined || (!wide && (walkKey === undefined || !followed))
       ? null
@@ -234,7 +236,7 @@ export function NeedsYouPage() {
     (wide &&
       linked === undefined &&
       held === undefined &&
-      search.item !== walkKey &&
+      named !== walkKey &&
       needsYouUnderWay(walk));
   const catchUpAddress = useEffectEvent(() => show(walkKey, true));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the address follows a walk that went on with no press here: typing on its first card, or a card in the address that is gone
