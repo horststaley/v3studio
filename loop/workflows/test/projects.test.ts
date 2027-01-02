@@ -425,6 +425,7 @@ describe("how the loop's settings are picked", () => {
     expect(typed({ ...LOOP.shared, ...LOOP.fields }).toSorted()).toEqual(
       Object.keys(TYPED).toSorted(),
     );
+    expect(Object.values(TYPED).filter((reason) => reason.trim() === "")).toEqual([]);
   });
 
   it("with each default among what is offered", () => {

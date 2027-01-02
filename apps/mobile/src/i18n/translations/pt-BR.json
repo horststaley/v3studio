@@ -7635,7 +7635,7 @@
   "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
   "3a600e098ee2bf25": ["Escreva só o nome do site, como ", ["one"], " ou ", ["all"], ", sem https:// e sem página."],
   "7bf1a80ecce86f52": [["site"], " já está na lista."],
-  "d6a310691ecda715": ["De ", ["min"], " a ", ["max"]],
+  "4f7b3dbbd7b0a2b3": ["Um número inteiro de ", ["min"], " a ", ["max"]],
   "469c770b639063f2": [["days", "plural", { "one": ["cerca de ", ["days"], " dia"], "many": ["cerca de ", ["days"], " dias"], "other": ["cerca de ", ["days"], " dias"] }]],
   "161d097c56eb02f7": [["hours", "plural", { "one": ["cerca de ", ["hours"], " hora"], "many": ["cerca de ", ["hours"], " horas"], "other": ["cerca de ", ["hours"], " horas"] }]],
   "c4509af523efdfbb": [["minutes", "plural", { "one": ["cerca de ", ["minutes"], " minuto"], "many": ["cerca de ", ["minutes"], " minutos"], "other": ["cerca de ", ["minutes"], " minutos"] }]],

@@ -12992,7 +12992,7 @@
   "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
   "3a600e098ee2bf25": ["Skriv bara webbplatsens namn, till exempel ", ["one"], " eller ", ["all"], ", utan https:// och utan sida."],
   "7bf1a80ecce86f52": [["site"], " finns redan i listan."],
-  "d6a310691ecda715": ["Från ", ["min"], " till ", ["max"]],
+  "4f7b3dbbd7b0a2b3": ["Ett heltal från ", ["min"], " till ", ["max"]],
   "469c770b639063f2": [["days", "plural", { "one": ["cirka ", ["days"], " dag"], "other": ["cirka ", ["days"], " dagar"] }]],
   "161d097c56eb02f7": [["hours", "plural", { "one": ["cirka ", ["hours"], " timme"], "other": ["cirka ", ["hours"], " timmar"] }]],
   "c4509af523efdfbb": [["minutes", "plural", { "one": ["cirka ", ["minutes"], " minut"], "other": ["cirka ", ["minutes"], " minuter"] }]],

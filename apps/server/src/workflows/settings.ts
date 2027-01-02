@@ -641,8 +641,15 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
   if (input.kind !== "number" && (input.picks !== undefined || input.takes !== undefined)) {
     throw new Error(`${at}: only a number field takes \`picks\` and \`takes\`.`);
   }
-  if (input.picks !== undefined && !Array.isArray(input.picks)) {
-    throw new Error(`${at}'s picks are a list of numbers.`);
+  if (input.picks !== undefined) {
+    // An optional field's value may be missing, but none of its picks may.
+    if (!Array.isArray(input.picks) || !input.picks.every(Number.isInteger)) {
+      throw new Error(`${at}'s picks are a list of whole numbers.`);
+    }
+    // The app says both beside "Custom", and takes no number outside them.
+    if (input.min === undefined || input.max === undefined) {
+      throw new Error(`${at}: a field with \`picks\` has a \`min\` and a \`max\`.`);
+    }
   }
   if (input.pickHelp !== undefined && input.pick === undefined && input.picks === undefined) {
     throw new Error(`${at}: only a field with \`pick\` or \`picks\` takes \`pickHelp\`.`);
@@ -691,7 +698,7 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
     ...(input.zone === undefined ? {} : { zone: input.zone }),
     ...(input.found === true ? { found: true } : {}),
     ...(input.pick === undefined ? {} : { pick: input.pick }),
-    ...(input.pick === "zone" ? { zones: zoneNames() } : {}),
+    ...(input.pick === "zone" ? { zones: zoneNames(), zonesBefore: RENAMED_ZONES } : {}),
     ...(input.pickHelp === undefined ? {} : { pickHelp: input.pickHelp }),
     ...(input.pattern === undefined ? {} : { pattern: input.pattern }),
     ...(input.picks === undefined ? {} : { picks: [...input.picks] }),

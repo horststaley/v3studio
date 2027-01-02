@@ -40,6 +40,7 @@ import {
   NumberFieldInput,
 } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { useNowMs } from "./WorkflowQuestionCard";
 
 const NONE = "\u0000none";
 const CUSTOM = "\u0000custom";
@@ -101,7 +102,6 @@ export function PickedNumber({
             max={field.max}
             step={1}
             disabled={disabled}
-            aria-label={gt`Custom number`}
             // Emptied to type another, it keeps the last one.
             onValueChange={(next) => {
               if (next !== null) onChange(Math.round(next));
@@ -109,7 +109,7 @@ export function PickedNumber({
           >
             <NumberFieldGroup>
               <NumberFieldDecrement />
-              <NumberFieldInput />
+              <NumberFieldInput aria-label={gt`Custom number`} />
               <NumberFieldIncrement />
             </NumberFieldGroup>
           </NumberField>
@@ -126,7 +126,7 @@ export function PickedZone({ field, value, disabled, onChange }: PickedProps) {
   const m = useMessages();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [now, setNow] = useState(0);
+  const now = useNowMs();
   const used = typeof value === "string" ? value.trim() : "";
   const device = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   const choices = open ? zoneChoices(field, value, device, query, m) : [];
@@ -144,7 +144,6 @@ export function PickedZone({ field, value, disabled, onChange }: PickedProps) {
       onOpenChange={(next) => {
         setOpen(next);
         setQuery("");
-        setNow(Date.now());
       }}
       disabled={disabled}
       onValueChange={(next) => {
@@ -209,13 +208,13 @@ export function PickedTimes({
   const gt = useGT();
   /** What a time field shows while it is typed in: half a time is no value yet. */
   const [typed, setTyped] = useState<{ readonly at: number; readonly text: string } | null>(null);
-  /** A time given that another row has: it isn't taken. */
-  const [twice, setTwice] = useState<{ readonly at: number; readonly time: string } | null>(null);
   const words = several ? wordsIn(value) : [typeof value === "string" ? value.trim() : ""];
   const added = nextTime(words);
   const rows = words.map((word, at) => {
     const time = word === "" ? gt`None` : timeText(word);
     const saved = clockTime(word);
+    /** A time typed here that another row has: it isn't taken. */
+    const twice = typed?.at === at && hasWord(words, typed.text, at) ? typed.text : null;
     return (
       // By its place: a row keeps its field while its time changes.
       // oxlint-disable-next-line react/no-array-index-key -- a time is no key, as it changes while it is typed.
@@ -231,21 +230,18 @@ export function PickedTimes({
             onChange={(event) => {
               const next = event.target.value;
               setTyped({ at, text: next });
-              setTwice(null);
-              if (next === "" || next === saved) return;
-              if (hasWord(words, next, at)) return setTwice({ at, time: next });
+              if (next === "" || next === saved || hasWord(words, next, at)) return;
               onChange(withWord(words, next, at));
             }}
           />
-          {several ? (
+          {several && (words.length > 1 || field.optional) ? (
             <Button
               variant="ghost"
               size="icon-xs"
-              disabled={disabled || (words.length === 1 && !field.optional)}
+              disabled={disabled}
               aria-label={gt`Remove ${{ time }}`}
               onClick={() => {
                 setTyped(null);
-                setTwice(null);
                 onChange(withoutWord(words, at));
               }}
             >
@@ -256,9 +252,9 @@ export function PickedTimes({
         {saved === null && word !== "" ? (
           <p className="text-xs text-warning-foreground">{gt`Set to ${{ word }}, which isn't a time.`}</p>
         ) : null}
-        {twice?.at === at ? (
+        {twice !== null ? (
           <p className="text-xs text-destructive-foreground" role="alert">
-            {gt`${{ time: timeText(twice.time) }} is on the list already.`}
+            {gt`${{ time: timeText(twice) }} is on the list already.`}
           </p>
         ) : null}
       </div>
@@ -272,10 +268,7 @@ export function PickedTimes({
           variant="outline"
           size="sm"
           disabled={disabled}
-          onClick={() => {
-            setTwice(null);
-            onChange(withWord(words, added));
-          }}
+          onClick={() => onChange(withWord(words, added))}
         >
           <PlusIcon />
           <T>Add a time</T>

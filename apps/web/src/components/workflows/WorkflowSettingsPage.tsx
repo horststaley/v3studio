@@ -662,7 +662,10 @@ function GroupEditor({
       ) : null}
       <div className="flex flex-wrap items-center justify-between gap-3 px-1">
         <div className="flex min-w-0 items-center gap-3">
-          <h3 className="truncate text-base font-semibold">
+          {/* A narrow window has the entry's name in the picker above. */}
+          <h3
+            className={cn("truncate text-base font-semibold", picked !== null && "hidden md:block")}
+          >
             {picked === null ? declaration.title : called.entry(picked)}
           </h3>
           {picked === null || shownEntry === undefined ? null : (
@@ -673,11 +676,14 @@ function GroupEditor({
                 onCheckedChange={(on) => setEntry(picked, (current) => ({ ...current, on }))}
                 aria-label={gt`Starts runs`}
               />
-              {shownEntry.on ? (
-                <T context="a workflow project that starts runs">On</T>
-              ) : (
-                <T context="a workflow project turned off">Off</T>
-              )}
+              <span className="md:hidden">{gt`Starts runs`}</span>
+              <span className="hidden md:inline">
+                {shownEntry.on ? (
+                  <T context="a workflow project that starts runs">On</T>
+                ) : (
+                  <T context="a workflow project turned off">Off</T>
+                )}
+              </span>
             </label>
           )}
         </div>

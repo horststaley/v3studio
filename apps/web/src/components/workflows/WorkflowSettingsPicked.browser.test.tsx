@@ -54,7 +54,7 @@ const Looks = (props: ControlProps) => <PickedNumber {...props} takes="2 minutes
 
 describe("the picked settings", () => {
   it("changes, adds and removes a time, and takes none twice", async () => {
-    const { saved, Control } = setup(Times, {}, "8:30 18:00");
+    const { saved, Control } = setup(Times, { optional: false }, "8:30 18:00");
     await using screen = await render(<Control />);
     const first = screen.getByLabelText(`Digest time, ${timeText("08:30")}`);
     await expect.element(first).toHaveValue("08:30");
@@ -66,15 +66,21 @@ describe("the picked settings", () => {
       .element(screen.getByRole("alert"))
       .toHaveTextContent(`${timeText("18:00")} is on the list already.`);
     expect(saved).toEqual([]);
+    // Left like that, the row is back at its own time and has nothing to say.
+    await userEvent.tab();
+    await expect.element(first).toHaveValue("08:30");
+    await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
     await userEvent.fill(first, "07:15");
     expect(saved).toEqual(["07:15 18:00"]);
 
     await userEvent.click(screen.getByRole("button", { name: "Add a time" }));
     expect(saved.at(-1)).toBe("07:15 18:00 12:00");
-    for (const time of ["07:15", "18:00", "12:00"]) {
+    for (const time of ["07:15", "18:00"]) {
       await userEvent.click(screen.getByRole("button", { name: `Remove ${timeText(time)}` }));
     }
-    expect(saved.slice(2)).toEqual(["18:00 12:00", "12:00", undefined]);
+    expect(saved.slice(2)).toEqual(["18:00 12:00", "12:00"]);
+    // A digest needs a time, so the last one stays.
+    await expect.element(screen.getByRole("button", { name: /^Remove/ })).not.toBeInTheDocument();
   });
 
   it("adds a site, and refuses a wrong one at once with why", async () => {
@@ -88,10 +94,16 @@ describe("the picked settings", () => {
     const add = screen.getByRole("button", { name: "Add a site" });
     await userEvent.fill(name, "https://api.example.com/v1");
     await userEvent.click(add);
-    await expect.element(screen.getByRole("alert")).toHaveTextContent("without https://");
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent(
+        "Write the site's name alone, such as docs.example.com or *.example.com, without https:// and without a page.",
+      );
     await userEvent.fill(name, "docs.example.com");
     await userEvent.click(add);
-    await expect.element(screen.getByRole("alert")).toHaveTextContent("on the list already");
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent("docs.example.com is on the list already.");
     expect(saved).toEqual([]);
 
     await userEvent.fill(name, "*.example.org");
@@ -175,7 +187,8 @@ async function frameAt(width: number) {
           onPick={setPicked}
           onAdd={() => asked.push("set up")}
         >
-          <div style={{ height: 3000 }}>Every setting</div>
+          {/* On a layer of its own, as the badge of a provider's icon is. */}
+          <div style={{ height: 3000, position: "relative", zIndex: 10 }}>Every setting</div>
         </WorkflowSettingsFrame>
       </div>
     );
@@ -206,9 +219,18 @@ describe("the project of the settings", () => {
     scroll();
     await expect.element(picker).toBeInViewport();
     expect(top()).toBeGreaterThanOrEqual(0);
+    const at = picker.element().getBoundingClientRect();
+    const seen = document.elementFromPoint(at.left + at.width / 2, at.bottom - 2);
+    expect(picker.element().contains(seen)).toBe(true);
+
     await userEvent.click(picker);
     const offered = page.getByRole("option");
     await expect.element(offered.nth(3)).toBeVisible();
+    // Inside the window, as wide as the picker it opened from.
+    const list = () =>
+      document.querySelector('[data-slot="select-popup"]')?.getBoundingClientRect();
+    await expect.poll(() => list()?.left).toBeCloseTo(at.left, 0);
+    await expect.poll(() => list()?.right).toBeCloseTo(at.right, 0);
     expect(offered.elements().map((option) => option.textContent)).toEqual([
       "Garden",
       "Kitchen (off)",

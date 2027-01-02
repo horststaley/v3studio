@@ -900,7 +900,8 @@ export const LOOP = {
       title: "Digest time",
       help: "In the project's time zone, on a 24-hour clock, such as 08:30. For more than one a day, put a space between them: 08:30 18:00.",
       pick: "times",
-      pickHelp: "In the project's time zone. It can come more than once a day.",
+      pickHelp:
+        "In the project's time zone. It can come more than once a day. One time always stays: for no digest, turn Daily digest off.",
       zone: "dispatcher_zone",
       default: DIGEST_TIMES,
       ...DISPATCHER,

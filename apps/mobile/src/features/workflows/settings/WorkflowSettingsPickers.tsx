@@ -34,6 +34,7 @@ import { SelectionRow } from "../../../components/ui/SelectionRow";
 import { useSearchToolbarInset } from "../../../components/ui/useBarInset";
 import { buildSettingModelOptions, groupByProvider } from "../../../lib/modelOptions";
 import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
+import { useNowMinuteMs } from "../../../lib/clock";
 import { useEnvironmentServerConfig, useProjects } from "../../../state/entities";
 import { useEnvironmentQuery } from "../../../state/query";
 import { useDebouncedValue, usePaginatedBranches } from "../../../state/queries";
@@ -464,7 +465,7 @@ function ZonePicker({ handle }: { readonly handle: FieldHandle }) {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const [query, setQuery] = useState("");
-  const [now] = useState(() => Date.now());
+  const now = useNowMinuteMs();
   const search = {
     value: query,
     onChangeText: setQuery,
@@ -484,7 +485,7 @@ function ZonePicker({ handle }: { readonly handle: FieldHandle }) {
         renderScrollComponent={NativeScrollView}
         data={choices}
         keyExtractor={(choice) => choice.zone}
-        extraData={used}
+        extraData={`${used} ${now}`}
         estimatedItemSize={64}
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"

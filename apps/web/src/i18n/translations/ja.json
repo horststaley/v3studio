@@ -13329,7 +13329,7 @@
   "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
   "3a600e098ee2bf25": ["サイトの名前だけを入力してください（例: ", ["one"], "、", ["all"], "）。https:// やページは付けません。"],
   "7bf1a80ecce86f52": [["site"], " はすでに一覧にあります。"],
-  "d6a310691ecda715": [["min"], "～", ["max"]],
+  "4f7b3dbbd7b0a2b3": [["min"], "～", ["max"], " の整数"],
   "469c770b639063f2": [["days", "plural", { "other": ["約 ", ["days"], " 日"] }]],
   "161d097c56eb02f7": [["hours", "plural", { "other": ["約 ", ["hours"], " 時間"] }]],
   "c4509af523efdfbb": [["minutes", "plural", { "other": ["約 ", ["minutes"], " 分"] }]],

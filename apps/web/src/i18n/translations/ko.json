@@ -12493,7 +12493,7 @@
   "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
   "3a600e098ee2bf25": ["사이트 이름만 입력하세요(예: ", ["one"], " 또는 ", ["all"], "). https://와 페이지는 빼세요."],
   "7bf1a80ecce86f52": [["site"], "은(는) 이미 목록에 있습니다."],
-  "d6a310691ecda715": [["min"], "부터 ", ["max"], "까지"],
+  "4f7b3dbbd7b0a2b3": [["min"], "부터 ", ["max"], "까지의 정수"],
   "469c770b639063f2": [["days", "plural", { "other": ["약 ", ["days"], "일"] }]],
   "161d097c56eb02f7": [["hours", "plural", { "other": ["약 ", ["hours"], "시간"] }]],
   "c4509af523efdfbb": [["minutes", "plural", { "other": ["약 ", ["minutes"], "분"] }]],

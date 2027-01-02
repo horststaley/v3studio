@@ -83,6 +83,8 @@ export const WorkflowSettingsField = Schema.Struct({
    */
   pick: Schema.optionalKey(Schema.String),
   zones: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Names that zones had before, each with today's, so that a search for the old one finds it. */
+  zonesBefore: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   pattern: Schema.optionalKey(Schema.String),
   /** For a number: common values, offered before "Custom". */
   picks: Schema.optionalKey(Schema.Array(Schema.Number)),

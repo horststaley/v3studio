@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import {
   WorkflowSettingsError,
+  WorkflowSettingsField,
   type WorkflowSettingsValues,
 } from "@t3tools/contracts/workflowSettings";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -12,6 +13,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
@@ -277,7 +279,15 @@ it("how a text or a number is picked reaches the app, and the value stays what i
     },
     sites: { kind: "text", title: "Sites", pick: "sites", pattern: "^[a-z.]+$", optional: true },
     wait: { kind: "span", title: "Wait", default: "2 minutes" },
-    looks: { kind: "number", title: "Looks", picks: [15, 60], takes: "wait", min: 1, default: 60 },
+    looks: {
+      kind: "number",
+      title: "Looks",
+      picks: [15, 60],
+      takes: "wait",
+      min: 1,
+      max: 99,
+      default: 60,
+    },
   } as const;
   const made = declare("loop", { title: "Loop", shared: fields });
   const [zone, times, sites, , looks] = made.declaration.shared;
@@ -286,6 +296,9 @@ it("how a text or a number is picked reaches the app, and the value stays what i
     assert.include(zone?.zones ?? [], name);
   }
   assert.notInclude(zone?.zones ?? [], "Asia/Calcutta");
+  assert.strictEqual(zone?.zonesBefore?.["Asia/Calcutta"], "Asia/Kolkata");
+  for (const name of Object.values(zone?.zonesBefore ?? {}))
+    assert.include(zone?.zones ?? [], name);
   for (const name of zone?.zones ?? []) {
     assert.doesNotThrow(() => new Intl.DateTimeFormat("en", { timeZone: name }), name);
   }
@@ -301,6 +314,35 @@ it("how a text or a number is picked reaches the app, and the value stays what i
     wait: "2 minutes",
     looks: 60,
   });
+});
+
+it("an app from before the hints reads the same declaration, as the fields it knows", () => {
+  const { declaration } = declare("loop", {
+    title: "Loop",
+    shared: {
+      times: { kind: "text", title: "Times", help: "Typed.", pick: "times", pickHelp: "Picked." },
+      zone: { kind: "text", title: "Zone", pick: "zone", default: "UTC" },
+      sites: { kind: "text", title: "Sites", pick: "sites", pattern: "^a$", optional: true },
+      wait: { kind: "span", title: "Wait", default: "2 minutes" },
+      looks: { kind: "number", title: "Looks", picks: [5], takes: "wait", min: 1, max: 9 },
+    },
+  });
+  const sent = Schema.encodeSync(WorkflowSettingsField);
+  const older = Schema.decodeUnknownSync(
+    WorkflowSettingsField.mapFields(
+      Struct.omit(["pick", "pickHelp", "pattern", "picks", "takes", "zones", "zonesBefore"]),
+    ),
+  );
+  const plain = { optional: false, confirm: false };
+  assert.deepStrictEqual(
+    declaration.shared.map((field) => older(sent(field))).filter(({ kind }) => kind !== "span"),
+    [
+      { key: "times", kind: "text", title: "Times", help: "Typed.", ...plain },
+      { key: "zone", kind: "text", title: "Zone", default: "UTC", ...plain },
+      { key: "sites", kind: "text", title: "Sites", optional: true, confirm: false },
+      { key: "looks", kind: "number", title: "Looks", min: 1, max: 9, ...plain },
+    ],
+  );
 });
 
 it("a field that can't be picked as it says stops the file loading", () => {
@@ -320,8 +362,13 @@ it("a field that can't be picked as it says stops the file loading", () => {
   wrong({ kind: "text", pick: "time", pattern: "a" }, "only `sites` take a `pattern`");
   wrong({ kind: "text", pick: "sites", pattern: "(" }, "pattern is a regular expression");
   wrong({ kind: "text", picks: [1] }, "only a number field takes `picks` and `takes`");
-  wrong({ kind: "number", picks: 5 }, "picks are a list of numbers");
-  wrong({ kind: "number", max: 20, picks: [5, 50] }, "picks: A is at most 20.");
+  wrong({ kind: "number", picks: 5 }, "picks are a list of whole numbers");
+  wrong(
+    { kind: "number", optional: true, min: 1, max: 9, picks: [null] },
+    "picks are a list of whole numbers",
+  );
+  wrong({ kind: "number", max: 20, picks: [5] }, "has a `min` and a `max`");
+  wrong({ kind: "number", min: 1, max: 20, picks: [5, 50] }, "picks: A is at most 20.");
   wrong({ kind: "number", takes: "gone" }, "`takes` names a span field beside it");
   wrong({ kind: "text", pickHelp: "Pick one." }, "takes `pickHelp`");
 });

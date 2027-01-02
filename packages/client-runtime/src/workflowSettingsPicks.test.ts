@@ -7,7 +7,6 @@ import {
   clockTime,
   hasWord,
   helpOf,
-  isWithin,
   limitsText,
   nextTime,
   numbersFor,
@@ -16,6 +15,7 @@ import {
   siteName,
   siteProblem,
   timeText,
+  typedNumber,
   withoutWord,
   withWord,
   wordsIn,
@@ -82,11 +82,15 @@ describe("several times or sites in one text", () => {
     expect(hasWord(["Docs.example.com"], "docs.example.com")).toBe(true);
   });
 
-  it("offers a new time that isn't on the list, until every hour is", () => {
+  it("offers a new time that isn't on the list, until every minute is", () => {
     expect(nextTime([])).toBe("18:00");
     expect(nextTime(["18:00", "12:00"])).toBe("08:00");
     const hours = Array.from({ length: 24 }, (_, hour) => `${hour}:00`);
-    expect(nextTime(hours)).toBeNull();
+    expect(nextTime(hours)).toBe("00:01");
+    const all = hours.flatMap((hour) =>
+      Array.from({ length: 60 }, (_, at) => hour.replace("00", String(at).padStart(2, "0"))),
+    );
+    expect(nextTime(all)).toBeNull();
   });
 });
 
@@ -151,14 +155,13 @@ describe("a number with common values", () => {
   });
 
   it("says what a typed one may be", () => {
-    expect(limitsText(looks, mSource)).toBe("From 1 to 1000");
+    expect(limitsText(looks, mSource)).toBe("A whole number from 1 to 1000");
     expect(limitsText(field("number", { min: 1 }), mSource)).toBeNull();
-    expect([0, 1, 1000, 1001].map((value) => isWithin(looks, value))).toEqual([
-      false,
-      true,
-      true,
-      false,
-    ]);
+    const taken = ["1", " 90 ", "1000"];
+    expect(taken.map((typed) => typedNumber(looks, typed))).toEqual([1, 90, 1000]);
+    for (const typed of ["", "0", "1001", "-5", "2.5", "1e2", "9".repeat(400)]) {
+      expect([typed, typedNumber(looks, typed)]).toEqual([typed, null]);
+    }
   });
 });
 
@@ -194,6 +197,19 @@ describe("the time zones", () => {
     expect(list(undefined, undefined, "los ang")).toEqual(["America | America/Los_Angeles"]);
     expect(list(undefined, undefined, "New_York")).toEqual(["America | America/New_York"]);
     expect(list(undefined, undefined, "atlantis")).toEqual([]);
+  });
+
+  it("are found by their region as it is shown, and by a name they had before", () => {
+    const german = ((...said: Parameters<typeof mSource>) => {
+      const text = mSource(...said);
+      return text === "America" ? "Amerika" : text;
+    }) as typeof mSource;
+    const before = { ...zone, zonesBefore: { "Asia/Calcutta": "Asia/Kolkata" } };
+    const found = (search: string) =>
+      zoneChoices(before, undefined, undefined, search, german).map((choice) => choice.zone);
+    expect(found("amerika")).toEqual(["America/Los_Angeles", "America/New_York"]);
+    expect(found("calcutta")).toEqual(["Asia/Kolkata"]);
+    expect(list(undefined, undefined, "calcutta")).toEqual([]);
   });
 
   it("say the time there, and nothing for a name the device doesn't know", () => {

@@ -55,7 +55,7 @@
       "control:Looks before it gives up",
       "control:Custom…"
     ],
-    "shows": "From 1 to 1000"
+    "shows": "A whole number from 1 to 1000"
   },
   {
     "name": "picked-scrolled",

@@ -84,7 +84,8 @@ export function WorkflowSettingsFrame({
               <FolderIcon />
               <SelectValue>{label}</SelectValue>
             </SelectTrigger>
-            <SelectPopup>
+            {/* Under the picker and as wide: over it, the list would leave a narrow window. */}
+            <SelectPopup alignItemWithTrigger={false}>
               {entries.map((entry) => (
                 <SelectItem key={entry.name} value={entry.name}>
                   {said(entry)}
@@ -102,7 +103,8 @@ export function WorkflowSettingsFrame({
         <h2 className="text-lg font-semibold">{title}</h2>
         {description ? <p className="text-sm text-muted-foreground">{description}</p> : null}
       </div>
-      <div className="flex flex-col gap-4 md:grid md:grid-cols-[13rem_minmax(0,1fr)] md:items-start md:gap-6">
+      {/* Isolated, so a layer of its own in a setting, such as an icon's badge, stays under the bar. */}
+      <div className="isolate flex flex-col gap-4 md:grid md:grid-cols-[13rem_minmax(0,1fr)] md:items-start md:gap-6">
         <nav aria-label={gt`Settings to show`} className="hidden md:sticky md:top-4 md:block">
           <ul className="space-y-0.5">
             {entries.map((entry) => (

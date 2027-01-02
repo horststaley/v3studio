@@ -2,7 +2,6 @@ import type { WorkflowSettingsJson as Json } from "@t3tools/client-runtime/workf
 import {
   clockTime,
   hasWord,
-  isWithin,
   limitsText,
   nextTime,
   numbersFor,
@@ -10,6 +9,7 @@ import {
   siteName,
   siteProblem,
   timeText,
+  typedNumber,
   withoutWord,
   withWord,
   wordsIn,
@@ -84,7 +84,11 @@ export function PickedNumber({
 }: PickedProps & { readonly takes: Json | undefined }) {
   const gt = useGT();
   const m = useMessages();
-  const [typed, setTyped] = useState<string | null>(null);
+  /** A number being typed, and the one set before: it stays until what is typed can be taken. */
+  const [typed, setTyped] = useState<{
+    readonly text: string;
+    readonly before: Json | undefined;
+  } | null>(null);
   const saved = typeof value === "number" ? value : null;
   const limits = limitsText(field, m);
   const none = field.empty ?? gt`None`;
@@ -107,7 +111,7 @@ export function PickedNumber({
               ]
         }
         onSelect={(id) => {
-          setTyped(id === CUSTOM ? "" : null);
+          setTyped(id === CUSTOM ? { text: "", before: value } : null);
           if (id !== CUSTOM) onChange(id === NONE ? undefined : Number(id));
         }}
       />
@@ -115,22 +119,21 @@ export function PickedNumber({
         <>
           <FormField
             label={gt`Custom number`}
-            value={typed}
-            placeholder={saved === null ? "" : String(saved)}
+            value={typed.text}
+            placeholder={typeof typed.before === "number" ? String(typed.before) : ""}
             keyboardType="number-pad"
             disabled={disabled}
             borderTop
-            onChange={(next) => {
-              const digits = next.replace(/\D/g, "");
-              setTyped(digits);
-              // Emptied to type another, it keeps the last one.
-              if (digits !== "") onChange(Number(digits));
+            onChange={(text) => {
+              setTyped({ ...typed, text });
+              onChange(typedNumber(field, text) ?? typed.before);
             }}
           />
           {limits === null ? null : (
             <Text
+              accessibilityLiveRegion="polite"
               className={
-                saved === null || isWithin(field, saved)
+                typed.text === "" || typedNumber(field, typed.text) !== null
                   ? "px-4 pb-2 text-sm text-foreground-muted"
                   : "px-4 pb-2 text-sm text-danger-foreground"
               }

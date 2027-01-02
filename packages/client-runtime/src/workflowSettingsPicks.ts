@@ -68,12 +68,13 @@ export const timeText = (word: string): string => {
 
 /** The time that "Add a time" starts from: one that the list doesn't have yet. */
 export const nextTime = (words: ReadonlyArray<string>): string | null => {
-  const hours = [18, 12, 8, ...Array.from({ length: 24 }, (_, hour) => hour)];
-  return (
-    hours
-      .map((hour) => `${String(hour).padStart(2, "0")}:00`)
-      .find((time) => !hasWord(words, time)) ?? null
+  const two = (number: number) => String(number).padStart(2, "0");
+  // Every whole hour, then every hour and a minute, and so on.
+  const all = Array.from(
+    { length: 1440 },
+    (_, at) => `${two(at % 24)}:${two(Math.floor(at / 24))}`,
   );
+  return ["18:00", "12:00", "08:00", ...all].find((time) => !hasWord(words, time)) ?? null;
 };
 
 /** A site as it is stored. */
@@ -105,10 +106,17 @@ export const numbersFor = (field: WorkflowSettingsField, value: unknown): Readon
 export const limitsText = (field: WorkflowSettingsField, resolve: M): string | null =>
   field.min === undefined || field.max === undefined
     ? null
-    : resolve(msg`From ${{ min: field.min }} to ${{ max: field.max }}`);
+    : resolve(msg`A whole number from ${{ min: field.min }} to ${{ max: field.max }}`);
 
-export const isWithin = (field: WorkflowSettingsField, value: number) =>
-  value >= (field.min ?? -Infinity) && value <= (field.max ?? Infinity);
+/** The number that `typed` is, or null where it is no whole number within the field's limits. */
+export const typedNumber = (field: WorkflowSettingsField, typed: string): number | null => {
+  const value = /^-?\d+$/.test(typed.trim()) ? Number(typed) : Number.NaN;
+  return Number.isSafeInteger(value) &&
+    value >= (field.min ?? -Infinity) &&
+    value <= (field.max ?? Infinity)
+    ? value
+    : null;
+};
 
 const UNIT_MS = {
   millis: 1,
@@ -201,8 +209,9 @@ const REGIONS: Readonly<Record<string, string>> = {
 };
 
 /**
- * The zones `search` finds: the device's own, the server's (the field's default) and the one in
- * use, then the rest by region. The one in use is there whatever the server's list has.
+ * The zones `search` finds by their name, one they had before or their region: the device's own,
+ * the server's (the field's default) and the one in use, then the rest by region. The one in use is
+ * there whatever the server's list has.
  */
 export const zoneChoices = (
   field: WorkflowSettingsField,
@@ -212,7 +221,6 @@ export const zoneChoices = (
   resolve: M,
 ): ReadonlyArray<ZoneChoice> => {
   const wanted = zoneName(search).toLowerCase();
-  const found = (zone: string) => zoneName(zone).toLowerCase().includes(wanted);
   const top = new Map<string, string[]>();
   for (const [zone, whose] of [
     [device, resolve(msg("This device"))],
@@ -229,6 +237,13 @@ export const zoneChoices = (
       ? resolve(msg({ context: "time zones of no region, such as UTC" })`Other`)
       : resolve(named);
   };
+  const has = (text: string) => text.toLowerCase().includes(wanted);
+  const before = new Set(
+    Object.entries(field.zonesBefore ?? {}).flatMap(([old, zone]) =>
+      has(zoneName(old)) ? [zone] : [],
+    ),
+  );
+  const found = (zone: string) => has(zoneName(zone)) || has(regionOf(zone)) || before.has(zone);
   let last: string | null = null;
   return [
     ...[...top]

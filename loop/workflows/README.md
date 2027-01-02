@@ -1167,7 +1167,7 @@ stays. An app from before these shows every field at once.
 
 What can be picked is picked. A `text` says how with `pick`: a time `zone`, a `time` of day, several
 `times`, or `sites` (whose `pattern` lets the app refuse a wrong name at once). A `number` lists common
-values in `picks`; any other within its limits is typed under "Custom…". `takes` names the span that each
+values in `picks`; any other between its `min` and `max` is typed under "Custom…". `takes` names the span that each
 of them lasts, so the app says how long that many take. `pickHelp` stands in place of `help` where the
 value is picked, and says nothing of how to type it. All of this only tells the app how to ask: the value
 is stored as before, `08:30 18:00`, and `check` still checks it. An app that doesn't know a `pick` shows

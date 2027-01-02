@@ -12280,7 +12280,7 @@
   "3e70bdc27f81ea86": [["where"], ["title"], ": ", ["before"], " → ", ["after"]],
   "3a600e098ee2bf25": ["只填写网站名称，例如 ", ["one"], " 或 ", ["all"], "，不要加 https://，也不要加页面。"],
   "7bf1a80ecce86f52": [["site"], " 已在列表中。"],
-  "d6a310691ecda715": [["min"], " 到 ", ["max"]],
+  "4f7b3dbbd7b0a2b3": [["min"], " 到 ", ["max"], " 之间的整数"],
   "469c770b639063f2": [["days", "plural", { "other": ["约 ", ["days"], " 天"] }]],
   "161d097c56eb02f7": [["hours", "plural", { "other": ["约 ", ["hours"], " 小时"] }]],
   "c4509af523efdfbb": [["minutes", "plural", { "other": ["约 ", ["minutes"], " 分钟"] }]],
