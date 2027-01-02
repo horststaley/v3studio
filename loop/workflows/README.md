@@ -225,9 +225,10 @@ maintainer could get wrong:
   decides which provider its models come from, whatever model a step names. In the `reviewer` role
   the builder's model would be asked for at the reviewers' provider, so a project that proves
   needs a `dispatch` image whose route serves the builder's model too.
-- The key never reaches the workflow. The CLI reads it from its own login folder, which the run
-  passes as `XDG_CONFIG_HOME` with an environment built from nothing, so neither the key nor the
-  server's environment reaches the CLI's arguments, a step's result or a box.
+- The key never reaches the workflow. The CLI reads it from its own login folder, as does the Python
+  installed with it when the run asks for the cost. The run passes that folder as `XDG_CONFIG_HOME`
+  with an environment built from nothing, so neither the key nor the server's environment reaches
+  their arguments, a step's result or a box.
 - Files and text shaped like a secret or a credential are refused by name before anything goes
   out, and the CLI's dry run must list exactly the files the run fetched at the reviewed head.
 - A listed file that is only of a kind Aristotle doesn't take, such as a Markdown file, is left out
@@ -286,34 +287,35 @@ maintainer could get wrong:
   proof that paused or asked gets no new "Wait for a proof" for it, as the owner gave it none.
   However long Aristotle can't be read, the card stays. An answer that comes first counts, and the
   time the card was open doesn't count against the wait. After "Wait on", a look of its own
-  (`…/late/<n>/far`) gives the page how the proof stands by then: what Aristotle refuted and took
-  back while the card was open was never on the page, and only the dispatcher is told of it. The
-  card says how far the proof was at the last look: how many properties were proved, refuted and
-  still open, when that last changed, what it has cost so far, and that such numbers can stand still
-  for hours and then jump. Its times have their day, as its text stays as it was asked, and are in
-  the project's "Time zone". Where that is the server's own, as when none is picked, or the run
-  began before runs kept it, they name it.
+  (`…/late/<n>/far`) gives the page how the proof stands by then, with what Aristotle refuted while
+  the card was open and what it took back of the refutations the page had. One it both refuted and
+  took back in that time is there only as it stands by then, and the dispatcher alone is told of
+  both. The card says how far the proof was at the last look: how many properties were proved,
+  refuted and still open, when that last changed, what it has cost so far, and that such numbers can
+  stand still for hours and then jump. Its times have their day, as its text stays as it was asked,
+  and are in the project's "Time zone". Where that is the server's own, as when none is picked, or
+  the run began before runs kept it, they name it.
 - Each look at a proof under way also says what it refuted so far, from the same
-  `aristotle properties` call that gives the numbers (`standing` in `lib/aristotle.ts`), and what the
-  run has cost. Each refuted property has its name, statement, counterexample, place in the code and
-  the files that reproduce it, each cut to a set length, on the watch's page for as many as fit there,
-  what is wrong first, since the apps show a long point's first lines, and the card that asks whether
-  to wait on names the newest three;
-  the other properties have their names and how they stand. It is Aristotle's claim: nothing passes,
-  fails or stops on it before the run ends and its result is checked. The project's dispatcher is told
-  once of each, those of one look in one message, and once of each that Aristotle takes back
-  (`tellRefuted` in `lib/proving.ts`); a change of the numbers alone is told to nobody. The proof's record keeps what
-  was told, with a message that isn't queued yet, so a restart neither repeats nor loses one; once the
-  proof ended, its checked result takes the place of one that still waits. A failure to keep or tell any
-  of this is only logged, and the proof goes on. What an
-  earlier run refuted in the same project, and this one hasn't changed, is marked so and never told
-  as new. Like all a running proof says, none of this goes to GitHub, the ticket or an agent's brief.
-- No command of Aristotle's CLI says what a run costs. `costSoFar` in `lib/aristotle.ts` asks the page
-  Aristotle's own site uses, with the CLI's own client and login, run by the Python beside the
-  installed CLI, so the loop never reads the key. The path isn't documented. When it can't be read, the
-  page and the card say so, and the proof goes on. In a project several runs share, a cost that can't
-  be told apart is given as the project's, as in a conversation project after its first run, whose
-  runs share one id.
+  `aristotle properties` call that gives the numbers (`standing` in `lib/aristotle.ts`), and what the run has
+  cost. Each refuted property has its name, statement, counterexample, place in the code and the
+  files that reproduce it, each cut to a set length, on the watch's page for as many as fit there,
+  what is wrong first, since the apps show a long point's first lines, and the card that asks
+  whether to wait on names the newest three; the other properties have their names and how they
+  stand. It is Aristotle's claim: nothing passes, fails or stops on it before the run ends and its
+  result is checked. The project's dispatcher is told once of each, those of one look in one
+  message, and once of each that Aristotle takes back (`tellRefuted` in `lib/proving.ts`); a change
+  of the numbers alone is told to nobody. The proof's record keeps what was told, with a message
+  that isn't queued yet, so a restart neither repeats nor loses one; once the proof ended, its
+  checked result takes the place of one that still waits. A failure to keep or tell any of this is
+  only logged, and the proof goes on. What an earlier run refuted in the same project, and this one
+  hasn't changed, is marked so and never told as new. Like all a running proof says, none of this
+  goes to GitHub, the ticket or an agent's brief.
+- No command of Aristotle's CLI says what a run costs. `costSoFar` in `lib/aristotle.ts` asks the
+  page Aristotle's own site uses, with the CLI's own client and login, run by the Python beside the
+  installed CLI, so the loop never reads the key. The path isn't documented. When it can't be read,
+  the page and the card say so, and the proof goes on. In a project several runs share, a cost that
+  can't be told apart is given as the project's, as in a conversation project after its first run,
+  whose runs share one id.
 - When the wait runs out just as a question was handled, the run looks once more before it asks the
   owner whether to wait on: once a wait, so a proof that keeps asking still reaches them. How many
   questions got no answer is said on the merge question and in the pull request's comment.

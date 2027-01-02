@@ -1,7 +1,7 @@
-// Aristotle, the proof checker, through its own CLI, whose JSON and exit codes are documented;
-// it documents no HTTP API. The CLI reads the loop's key from its login folder itself and runs
-// with an environment built from nothing, so the key never reaches an argument, a step's result or
-// an error. Used only inside steps.
+// Aristotle, the proof checker, through its own CLI, whose JSON and exit codes are documented, but for
+// a run's cost (`costSoFar`), which the Python installed with the CLI asks for. Both read the loop's
+// key from the login folder themselves and run with an environment built from nothing, so the key
+// never reaches an argument, a step's result or an error. Used only inside steps.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -197,9 +197,9 @@ const cut = (text: string, max: number) =>
   text.length <= max ? text : `${startOf(text, max - 1)}…`;
 
 /**
- * Runs the CLI with `args`, never through a shell, with only what it needs: its login folder, a
- * PATH, a language. After `ms` it gets SIGTERM, on which a wait prints where it stood: this sends
- * it, as Node's own timeout would throw that output away. SIGKILL follows if it doesn't end.
+ * Runs the CLI, or `command`, with `args`, never through a shell, with only what it needs: its login
+ * folder, a PATH, a language. After `ms` it gets SIGTERM, on which a wait prints where it stood: this
+ * sends it, as Node's own timeout would throw that output away. SIGKILL follows if it doesn't end.
  */
 const exec = (
   config: AristotleConfig,
