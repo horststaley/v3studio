@@ -1,5 +1,6 @@
 // Stand-ins for the Studio chat's own workflows. The server offers the chat where the first one is, and
-// the second keeps one of its cards open. demo-loop.ts puts them below demo-workflow.js, whose names they use.
+// the second keeps one of its cards open, under a name of its own: the real one can't be started from outside.
+// demo-loop.ts puts them below demo-workflow.js, whose names they use.
 /* global T3, Effect, Schema, changeBody, workflow, ask, title, subject */
 
 export const studio = workflow(
@@ -10,7 +11,7 @@ export const studio = workflow(
 );
 
 export const studioCard = workflow(
-  "loop-studio-change",
+  "demo-studio-change",
   {
     version: 1,
     title: "A change of a project's settings",

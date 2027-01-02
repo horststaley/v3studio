@@ -127,7 +127,7 @@ export const startDemo = Effect.fn("startDemo")(
       yield* start("demo-paid", { kind, project: garden }, `paid-${kind}`);
     }
     yield* giveStudio(dbPath, environmentId);
-    yield* start("loop-studio-change", { threadId: STUDIO_CHAT }, "studio-card");
+    yield* start("demo-studio-change", { threadId: STUDIO_CHAT }, "studio-card");
     // "Set up a project" as it stands for each: done, under way, unfinished, and asking.
     for (const [kind, name, project] of [
       ["ready", "Workshop", workshop],
