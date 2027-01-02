@@ -1865,6 +1865,31 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("leaves Ultracode out of the Studio chat, at its start and on a later message", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const appThread = { workflowRun: { ...DISPATCHER_RUN, role: "studio" as const } };
+      const picked = (effort: string): ModelSelection => ({
+        instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+        model: "claude-opus-5-5",
+        options: [
+          { id: "effort", value: effort },
+          { id: "ultracode", value: true },
+        ],
+      });
+      yield* h.startTurn("Who reviews Tailspin?", { appThread, modelSelection: picked("high") });
+      const opened = h.claude.latestOptions();
+      assert.notProperty(opened?.settings, "ultracode");
+      yield* h.finishTurn();
+      yield* h.startTurn("And now?", { appThread, modelSelection: picked("medium") });
+      // The same session, with only the reasoning changed.
+      assert.strictEqual(h.claude.latestOptions(), opened);
+      assert.deepEqual(h.claude.selectionWrites(), [
+        { effortLevel: "medium", fastMode: false, ultracode: null },
+      ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("runs the Studio chat on the picked model where it has one of Claude's own names", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({

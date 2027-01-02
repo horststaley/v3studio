@@ -2913,11 +2913,13 @@ function canApplyClaudeSelectionLive(
 
 function claudeLiveSelectionFlagSettings(
   selection: CompiledClaudeModelSelection,
+  /** The Studio chat never gets Ultracode: `studioQueryOptions` leaves it out at the start too. */
+  isStudio: boolean,
 ): ClaudeFlagSettings {
   return {
     ...(selection.effort === undefined ? {} : { effortLevel: selection.effort as EffortLevel }),
     fastMode: selection.settings.fastMode ?? null,
-    ultracode: selection.settings.ultracode ?? null,
+    ultracode: isStudio ? null : (selection.settings.ultracode ?? null),
   };
 }
 
@@ -6662,6 +6664,7 @@ const claudeQueryLeftNoSession = (query: ClaudeLiveQueryContext) =>
 interface ClaudeLiveQueryContext {
   // What the process was opened with; a background compaction runs its copy the same way.
   readonly options: ClaudeAgentSdkQueryOptions;
+  readonly isStudio: boolean;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
   nativeThreadId: string;
@@ -16980,7 +16983,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : Effect.void
           ).pipe(
             Effect.andThen(
-              live.query.applyFlagSettings(claudeLiveSelectionFlagSettings(selection)),
+              live.query.applyFlagSettings(
+                claudeLiveSelectionFlagSettings(selection, live.isStudio),
+              ),
             ),
             Effect.tapError(() =>
               Effect.sync(() => {
@@ -17407,15 +17412,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
             claudeInChrome,
           });
-          const queryOptions =
-            turnInput.appThread.workflowRun?.role === "studio"
-              ? studioQueryOptions(
-                  ownQueryOptions,
-                  yield* hasClaudeManagedMcpConfig().pipe(
-                    Effect.provideService(FileSystem.FileSystem, fileSystem),
-                  ),
-                )
-              : ownQueryOptions;
+          const isStudio = turnInput.appThread.workflowRun?.role === "studio";
+          const queryOptions = isStudio
+            ? studioQueryOptions(
+                ownQueryOptions,
+                yield* hasClaudeManagedMcpConfig().pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                ),
+              )
+            : ownQueryOptions;
           if (shouldResume) {
             yield* adoptClaudeSessionTaskList({
               environment: adapterOptions.environment,
@@ -17505,6 +17510,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           autoCompactThresholds.delete(nativeThreadId);
           const context: ClaudeLiveQueryContext = {
             options: queryOptions,
+            isStudio,
             runtimePolicy: turnInput.runtimePolicy,
             queryPolicy,
             nativeThreadId,

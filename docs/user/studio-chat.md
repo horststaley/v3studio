@@ -2,7 +2,7 @@
 
 A chat named **Studio** answers questions about a server's settings and changes the simple ones for you. Ask it "Who reviews Tailspin?", "What changed this week?" or "Send the digest at 7 instead". It answers in plain words and links to the page a setting is on. The settings pages stay as they are.
 
-Open it at the top of **Settings**, or from the Workflows page. Each server has one such chat, which belongs to no project, and it is the same one on every device. It can't be moved to a project or to another server. With several servers, there is a row for each, with the server's name.
+Open it at the top of **Settings**, or from the Workflows page. Each server has one such chat, which belongs to no project, and it is the same one on every device. It can't be moved to a project or to another server, or be turned into a project. With several servers, there is a row for each, with the server's name.
 
 It is there on a server that has the loop's workflows, and it needs a Claude account on that server. Without a default model of Claude's it uses the first Claude model it finds, and you can pick another in the chat. An account whose agents run in a loop box can't be used for it.
 

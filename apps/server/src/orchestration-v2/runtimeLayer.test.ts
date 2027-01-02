@@ -6393,6 +6393,42 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
     }),
   );
 
+  it.effect("makes no project of the Studio chat, nor of a folder it is in", () =>
+    Effect.gen(function* () {
+      const promotion = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { folder, createThread } = yield* setup("studio");
+      const studioId = ThreadId.make("promotion-studio-chat");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "system",
+        creationSource: "server",
+        commandId: CommandId.make("promotion-studio-chat"),
+        threadId: studioId,
+        projectId: SCRATCH_PROJECT_ID,
+        title: "Studio",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: folder,
+        workflowRun: {
+          environmentId: EnvironmentId.make("environment:studio"),
+          runId: "run-studio",
+          workflow: "loop-studio",
+          step: "chat",
+          role: "studio",
+        },
+      });
+      const siblingId = yield* createThread("sibling", folder);
+      for (const threadId of [studioId, siblingId]) {
+        const refused = yield* promotion.promote({ threadId }).pipe(Effect.flip);
+        assert.include(refused.message, "The Studio chat belongs to no project");
+      }
+      assert.equal((yield* shellOf(studioId))?.projectId, SCRATCH_PROJECT_ID);
+    }),
+  );
+
   it.effect("moves a thread and its schedule and starts the next run in the destination", () =>
     Effect.gen(function* () {
       const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
