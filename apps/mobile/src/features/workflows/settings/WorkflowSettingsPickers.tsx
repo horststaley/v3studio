@@ -13,17 +13,19 @@ import {
   withValue,
   type WorkflowSettingsJson as Json,
 } from "@t3tools/client-runtime/workflow-settings";
+import { zoneChoices, zoneName, zoneTime } from "@t3tools/client-runtime/workflow-settings-picks";
 import { DEFAULT_RUNTIME_MODE } from "@t3tools/contracts/providerPolicy";
 import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { WorkflowSettingsGroup } from "@t3tools/contracts/workflowSettings";
 import { refSearchMatches } from "@t3tools/shared/git";
 import { createModelSelection } from "@t3tools/shared/model";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useState, type ReactNode } from "react";
-import { ScrollView, View } from "react-native";
+import { Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../../components/ui/AppText";
@@ -31,6 +33,8 @@ import { ScreenNotice } from "../../../components/ui/ScreenNotice";
 import { SelectionRow } from "../../../components/ui/SelectionRow";
 import { useSearchToolbarInset } from "../../../components/ui/useBarInset";
 import { buildSettingModelOptions, groupByProvider } from "../../../lib/modelOptions";
+import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
+import { useNowMinuteMs } from "../../../lib/clock";
 import { useEnvironmentServerConfig, useProjects } from "../../../state/entities";
 import { useEnvironmentQuery } from "../../../state/query";
 import { useDebouncedValue, usePaginatedBranches } from "../../../state/queries";
@@ -447,6 +451,90 @@ function FolderPicker({ handle }: { readonly handle: FieldHandle }) {
           </Text>
         ) : null}
       </ScrollView>
+    </SettingsScreen>
+  );
+}
+
+export function WorkflowSettingsZoneRouteScreen({ route }: StaticScreenProps<FieldTarget>) {
+  return <WithField params={route.params}>{(handle) => <ZonePicker handle={handle} />}</WithField>;
+}
+
+function ZonePicker({ handle }: { readonly handle: FieldHandle }) {
+  const gt = useGT();
+  const m = useMessages();
+  const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
+  const [query, setQuery] = useState("");
+  const now = useNowMinuteMs();
+  const search = {
+    value: query,
+    onChangeText: setQuery,
+    placeholder: gt`Search`,
+    accessibilityLabel: gt`Search`,
+    clearAccessibilityLabel: gt`Clear search`,
+    mode: "inline" as const,
+    compactToolbar: true,
+  };
+  const searchToolbarInset = useSearchToolbarInset(search);
+  const device = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const choices = zoneChoices(handle.field, handle.value, device, query, m);
+  const used = typeof handle.value === "string" ? handle.value.trim() : null;
+  return (
+    <SettingsScreen title={handle.field.title} search={search}>
+      <LegendList
+        renderScrollComponent={NativeScrollView}
+        data={choices}
+        keyExtractor={(choice) => choice.zone}
+        extraData={`${used} ${now}`}
+        estimatedItemSize={64}
+        className="flex-1"
+        contentInsetAdjustmentBehavior="automatic"
+        automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+        keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{
+          paddingHorizontal: 16,
+          paddingTop: 16,
+          paddingBottom: searchToolbarInset
+            ? searchToolbarInset + 16
+            : Math.max(insets.bottom, 16) + 16,
+        }}
+        ListEmptyComponent={
+          <Text className="p-5 text-center text-sm text-foreground-muted">
+            <T>No matches</T>
+          </Text>
+        }
+        // A zone's time is worked out only for the rows on the screen.
+        renderItem={({ item, index }) => (
+          <View>
+            {item.heading === null ? null : (
+              <Text
+                accessibilityRole="header"
+                className="px-2 pt-5 pb-2 text-sm text-foreground-muted"
+              >
+                {item.heading}
+              </Text>
+            )}
+            <SelectionRow
+              title={zoneName(item.zone)}
+              subtitle={[zoneTime(item.zone, now), ...item.whose]
+                .filter((text) => text !== "")
+                .join(" · ")}
+              selected={item.zone === used}
+              disabled={handle.locked}
+              isFirst={index === 0 || item.heading !== null}
+              isLast={index === choices.length - 1 || choices[index + 1]?.heading !== null}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                // The one in use stays as it is written.
+                if (item.zone !== used) handle.set(item.zone);
+                navigation.goBack();
+              }}
+            />
+          </View>
+        )}
+      />
     </SettingsScreen>
   );
 }

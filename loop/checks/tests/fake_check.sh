@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 # The stand-in for a check's own command: does what $WORLD/does says, once it has noted its start.
 set -u
-commit=$2 out=$4
+commit=$2
+if [ "$1" = skip ]; then
+  [ ! -e "$WORLD/unsure" ] || exit 1
+  echo "$commit" >> "$WORLD/judged"
+  grep -qx "$commit" "$WORLD/needless" || exit 3
+  exit 0
+fi
+out=$4
 echo "$commit" >> "$WORLD/started"
+echo "$5" >> "$WORLD/pulls"
 trap 'echo stopped >> "$WORLD/stopped"; exit 143' TERM
 echo "== results in $out, for $(id -un) on $(hostname) in $HOME"
 case $(cat "$WORLD/does") in

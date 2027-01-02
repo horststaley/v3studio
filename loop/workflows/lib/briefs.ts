@@ -3,6 +3,7 @@
 // return), so no template can leave it out. Text a person or an agent wrote is quoted as such.
 import type { WorkflowMergeChange } from "@t3tools/contracts/workflow";
 
+import { ASKS_CHECK } from "./decide.ts";
 import { SUMMARY_END, SUMMARY_LIMITS, SUMMARY_START } from "./keys.ts";
 import type { Message } from "./messages.ts";
 import { sameText } from "./sameText.ts";
@@ -416,6 +417,8 @@ export interface Build {
   readonly plan: string;
   /** The project's screens, as globs, when it names them. */
   readonly screens?: ReadonlyArray<string> | undefined;
+  /** The project's check that takes pictures, and the file that says how to use it. */
+  readonly check?: { readonly name: string; readonly guide?: string | undefined } | undefined;
   /** What came of the run on Aristotle before the build, if the ticket asked for one. */
   readonly spec?: Spec | undefined;
   /** The files the ticket asks a proof of once every reviewer approves. */
@@ -431,6 +434,20 @@ const SUMMARY_RULES = [
 ];
 
 const globs = (screens: ReadonlyArray<string>) => screens.map((glob) => `\`${glob}\``).join(", ");
+
+/** What a builder does about the check that takes pictures on a machine of the owner's. */
+const checkLines = (check: NonNullable<Build["check"]>, repo: string) => {
+  const label = `${ASKS_CHECK}${check.name}`;
+  return [
+    `The check \`${check.name}\` walks the app on a machine of the owner's and takes pictures that no box can. A pull request that can't change them passes it by itself. On any other, put its label on as soon as the pull request is open: \`gh api repos/${repo}/issues/NUMBER/labels -f 'labels[]=${label}'\`. Then push once more, with the newest base merged in, or an empty commit if nothing is left to push: where the app itself has to be built for a draft, only a push with the label on starts that. Leave the label on, so that every later push is walked too. A walk can take hours, and a push stops the one before, so push only when you are done.`,
+    ...(check.guide === undefined
+      ? []
+      : [
+          `If your change can show in those pictures, read \`${check.guide}\` first: it says how to add steps of your own, so that what you add is in them.`,
+        ]),
+    `When that check failed, its status links to a page: a commit that no branch has, too large to fetch whole. Read single files of it: \`gh api -H 'Accept: application/vnd.github.raw' 'repos/${repo}/contents/files/report.txt?ref=COMMIT'\`. \`files/report.txt\` names each missed step and why, each \`FAILED-….png\` under \`files/\` is the screen it was missed on, and \`files/log.txt\` has the rest. If your change isn't the reason, as when it says "Couldn't run", which \`log.txt\` may say more of, push an empty commit to have it tried again.`,
+  ];
+};
 
 export const builderBrief = (
   templates: Templates,
@@ -474,6 +491,7 @@ export const builderBrief = (
           `This project's screens are ${globs(build.screens)}. If your change touches one, start the app in your box and take pictures of each screen it touches with \`box-browser\`, wide and narrow, light and dark, in the states that matter. Send them with \`t3_picture_slots\`, as the box-browser skill says, and say in your result which you couldn't show.`,
           "If you have the app running before you change a screen, take its picture then too, and send it with the same view as the one after your change and the same caption, one starting with `Before: ` and the other with `After: `: the owner sees the two side by side. Don't build or start the app once more for that.",
         ]),
+    ...(build.check === undefined ? [] : checkLines(build.check, build.repo)),
   ]);
 
 /** A finding on one line: where it is, if it says, then what it is. */
@@ -656,6 +674,20 @@ export interface Review {
   /** The project's screens, as globs, when it names them, and whether this reviewer looks at pictures. */
   readonly screens?: ReadonlyArray<string> | undefined;
   readonly seesImages?: boolean | undefined;
+  /** The pictures of this head that the run brought from the project's check, in its step `step`. */
+  readonly checked?:
+    | {
+        readonly name: string;
+        readonly step: string;
+        readonly url: string;
+        readonly kept: number;
+        readonly differ: number;
+      }
+    | undefined;
+  /** That check's name while its pictures of this head are still to come. */
+  readonly awaits?: string | undefined;
+  /** Set for a look at those pictures alone, which came once the round's reviews were through. */
+  readonly only?: "pictures" | undefined;
   /** The builder's summary as the merge card will show it, if the description has one. */
   readonly summary?: WorkflowMergeChange["summary"] | undefined;
   /** What came of the run on Aristotle before the build, if the ticket asked for one. */
@@ -827,6 +859,11 @@ export const reviewerBrief = (
       "Change nothing, commit nothing, push nothing and comment nothing.",
       BOX_RULES,
       ...(review.running === undefined ? [] : checksRun(review.running.failing)),
+      ...(review.awaits === undefined || review.seesImages !== true
+        ? []
+        : [
+            `The pictures that the check \`${review.awaits}\` takes of this commit come later, and a reviewer looks at them then: that there are none yet is never a finding. Any that the run has of it already are of an earlier commit.`,
+          ]),
       ...(earlier.length === 0
         ? []
         : [
@@ -867,6 +904,17 @@ export const reviewerBrief = (
             review.seesImages === true
               ? `This project's screens are ${globs(review.screens)}. If the change touches one, look at the run's pictures with \`t3_pictures_view\` against the diff, and take your own of this head when they look off or don't show what changed. The run counts you as having looked once you were shown them.`
               : `This project's screens are ${globs(review.screens)}. You aren't set to look at pictures, so the run doesn't count you as having looked at them.`,
+          ]),
+      ...(review.checked === undefined || review.seesImages !== true
+        ? []
+        : [
+            ...(review.only === "pictures"
+              ? [
+                  "The round's reviewers approved this commit before these pictures were there. So look at the pictures alone, against the change, and don't review the rest of it again. This comes before anything above that asks for more.",
+                ]
+              : []),
+            `The check \`${review.checked.name}\` took pictures of the app at this commit, and ${plural(review.checked.differ, "picture differs", "pictures differ")} from \`${review.base}\`'s last ones, or ${review.checked.differ === 1 ? "has" : "have"} none to compare with. The run has ${review.checked.kept === review.checked.differ ? "" : `${review.checked.kept} of `}them from its step \`${review.checked.step}\`, \`${review.base}\`'s first, where there is one, and this version right of it or below it. Look at every one: \`t3_pictures_view\` with that \`step\`, and \`skip\` to page on. A difference the change doesn't mean to make, or one that looks wrong, is a finding. All its pictures are in the commit at ${review.checked.url}.`,
+            "Submit `saw`, what you saw in those pictures, in a sentence or two of plain English for the owner.",
           ]),
     ])
   );

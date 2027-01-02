@@ -61,6 +61,8 @@ head the warden gated.
    goes back to the builder, with the end of each failed job's log ("What a failed job printed",
    below), and so does a conflict with the base, which GitHub runs no CI for. A label `loop-check:NAME` on the PR asks a
    machine of the owner's for a check (`loop/checks`), and CI isn't done until that has its status.
+   A check that says to add its label counts as failed while the PR lacks it, so the builder adds it.
+   A project's `pictures.check` is waited for on every PR ("The pictures of a check", below).
    The reviewers review the head one after another, each in its own agent step `review/<round>/reviewer-<n>` on a different
    model: the first one alone, and the next only once the one before found nothing, so a finding
    ends the round there. A project can have them all at once instead ("Reviewers" under "More"), as
@@ -97,7 +99,9 @@ head the warden gated.
    `pictures/<round>`: when the PR changes a phone app's path, or a screen's path and the run
    has no pictures or no reviewer of the round that looks at pictures (a switch each reviewer
    has in the app) was shown them, the owner gets the merge question before the gate, with that line in its
-   title. The step says of each reviewer whether it looked. The merge question shows the run's
+   title. With `pictures.check`, the line for a phone app's path says what that check has of the head
+   instead. The step says of each reviewer whether it looked. Seeing only
+   the check's pictures doesn't count as seeing the screens. The merge question shows the run's
    pictures, each marked when taken at a commit other than the head.
 
    The question is titled with the ticket's own title, and says in plain words what the merge
@@ -215,6 +219,18 @@ a finding, such as a look at a real phone. The owner is asked once (`blocked/<ro
 was asked for and why the builder can't: go on without it, go on with an instruction, or stop.
 Every later reviewer gets the answer as the owner's word and doesn't raise the point again. An
 instruction from no signed-in app counts for nothing, so it settles nothing either.
+
+**The pictures of a check.** A walk of the owner's phones can take hours, so a project's
+`pictures.check` mostly ends after the reviews. Once every check of the head passed, the step
+`pictures/<round>/check` brings up to 24 of its pictures that differ from the base's, each with the
+base's beside it, from the page that its status links to, if that page is of this head. They replace
+those of an earlier head. A review that begins after that has them in its brief, if its reviewer looks at
+pictures. Where none did, the first reviewer that looks at pictures gets one more step once all
+approved, `pictures/<round>/check/<reviewer>`: it looks at those pictures alone, on the same head,
+before a proof, the merge question or the gate. It says in `saw` what it saw, and what it asks to
+change goes to the builder like any finding. The warden doesn't count that step as a review. The merge
+question shows the pictures and links to the page. If the page can't be read, the step says why and
+the run goes on.
 
 ## A ticket changed while it is built
 
@@ -827,7 +843,8 @@ leave the project's tickets to it. Through `t3_dispatch` it:
   open", "Sites it may never open", "Open all other sites"), where the owner can change it. A site the
   owner said no to can't be asked for again, and stays closed with all sites allowed; so does one
   allowed on a card while a wider No, such as `*.example.com`, covers it, and the card's run says
-  so. The box has its sites only while the loop has the dispatcher on, by the same rule as your own
+  so. With `ssh` true it asks for SSH to that one site, on a card of its own that offers no "all
+  sites", kept apart too ("Sites it may open over SSH", "Sites it may never open over SSH"). The box has its sites only while the loop has the dispatcher on, by the same rule as your own
   turns in its thread (above). The watcher tells the dispatcher how each ended.
 - starts a ticket's run, as a `loop-dispatcher-start` run, one of the project's at a time (a
   start that pauses gives its place back, and checks again when it resumes), checking in the same
@@ -933,7 +950,9 @@ The sites a dispatcher's box may reach are the usual ones (`USUAL_SITES` in
 from, and the npm, PyPI, crates.io, Go and Ruby registries), with what the project's settings add
 and take away. The server gives them in the step the warden reads, for a step of a dispatcher that is on and
 no other, and works them out afresh at each read. A name covers that site alone; `*.example.com`
-covers `example.com` and every site under it. Its log sites are the ones GitHub lists for Actions
+covers `example.com` and every site under it. Over SSH it reaches only the sites named for that,
+each for itself alone, less those refused either way, and never GitHub, whose pushes go through the
+gate. Its log sites are the ones GitHub lists for Actions
 at `https://api.github.com/meta`, by number: when GitHub adds one, the dispatcher asks for it as
 for any site.
 
@@ -1236,7 +1255,10 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
   then; the app's switch counts afterwards.
 - `pictures` names the project's screens as globs: `paths` for those a loop box's browser can
   show, and `phone` for a phone app's, which no box can run. `seeing` names the `reviewers` that
-  look at pictures, and is read only with them. Without `pictures`, no change needs pictures. The builder's and reviewers' briefs name the
+  look at pictures, and is read only with them. `check` names a check of `loop/checks` that answers
+  every pull request and takes pictures, such as `{ "name": "iPhone check", "guide":
+  "docs/operations/09_iphone-pictures.md" }`: `guide` is the file in the repository that the builder's
+  brief points to. Give such a project enough looks for the check's longest wait and run (`loop/checks/README.md`). Without `pictures`, no change needs pictures. The builder's and reviewers' briefs name the
   screens, and say to take and look at pictures.
 - `environment` runs the project's agents on a linked machine. Work sent back always starts
   a new builder thread on the PR's branch. The cleanup can't reach that machine, so the run
@@ -1267,8 +1289,20 @@ loads it again. On a server set up for `v3studio-update` the file is root's:
 with `more: true` stands under the folded "More", which names the values that differ from their
 defaults while it is closed. A field all projects share stands there too, marked so. A field with
 `when` does nothing while the switches it names are off, so the page leaves it out and its value
-stays. An app from before these shows every field at once. Titles, help and the texts of `lib/outside.ts` are for a
-person who never read this code: `test/settingsWords.test.ts` fails on the words they may not use.
+stays. An app from before these shows every field at once.
+
+What can be picked is picked. A `text` says how with `pick`: a time `zone`, a `time` of day, several
+`times`, or `sites` (whose `pattern` lets the app refuse a wrong name at once, and show `*.example.com`
+only where it is taken; `pickHelp` says why a right name is refused). The first two are never optional. A `number` lists common
+values in `picks`; any other between its `min` and `max` is typed under "Custom…". `takes` names the span that each
+of them lasts, so the app says how long that many take. `pickHelp` stands in place of `help` where the
+value is picked, and says nothing of how to type it. All of this only tells the app how to ask: the value
+is stored as before, `08:30 18:00`, and `check` still checks it. An app that doesn't know a `pick` shows
+a text field with `help`. `test/projects.test.ts` fails on a text or a number that can only be typed,
+unless the reason is stated there.
+
+Titles, help and the texts of `lib/outside.ts` are for a person who never read this code:
+`test/settingsWords.test.ts` fails on the words they may not use.
 
 ### Setting up a project
 
@@ -1420,7 +1454,7 @@ engine on a throwaway database, with stub agents and stand-ins for GitHub, the w
 the tracker. They cover a clean merge, a CI failure fixed, review changes, reviewers taking turns or
 all at once (over a restart between two, with one that fails, and in a run from before there was a
 choice), reviews beside the tests (`test/sideBySide.test.ts`: each order they can end in, a push, a
-conflict or a check that fails between, a restart at each point, a proof, a merge card open meanwhile, and a run from before
+conflict or a check that fails between, a walk that ends after the reviews, a label that comes late, a restart at each point, a proof, a merge card open meanwhile, and a run from before
 them), late rounds, a point the builder can't settle, the builder's
 answers reaching the next round (and with nothing pushed), a ticket started again after its run
 ended, a push during review, rounds running out,

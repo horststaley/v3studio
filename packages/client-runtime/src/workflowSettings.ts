@@ -20,6 +20,7 @@ import type { WorkflowRun } from "@t3tools/contracts/workflow";
 import { isReasoningSelect } from "./modelTraits.ts";
 import { resolveModelShortName } from "./providerClients.ts";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
+import { pickOf, timeText, wordsIn, zoneName } from "./workflowSettingsPicks.ts";
 
 export type WorkflowSettingsJson = WorkflowSettingsEntry["values"][string];
 
@@ -370,6 +371,16 @@ export const zoneText = (
   return resolve(msg`${{ place }} time`);
 };
 
+/** The span that each of a number of times takes, where the field names one beside it (`takes`). */
+export const takesOf = (
+  field: WorkflowSettingsField,
+  fields: ReadonlyArray<WorkflowSettingsField>,
+  values: Readonly<Record<string, WorkflowSettingsJson>>,
+): WorkflowSettingsJson | undefined =>
+  field.takes === undefined
+    ? undefined
+    : (values[field.takes] ?? fields.find(({ key }) => key === field.takes)?.default);
+
 /**
  * What a model value names, as a list shows it: its model, without the path some providers put
  * before its name, then its options' values.
@@ -520,6 +531,20 @@ export const valueText = (field: WorkflowSettingsField, value: unknown): string 
       const option = field.options?.find((candidate) => candidate.value === value);
       return option?.label ?? String(value);
     }
+    case "text":
+      switch (pickOf(field)) {
+        case "zone":
+          return zoneName(String(value));
+        case "time":
+          return timeText(String(value));
+        case "times":
+          return wordsIn(value).map(timeText).join(", ");
+        case "sites":
+          return wordsIn(value).join(", ");
+        case null:
+          return String(value);
+      }
+      break;
     default:
       return String(value);
   }

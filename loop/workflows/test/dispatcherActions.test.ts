@@ -468,7 +468,7 @@ describe("a project's dispatcher proposing and starting", () => {
 
   /** What a site's card came to, and the settings after it: `answers` one by one, each its own card. */
   const sitesAsked = async (
-    answers: ReadonlyArray<{ site: string; choice: string; unsigned?: boolean }>,
+    answers: ReadonlyArray<{ site: string; choice: string; unsigned?: boolean; ssh?: boolean }>,
   ) => {
     const w = world({ runs: 2, wakes: 6 }, { saves: true });
     const told: Array<string | null> = [];
@@ -480,10 +480,10 @@ describe("a project's dispatcher proposing and starting", () => {
           Effect.gen(function* () {
             const workflows = yield* Workflows.Workflows;
             yield* dispatcherOf(w);
-            for (const { site, choice, unsigned } of answers) {
+            for (const { site, choice, unsigned, ssh } of answers) {
               const { runId } = yield* workflows.start(
                 "loop-dispatcher-site",
-                { ...mine, site, why: "Its docs say how `tax` rounds." },
+                { ...mine, site, why: "Its docs say how `tax` rounds.", ...(ssh ? { ssh } : {}) },
                 { idempotencyKey: `${keys.dispatcherSites(mine.projectId)}${site}/${++runs}/` },
               );
               yield* workflows
@@ -564,6 +564,34 @@ describe("a project's dispatcher proposing and starting", () => {
     ]);
     expect(last).toContain('It said: "The owner allowed docs.example.com"');
     expect(last).toContain('It said: "The owner said no to tracker.example.net"');
+  });
+
+  it("opens SSH to one site on a card of its own, and nothing else with it", async () => {
+    const { told, cards, versions } = await sitesAsked([
+      { site: "git.example.com", choice: "Allow this site", ssh: true },
+      { site: "git.example.net", choice: "No", ssh: true },
+    ]);
+    expect(told).toEqual([
+      "The owner allowed SSH to git.example.com",
+      "The owner said no to SSH to git.example.net",
+    ]);
+    expect(cards[0]).toMatchObject({
+      title: "Let example's dispatcher connect to git.example.com over SSH?",
+      choices: ["Allow this site", "No"],
+      data: {
+        body: expect.stringMatching(
+          /^It can send and publish there with a key the site accepts\.\n\nIt says why: /,
+        ),
+      },
+    });
+    const values = versions[0]?.values.entries["example"]?.values;
+    expect(values).toMatchObject({
+      dispatcher_ssh_sites: "git.example.com",
+      dispatcher_ssh_sites_refused: "git.example.net",
+      dispatcher_all_sites: false,
+    });
+    expect(values).not.toHaveProperty("dispatcher_sites");
+    expect(values).not.toHaveProperty("dispatcher_sites_refused");
   });
 
   it("says a site the owner allowed stays closed under a wider No", async () => {

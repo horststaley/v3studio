@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { PROJECT_SETTINGS } from "@t3tools/client-runtime/project-setup";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -11,9 +10,6 @@ import {
   foldedNotes,
   foundFor,
   isEmptyText,
-  newEntry,
-  newEntryProblem,
-  pickedEntry,
   type PlacedField,
   neededOnServer,
   placedFields,
@@ -24,6 +20,7 @@ import {
   settingsNames,
   shownFields,
   startsOpen,
+  takesOf,
   valueText,
   versionText,
   waitingEntries,
@@ -32,6 +29,7 @@ import {
   type WorkflowSettingsJson as Json,
   zoneText,
 } from "@t3tools/client-runtime/workflow-settings";
+import { helpOf } from "@t3tools/client-runtime/workflow-settings-picks";
 import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import {
@@ -61,9 +59,10 @@ import { EmptyState } from "../../../components/ui/EmptyState";
 import { ScreenNotice } from "../../../components/ui/ScreenNotice";
 import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
 import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
+import { useBarOverlap, usePreventHeaderMinimization } from "../../../components/ui/useBarInset";
 import { cn } from "../../../lib/cn";
 import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
-import { useEnvironmentServerConfig, useProjects } from "../../../state/entities";
+import { useEnvironmentServerConfig } from "../../../state/entities";
 import { useEnvironments } from "../../../state/environments";
 import { saveMobilePreferences } from "../../../state/preferences";
 import { useEnvironmentQuery } from "../../../state/query";
@@ -71,9 +70,9 @@ import { serverEnvironment } from "../../../state/server";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { ListMenuPill } from "../../layout/workspace/ListFilterMenu";
 import { useWorkspaceMenusInPage } from "../../layout/workspace/useSystemWorkspaceTabBar";
-import { SelectRow } from "../../settings/components/SettingsRows";
 import { SettingsScreen } from "../../settings/components/SettingsScreen";
 import { SettingsSection } from "../../settings/components/SettingsSection";
+import { EntryPicker, useShownEntry } from "./WorkflowSettingsEntryPicker";
 import { FieldControl } from "./WorkflowSettingsFields";
 import { MoreSettings } from "./WorkflowSettingsMore";
 import {
@@ -155,28 +154,44 @@ export function WorkflowSettingsRouteScreen({ route }: StaticScreenProps<Workflo
   };
   const menusInPage = useWorkspaceMenusInPage();
   const serverLabel = server?.label ?? serverMenu.title;
-  const serverName =
-    menusInPage && canSwitch ? (
-      <View className="flex-row">
-        <ListMenuPill
-          label={serverLabel}
-          accessibilityLabel={gt`${{ label: serverMenu.title }}, ${{ value: serverLabel }}`}
-          selectionIcon={ENVIRONMENT_MACHINE_SYMBOLS[machineKind]}
-          items={serverMenu.items}
-        />
-      </View>
-    ) : environments.length > 1 && server ? (
-      <View className="flex-row items-center gap-2 px-1">
-        <EnvironmentMachineSymbol
-          kind={machineKind}
-          size={18}
-          tintColorClassName="accent-foreground-muted"
-        />
-        <Text className="min-w-0 flex-1 text-base text-foreground-muted" numberOfLines={1}>
-          {server.label}
-        </Text>
-      </View>
-    ) : null;
+  const switchesInPage = menusInPage && canSwitch;
+  const serverName = switchesInPage ? (
+    <View className="flex-row">
+      <ListMenuPill
+        label={serverLabel}
+        accessibilityLabel={gt`${{ label: serverMenu.title }}, ${{ value: serverLabel }}`}
+        selectionIcon={ENVIRONMENT_MACHINE_SYMBOLS[machineKind]}
+        items={serverMenu.items}
+      />
+    </View>
+  ) : environments.length > 1 && server ? (
+    <View className="flex-row items-center gap-2 px-1">
+      <EnvironmentMachineSymbol
+        kind={machineKind}
+        size={18}
+        tintColorClassName="accent-foreground-muted"
+      />
+      <Text className="min-w-0 flex-1 text-base text-foreground-muted" numberOfLines={1}>
+        {server.label}
+      </Text>
+    </View>
+  ) : null;
+  const withEntries =
+    groups?.filter(({ declaration }) => declaration.entryNoun !== undefined) ?? [];
+  const pinned =
+    withEntries.length === 0 ? null : (
+      <>
+        {switchesInPage ? serverName : null}
+        {withEntries.map((group) => (
+          <EntryPicker
+            key={group.declaration.name}
+            environmentId={environmentId}
+            group={group}
+            asked={route.params.entry ?? null}
+          />
+        ))}
+      </>
+    );
   return (
     <SettingsScreen
       title={gt`Workflow settings`}
@@ -205,29 +220,51 @@ export function WorkflowSettingsRouteScreen({ route }: StaticScreenProps<Workflo
           )}
         </ScreenNotice>
       ) : (
-        <ScreenScrollView
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          contentInsetAdjustmentBehavior="automatic"
-          showsVerticalScrollIndicator={false}
-          className="flex-1"
-          contentContainerClassName="gap-8 px-5 pt-4"
-          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
-        >
-          {serverName}
-          {groups.map((group) => (
-            // New values on the server, a version or what the files give, start the form again.
-            <GroupForm
-              key={`${environmentId}/${group.declaration.name}@${basisOf(group)}`}
-              environmentId={environmentId}
-              group={group}
-              asked={route.params.entry ?? null}
-            />
-          ))}
-        </ScreenScrollView>
+        <WithPinned pinned={pinned}>
+          <ScreenScrollView
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            contentInsetAdjustmentBehavior="automatic"
+            showsVerticalScrollIndicator={false}
+            className="flex-1"
+            contentContainerClassName="gap-8 px-5 pt-4"
+            contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
+          >
+            {pinned !== null && switchesInPage ? null : serverName}
+            {groups.map((group) => (
+              // New values on the server, a version or what the files give, start the form again.
+              <GroupForm
+                key={`${environmentId}/${group.declaration.name}@${basisOf(group)}`}
+                environmentId={environmentId}
+                group={group}
+                asked={route.params.entry ?? null}
+              />
+            ))}
+          </ScreenScrollView>
+        </WithPinned>
       )}
     </SettingsScreen>
   );
+}
+
+/** What stays above the page while it scrolls. */
+function WithPinned(props: { readonly pinned: ReactNode; readonly children: ReactNode }) {
+  const barOverlap = useBarOverlap();
+  return props.pinned === null ? (
+    props.children
+  ) : (
+    <View className="flex-1" style={{ marginTop: barOverlap }}>
+      <KeepBar />
+      <View className="flex-row flex-wrap items-center gap-2 px-5 pt-2 pb-2">{props.pinned}</View>
+      {props.children}
+    </View>
+  );
+}
+
+/** A Duo's bar would shrink as the page scrolls, and what is pinned under it would move. */
+function KeepBar() {
+  usePreventHeaderMinimization();
+  return null;
 }
 
 function GroupForm({
@@ -243,7 +280,6 @@ function GroupForm({
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
-  const projects = useProjects();
   const { declaration } = group;
   const { draft, update, answer } = useSettingsDraft(environmentId, group);
   // Counted up by Discard, so each control starts again from the saved value.
@@ -262,13 +298,7 @@ function GroupForm({
     label: "workflow settings undo",
     reportFailure: false,
   });
-  const titleOf = (id: string) =>
-    projects.find((project) => project.environmentId === environmentId && project.id === id)?.title;
-  const called = settingsNames(group, draft.values.entries, titleOf);
-  const names = Object.keys(draft.values.entries).sort((a, b) =>
-    called.entry(a).localeCompare(called.entry(b)),
-  );
-  const picked = pickedEntry(names, draft.entry ?? asked);
+  const { titleOf, called, picked } = useShownEntry(environmentId, group, asked);
   const placed = shownFields(
     placedFields(declaration, picked),
     group.values,
@@ -327,49 +357,6 @@ function GroupForm({
   const shownWaiting = picked !== null && waiting.has(picked);
   // Only an entry added in the app can be taken out here: the files bring back one they list.
   const removable = picked !== null && (shownWaiting || savedEntry === undefined);
-  const noun = declaration.entryNoun;
-  const addEntry = (name: string, from: string | null) =>
-    update((current) => ({
-      ...current,
-      entry: name,
-      values: {
-        ...current.values,
-        entries: {
-          ...current.values.entries,
-          [name]: newEntry(declaration, from === null ? undefined : current.values.entries[from]),
-        },
-      },
-    }));
-  const startFrom = (name: string) =>
-    names.length === 0
-      ? addEntry(name, null)
-      : Dialog.choose(gt`Start from`, [
-          { text: gt`The defaults`, onPress: () => addEntry(name, null) },
-          ...names.map((other) => ({
-            text: gt`A copy of ${{ from: called.entry(other) }}`,
-            onPress: () => addEntry(name, other),
-          })),
-        ]);
-  const askName = (initialValue: string) =>
-    Dialog.prompt({
-      title: gt`Add ${{ noun: noun ?? "" }}`,
-      message: gt`It starts off. Pick its settings and save: the page then says what it still needs before it can run. Read-only settings are never copied.`,
-      initialValue,
-      confirmText: gt({ context: "add a workflow project to the settings" })`Add`,
-      onConfirm: (typed) => {
-        const name = typed.trim();
-        const problem = newEntryProblem(name, names);
-        if (problem === null) return startFrom(name);
-        if (problem === "empty") return;
-        Dialog.alert(
-          problem === "taken"
-            ? gt`That name is taken.`
-            : gt`Letters, digits, dashes and underscores, starting with a letter or digit.`,
-          undefined,
-          [{ text: gt`OK`, onPress: () => askName(name) }],
-        );
-      },
-    });
   const removeEntry = (name: string) =>
     update((current) => ({
       ...current,
@@ -447,6 +434,11 @@ function GroupForm({
                 value={value}
                 project={projectOf(one)}
                 found={foundFor(group, at, field, draft.values)}
+                takes={takesOf(
+                  field,
+                  at === null ? declaration.shared : declaration.fields,
+                  valuesAt(at),
+                )}
                 disabled={!canSave || busy || field.confirm}
                 onChange={(next) =>
                   update((current) => ({
@@ -474,23 +466,9 @@ function GroupForm({
           <Text className="text-sm text-foreground-muted">{declaration.description}</Text>
         ) : null}
       </View>
-      <SettingsSection>
-        <SelectRow
-          label={gt`Settings for`}
-          value={picked === null ? gt`None` : called.entry(picked)}
-          actions={names.map((name) => ({
-            id: name,
-            title: waiting.has(name)
-              ? gt`${{ name: called.entry(name) }} (waiting)`
-              : draft.values.entries[name]?.on === false
-                ? gt`${{ name: called.entry(name) }} (off)`
-                : called.entry(name),
-            state: name === picked ? ("on" as const) : undefined,
-          }))}
-          onSelect={(id) => update((current) => ({ ...current, entry: id }))}
-        />
-        {picked === null || shownEntry === undefined ? null : (
-          <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
+      {picked === null || shownEntry === undefined ? null : (
+        <SettingsSection>
+          <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
             <Text textRole="body" className="min-w-0 flex-1 text-foreground">
               <T>Starts runs</T>
             </Text>
@@ -506,34 +484,18 @@ function GroupForm({
               }
             />
           </View>
-        )}
-      </SettingsSection>
-      {noun === undefined && !removable ? null : (
-        <View className="flex-row flex-wrap gap-3">
-          {noun === undefined ? null : (
-            <Button
-              tone="secondary"
-              disabled={declaration.name !== PROJECT_SETTINGS && (!canSave || busy)}
-              label={
-                declaration.name === PROJECT_SETTINGS ? gt`Set up a project` : gt`Add ${{ noun }}`
-              }
-              onPress={() =>
-                declaration.name === PROJECT_SETTINGS
-                  ? navigation.navigate("WorkflowSettingsSetup", { environmentId })
-                  : askName("")
-              }
-            />
-          )}
-          {removable && picked !== null ? (
-            <Button
-              tone="secondary"
-              disabled={!canSave || busy}
-              label={gt({ context: "take a workflow project out of the settings" })`Remove`}
-              onPress={() => removeEntry(picked)}
-            />
-          ) : null}
-        </View>
+        </SettingsSection>
       )}
+      {removable && picked !== null ? (
+        <View className="flex-row">
+          <Button
+            tone="secondary"
+            disabled={!canSave || busy}
+            label={gt({ context: "take a workflow project out of the settings" })`Remove`}
+            onPress={() => removeEntry(picked)}
+          />
+        </View>
+      ) : null}
       {group.runsUnderWay === 0 && changed === 0 ? null : (
         <Text className="px-1 text-sm text-foreground-muted">
           {group.runsUnderWay > 0 ? (
@@ -849,7 +811,8 @@ export function FieldBlock({
       text: gt`Read only. A change here loosens a check, so it needs your confirmation. Until the app can ask for that, change it in the workflow's files on the server.`,
     });
   }
-  if (field.help) notes.push({ key: "help", text: field.help });
+  const help = helpOf(field);
+  if (help) notes.push({ key: "help", text: help });
   if (sameValue(value, field.default)) {
     // Nothing to compare with.
   } else if (shownDefault !== null) {

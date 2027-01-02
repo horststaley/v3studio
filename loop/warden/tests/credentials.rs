@@ -1698,6 +1698,7 @@ fn dispatching(allowed: &[&str]) -> StepView {
             all: false,
             allowed: allowed.iter().map(|&s| s.to_owned()).collect(),
             refused: vec!["tracker.example.net".into()],
+            ssh: Some(vec!["git.example.com".into()]),
         }),
         ..live(Some("o/r"))
     }
@@ -1722,6 +1723,7 @@ fn the_proxy_gets_a_dispatchers_sites_as_v3_studio_has_them_now() {
                 "all": false,
                 "allowed": ["docs.example.com"],
                 "refused": ["tracker.example.net"],
+                "ssh": ["git.example.com"],
             },
         })
     );

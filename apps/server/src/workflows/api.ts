@@ -15,6 +15,7 @@ export {
   experiment,
   generate,
   link,
+  keepPictures,
   pictures,
   project,
   questionEnd,

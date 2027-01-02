@@ -201,8 +201,8 @@ What it holds to:
 
 A project dispatcher's box may also open tunnels: a `CONNECT` to port 443 of a site its owner
 allows, which the box speaks https to itself, so the proxy sees the site's name and never what is
-said. The warden's answer to a ticket says whether its session is a dispatcher's; every other
-session's `CONNECT` is refused.
+said, or to port 22 of one they allow over SSH (see "Over SSH"). The warden's answer to a ticket
+says whether its session is a dispatcher's; every other session's `CONNECT` is refused.
 
 - **Which sites:** the proxy asks the warden for the step's lists, which the warden reads from V3
   Studio (`loop/workflows/README.md`, "The sites a dispatcher's box may reach"). A refused name
@@ -211,7 +211,8 @@ session's `CONNECT` is refused.
   at least that often, so once the owner refuses its site or turns the dispatcher off, it closes
   within about ten seconds.
 - **Never, whatever the lists say:** an IP address, a `.localhost` or `.loop.internal` name, a port
-  but 443, or a site any of whose addresses is off the public internet (as for a route), this
+  but 443 and 22, GitHub's SSH (port 22 of `github.com` and every name under it, and `ssh.github.com`
+  on 443 too), or a site any of whose addresses is off the public internet (as for a route), this
   machine's, in the network of one of its interfaces, or one of the config's `own_addresses`.
   Nothing is resolved before the lists allow the site, the address checked is the one dialled,
   and only if the lists allow the site still.
@@ -225,6 +226,32 @@ session's `CONNECT` is refused.
 - **What's logged:** one `connect` line for each `CONNECT`, before anything is dialled, with what
   was decided, and for a tunnel that opened a `tunnel` line at its end with how many bytes went each
   way. One allowed that then fails, or whose site is closed as it is dialled, has the first alone.
+
+#### Over SSH
+
+The owner opens a site over SSH apart from https, each by its whole name: the lists' `ssh`. Only it
+opens port 22, and it opens nothing else: no `allowed` entry and not "all sites" includes SSH. A
+refused entry closes both. The tunnel has the same checks, log lines and end as one to port 443.
+
+- **In the box:** the dispatcher image's `ssh_config` sends every `ssh` through the proxy
+  (`ssh-connect`, a `ProxyCommand` that asks for the tunnel and hands `ssh` the connection).
+  `/usr/bin/ssh`, which git, scp and sftp run too, is a line that has OpenSSH read that file alone,
+  whatever a `.ssh/config` in the checkout or the home says, and `GIT_SSH_COMMAND` names it, whatever
+  a repository's `core.sshCommand` says. OpenSSH itself is as Ubuntu has it, its `ssh` diverted to
+  `/usr/bin/ssh.openssh`, where a project's own image file may upgrade it.
+- **Its keys:** the dispatcher makes one for each site, `~/.ssh/sites/<site>`, and `ssh` offers a site
+  that one alone. They are in its home (see "The dispatcher's home"), which no other project's box,
+  and no builder's or reviewer's, has mounted. No passwords: public keys alone.
+- **The site's key:** known before the first connection, or there is none. `ssh` takes a whole key from
+  `~/.ssh/known_hosts`, or one whose fingerprint is in `~/.ssh/fingerprints`, as sites mostly
+  publish those (`ssh-host-key`, a `KnownHostsCommand`). It adds none itself. What the dispatcher
+  writes there is its own doing, from the site's https page or the owner, as its instructions say.
+- **What it can do there** is the site's to say. A tunnel carries whatever SSH does, forwarding
+  included, as far as the site lets that key: the proxy sees the name and the bytes' number.
+- **Parts of different ages:** a proxy, warden or V3 Studio older than this opens no port 22, and https
+  goes on as before; `ssh` then says that the server needs an update. An older image has no such
+  set-up. The change is in the dispatcher's image alone, which each project with a dispatcher
+  builds anew.
 
 ### Model routes and spending
 
@@ -1016,7 +1043,12 @@ config in a test folder:
   credential, and its two log lines; the lists' decisions and what each refusal says; addresses,
   local names and other ports refused whatever the lists say; a site that resolves to a private
   address, this machine's, its interface's network's or the config's never dialled; a tunnel
-  closed once its site is refused, the lists can't be had, or its session ends.
+  closed once its site is refused, the lists can't be had, or its session ends; and port 22 open to
+  a site named for SSH alone, and never to GitHub.
+- `ssh`: this machine's OpenSSH and git with the dispatcher image's own settings, through the proxy
+  to an `sshd` here that stands in for a site: a command and a `git push` with nothing set up; a
+  host key that is unknown, another's or changed stops it, and none is added; a site that isn't
+  open over SSH, or an older proxy, is said so; and one taken back cuts `ssh` off.
 - `proxy`: a box's requests over loopback TCP, with a fake resolver and fake hosts. Every
   `CONNECT`, whatever it names and whatever follows it, refused and logged, and nothing dialled;
   a host that is no route, a route off the list or on another port, an IP address, or plain http

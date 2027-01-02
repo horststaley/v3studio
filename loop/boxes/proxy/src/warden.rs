@@ -812,6 +812,26 @@ mod tests {
                     .to_owned(),
                 false,
             ),
+            (
+                r#"{"decision":"allow","sites":{"all":true,"allowed":[],"refused":[],"ssh":5}}"#
+                    .to_owned(),
+                false,
+            ),
+            (
+                r#"{"decision":"allow","sites":{"all":true,"allowed":[],"refused":[],"ssh":[1]}}"#
+                    .to_owned(),
+                false,
+            ),
+            (
+                r#"{"decision":"allow","sites":{"all":true,"allowed":[],"refused":[],"ssh":null}}"#
+                    .to_owned(),
+                true,
+            ),
+            (
+                r#"{"decision":"allow","sites":{"all":true,"allowed":[],"refused":[],"ssh":["*.example.com",""]}}"#
+                    .to_owned(),
+                true,
+            ),
         ];
         let listener = match std::os::unix::net::UnixListener::bind(&path) {
             Ok(listener) => listener,

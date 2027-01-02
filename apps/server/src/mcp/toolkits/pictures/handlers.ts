@@ -93,7 +93,8 @@ export const layerView = McpToolAccess.toLayer(PicturesViewToolkit, {
       const fits = (picture: { readonly width: number; readonly height: number }) =>
         Math.max(picture.width, picture.height) <= PICTURE_SHOWN_MAX_EDGE;
       // A step counts as having looked once it was shown a picture, which the run reads.
-      if (shown.some(fits)) yield* pictures.viewed(run.runId, run.step);
+      const of = new Set(shown.filter(fits).map((picture) => picture.step));
+      if (of.size > 0) yield* pictures.viewed(run.runId, run.step, [...of]);
       return {
         total,
         pictures: shown.map((picture) => ({

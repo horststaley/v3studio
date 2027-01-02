@@ -13,6 +13,7 @@ import {
   withSlot,
   type WorkflowSettingsJson as Json,
 } from "@t3tools/client-runtime/workflow-settings";
+import { pickOf } from "@t3tools/client-runtime/workflow-settings-picks";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
@@ -49,6 +50,7 @@ import { serverEnvironment } from "../../../state/server";
 import { environmentShell } from "../../../state/shell";
 import { vcsEnvironment } from "../../../state/vcs";
 import { FormField, PickerRow, SelectRow } from "../../settings/components/SettingsRows";
+import { PickedNumber, PickedSites, PickedTimes, PickedZone } from "./WorkflowSettingsPicked";
 
 /** The `name` of a target that is a choice of a project's setup, whose `entry` is the project. */
 export const PROJECT_SETUP_FORM = "project-setup";
@@ -82,6 +84,8 @@ interface ControlProps {
   readonly project: ProjectId | null;
   /** What the server found it can be, for a field that says it does. */
   readonly found?: ReadonlyArray<WorkflowSettingsFound> | undefined;
+  /** For a number of times: the span that each one takes. */
+  readonly takes?: Json | undefined;
   readonly disabled: boolean;
   /** Whether a reviewer's own switch for looking at pictures shows; a setup has none. */
   readonly asksPictures?: boolean;
@@ -105,6 +109,7 @@ function Note(props: { readonly children: ReactNode; readonly warning?: boolean 
 export function FieldControl(props: ControlProps) {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
   const { field, value, disabled, onChange } = props;
   switch (field.kind) {
     case "switch":
@@ -122,7 +127,11 @@ export function FieldControl(props: ControlProps) {
         </View>
       );
     case "number":
-      return <NumberInput {...props} />;
+      return field.picks === undefined ? (
+        <NumberInput {...props} />
+      ) : (
+        <PickedNumber {...props} takes={props.takes} />
+      );
     case "span":
       return <SpanInput {...props} />;
     case "choice":
@@ -155,6 +164,22 @@ export function FieldControl(props: ControlProps) {
             problem={null}
           />
         );
+      }
+      switch (pickOf(field)) {
+        case "zone":
+          return (
+            <PickedZone
+              {...props}
+              onOpen={() => navigation.navigate("WorkflowSettingsZone", props.target)}
+            />
+          );
+        case "time":
+          return <PickedTimes {...props} several={false} />;
+        case "times":
+          return <PickedTimes {...props} several />;
+        case "sites":
+          return <PickedSites {...props} />;
+        case null:
       }
       return (
         <FormField

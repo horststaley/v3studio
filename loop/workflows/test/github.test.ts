@@ -198,6 +198,32 @@ describe("ciOn", () => {
     }),
   );
 
+  it.live("waits for a check of the owner's machine also once every workflow run is done", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      const read = ciOn(github.config, REPO, 7, { always: "iPhone check" });
+      const posts = (state: string, description: string) =>
+        github.state.status(HEAD, {
+          context: "iPhone check",
+          state,
+          description,
+          creator: { login: "owner" },
+        });
+      const passed = { name: "Test", status: "completed", conclusion: "success" };
+      github.state.checks.set(HEAD, [passed]);
+      expect(yield* read).toMatchObject({
+        state: "pending",
+        waiting: ["iPhone check: No answer from its machine yet"],
+      });
+      // It passed within minutes, and a run still goes, which its own status is no part of.
+      posts("success", "Nothing to run: no file here changes what this checks");
+      github.state.unfinished.add(HEAD);
+      expect((yield* read).state).toBe("pending");
+      github.state.unfinished.clear();
+      expect((yield* read).state).toBe("passing");
+    }),
+  );
+
   it.live("has the description's summary once the checks passed, or that there is none", () =>
     Effect.gen(function* () {
       const github = yield* gated();

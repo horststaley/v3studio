@@ -1,8 +1,7 @@
 /**
- * Pictures the agents of workflow steps take in a loop box's browser. An agent asks for upload
- * addresses with `t3_picture_slots`, and a program in its box posts each PNG to one; the server
- * checks it, keeps it among its attachments, and records on it who took it, the commit the step's
- * checkout started at and when. The step shows its pictures, and one line on those refused.
+ * A workflow run's pictures. An agent asks for upload addresses with `t3_picture_slots`, and a program in
+ * its loop box posts each PNG to one; a step keeps its own, such as a check's, with `keep`. The server
+ * checks each and records who took it, the commit and when. The step shows its own, and those refused.
  */
 import type { WorkflowStepPicture } from "@t3tools/contracts/workflow";
 import * as Context from "effect/Context";
@@ -73,6 +72,20 @@ export interface PicturesSeen {
   }>;
   /** The steps that were shown at least one of the run's pictures, by `t3_pictures_view`. */
   readonly viewed: ReadonlyArray<string>;
+  /** Whose pictures those were: `step` was shown one of the step `of`. */
+  readonly shown: ReadonlyArray<{ readonly step: string; readonly of: string }>;
+}
+
+/** Pictures a step has itself, such as those of a check, for the run's page, reviewers and questions. */
+export interface PicturesKept {
+  /** Who they are from. They take the place of all the run had from there. */
+  readonly from: string;
+  readonly commit: string;
+  readonly pictures: ReadonlyArray<{
+    readonly caption: string;
+    readonly view: string;
+    readonly png: Uint8Array;
+  }>;
 }
 
 /** A kept picture with its step and its bytes, for a reviewer to look at. */
@@ -119,8 +132,17 @@ export class WorkflowPictures extends Context.Service<
       readonly total: number;
       readonly pictures: ReadonlyArray<PictureToView>;
     }>;
-    /** Notes that `step` was shown at least one of its run's pictures. */
-    readonly viewed: (runId: string, step: string) => Effect.Effect<void>;
+    /**
+     * Keeps a step's own pictures, at most the 24 a step may have, and answers how many: one that
+     * isn't a whole PNG within the limits is left out. They always find room in the run.
+     */
+    readonly keep: (runId: string, step: string, given: PicturesKept) => Effect.Effect<number>;
+    /** Notes that `step` was shown pictures of its run, taken by the steps `of`. */
+    readonly viewed: (
+      runId: string,
+      step: string,
+      of: ReadonlyArray<string>,
+    ) => Effect.Effect<void>;
     /** The run's pictures and the steps shown them, as the run reads them. */
     readonly seen: (runId: string) => Effect.Effect<PicturesSeen>;
     /** The run of each picture kept or refused, as it happens, so a page showing it reads it again. */
@@ -296,6 +318,14 @@ export const make = Effect.gen(function* () {
       PRIMARY KEY (run_id, step)
     )
   `.pipe(Effect.orDie);
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS workflow_pictures_shown (
+      run_id TEXT NOT NULL,
+      step TEXT NOT NULL,
+      of_step TEXT NOT NULL,
+      PRIMARY KEY (run_id, step, of_step)
+    )
+  `.pipe(Effect.orDie);
   const changes = yield* PubSub.unbounded<string>();
 
   const now = Effect.map(DateTime.now, DateTime.formatIso);
@@ -392,7 +422,10 @@ export const make = Effect.gen(function* () {
     } satisfies PictureUploadResult;
   });
 
-  const keep = Effect.fn("WorkflowPictures.keep")(function* (slot: SlotRow, bytes: Uint8Array) {
+  const keepUpload = Effect.fn("WorkflowPictures.keepUpload")(function* (
+    slot: SlotRow,
+    bytes: Uint8Array,
+  ) {
     const checked = yield* Effect.promise(() => checkPng(bytes));
     if (!checked.ok) {
       return yield* checked.reason === "dimensions"
@@ -479,7 +512,7 @@ export const make = Effect.gen(function* () {
       );
       if (body.bytes === null) return yield* refuse(slot, "unfinished");
       if (body.bytes.length > PICTURE_MAX_BYTES) return yield* refuse(slot, "size");
-      return yield* keep(slot, body.bytes);
+      return yield* keepUpload(slot, body.bytes);
     },
     Effect.catchCause((cause) =>
       Effect.logError("A workflow picture couldn't be kept.", { cause }).pipe(
@@ -487,6 +520,68 @@ export const make = Effect.gen(function* () {
       ),
     ),
   );
+
+  const removeFiles = (attachmentIds: ReadonlyArray<string>) =>
+    Effect.forEach(
+      attachmentIds,
+      (id) => {
+        const path = pathOf(id);
+        return path === null
+          ? Effect.void
+          : fileSystem.remove(path, { force: true }).pipe(Effect.ignore);
+      },
+      { discard: true },
+    );
+
+  const keep = Effect.fn("WorkflowPictures.keep")(function* (
+    runId: string,
+    step: string,
+    given: PicturesKept,
+  ) {
+    const takenAt = yield* now;
+    yield* fileSystem.makeDirectory(attachmentsDir, { recursive: true });
+    const files: Array<string> = [];
+    const before = yield* Effect.gen(function* () {
+      const rows: Array<
+        { readonly id: string } & Pick<PictureRow, "caption" | "view" | "width" | "height">
+      > = [];
+      for (const { caption, view, png } of given.pictures.slice(0, PICTURES_A_STEP)) {
+        if (png.length > PICTURE_MAX_BYTES) continue;
+        const checked = yield* Effect.promise(() => checkPng(png));
+        const attachmentId = createAttachmentId(runId);
+        const path = attachmentId === null ? null : pathOf(attachmentId);
+        if (!checked.ok || attachmentId === null || path === null) continue;
+        files.push(attachmentId);
+        yield* fileSystem.writeFile(path, checked.png, { flag: "wx" });
+        rows.push({
+          id: attachmentId,
+          caption,
+          view,
+          width: checked.width,
+          height: checked.height,
+        });
+      }
+      return yield* Effect.gen(function* () {
+        const replaced = yield* sql<{ readonly attachment_id: string }>`
+          DELETE FROM workflow_pictures WHERE run_id = ${runId} AND role = ${given.from}
+          RETURNING attachment_id
+        `;
+        for (const row of rows) {
+          yield* sql`
+            INSERT INTO workflow_pictures
+              (attachment_id, run_id, step, role, commit_sha, caption, view, width, height, taken_at)
+            VALUES (${row.id}, ${runId}, ${step}, ${given.from}, ${given.commit},
+              ${row.caption}, ${row.view}, ${row.width}, ${row.height}, ${takenAt})
+          `;
+        }
+        return replaced;
+      }).pipe(sql.withTransaction);
+      // A file with no row is one the sweep would never find.
+    }).pipe(Effect.onError(() => removeFiles(files)));
+    yield* removeFiles(before.map((row) => row.attachment_id));
+    yield* PubSub.publish(changes, runId);
+    return files.length;
+  }, Effect.orDie);
 
   const ofRun = Effect.fn("WorkflowPictures.ofRun")(function* (runId: string) {
     const pictures = yield* sql<PictureRow>`
@@ -537,10 +632,23 @@ export const make = Effect.gen(function* () {
     return { total: rows.length, pictures: shown.flat() };
   });
 
-  const viewed = Effect.fn("WorkflowPictures.viewed")(function* (runId: string, step: string) {
-    yield* sql`
-      INSERT OR IGNORE INTO workflow_picture_views (run_id, step) VALUES (${runId}, ${step})
-    `;
+  const viewed = Effect.fn("WorkflowPictures.viewed")(function* (
+    runId: string,
+    step: string,
+    of: ReadonlyArray<string>,
+  ) {
+    // Together, as a view without whose pictures it was of counts as one of the agents'.
+    yield* Effect.gen(function* () {
+      yield* sql`
+        INSERT OR IGNORE INTO workflow_picture_views (run_id, step) VALUES (${runId}, ${step})
+      `;
+      for (const from of of) {
+        yield* sql`
+          INSERT OR IGNORE INTO workflow_pictures_shown (run_id, step, of_step)
+          VALUES (${runId}, ${step}, ${from})
+        `;
+      }
+    }).pipe(sql.withTransaction);
   }, Effect.orDie);
 
   const seen = Effect.fn("WorkflowPictures.seen")(function* (runId: string) {
@@ -551,9 +659,14 @@ export const make = Effect.gen(function* () {
     const views = yield* sql<{ readonly step: string }>`
       SELECT step FROM workflow_picture_views WHERE run_id = ${runId} ORDER BY step
     `;
+    const shown = yield* sql<{ readonly step: string; readonly of: string }>`
+      SELECT step, of_step AS "of" FROM workflow_pictures_shown
+      WHERE run_id = ${runId} ORDER BY step, of_step
+    `;
     return {
       pictures: pictures.map((row) => ({ step: row.step, role: row.role, commit: row.commit_sha })),
       viewed: views.map((row) => row.step),
+      shown: shown.map((row) => ({ step: row.step, of: row.of })),
     } satisfies PicturesSeen;
   }, Effect.orDie);
 
@@ -578,13 +691,11 @@ export const make = Effect.gen(function* () {
       const files = yield* sql<{ readonly attachment_id: string }>`
         SELECT attachment_id FROM workflow_pictures WHERE run_id = ${run_id}
       `.pipe(Effect.orDie);
-      for (const { attachment_id } of files) {
-        const path = pathOf(attachment_id);
-        if (path !== null) yield* fileSystem.remove(path, { force: true }).pipe(Effect.ignore);
-      }
+      yield* removeFiles(files.map((file) => file.attachment_id));
       yield* sql`DELETE FROM workflow_pictures WHERE run_id = ${run_id}`.pipe(Effect.orDie);
       yield* sql`DELETE FROM workflow_picture_refusals WHERE run_id = ${run_id}`.pipe(Effect.orDie);
       yield* sql`DELETE FROM workflow_picture_views WHERE run_id = ${run_id}`.pipe(Effect.orDie);
+      yield* sql`DELETE FROM workflow_pictures_shown WHERE run_id = ${run_id}`.pipe(Effect.orDie);
     }
     // Kept a day past their expiry, so a late upload is still told it came too late.
     yield* sql`
@@ -596,7 +707,17 @@ export const make = Effect.gen(function* () {
     Effect.catchCause((cause) => Effect.logWarning("Workflow pictures weren't swept.", { cause })),
   );
 
-  return WorkflowPictures.of({ slots, upload, ofRun, toView, viewed, seen, changes, sweep });
+  return WorkflowPictures.of({
+    slots,
+    upload,
+    keep,
+    ofRun,
+    toView,
+    viewed,
+    seen,
+    changes,
+    sweep,
+  });
 });
 
 export const layer = Layer.effect(

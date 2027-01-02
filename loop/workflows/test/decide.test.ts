@@ -14,6 +14,7 @@ import {
   PHONE_LINE,
   picturesHold,
   roundStands,
+  whoSaw,
 } from "../lib/decide.ts";
 import { verdictOutcome } from "../lib/words.ts";
 import type { Ci, Pull, Verdict } from "../lib/schemas.ts";
@@ -141,6 +142,40 @@ describe("ciOf", () => {
     // Anyone who may label can write anything: only a check's name is one.
     expect(ciOf(A, lint, [], ["loop-check:@someone", "loop-check:[a](b)"]).state).toBe("passing");
     expect(ciOf(A, lint, [{ context: "Phones", state: "error" }], labels).state).toBe("failing");
+  });
+  it("sends a check's own ask for its label back, and waits once the label is on", () => {
+    const label = "loop-check:iPhone check";
+    const description = `Add the label ${label}: this pull request needs a run`;
+    const asks = [{ context: "iPhone check", state: "pending", description }];
+    const lint = [done("Lint", "success")];
+    expect(ciOf(A, lint, asks, ["loop"])).toEqual({
+      head: A,
+      state: "failing",
+      failing: [`iPhone check: ${description}`],
+    });
+    // All the failures of a head go back at once.
+    expect(ciOf(A, [{ name: "Test", status: "queued", conclusion: null }], asks, []).state).toBe(
+      "pending",
+    );
+    const waiting = ["iPhone check: Asked for, and not taken up yet"];
+    expect(ciOf(A, lint, asks, [label])).toMatchObject({ state: "pending", waiting });
+    // Where no labels were read, the check is one that hasn't passed yet.
+    expect(ciOf(A, lint, asks)).toMatchObject({
+      state: "pending",
+      waiting: [`iPhone check: ${description}`],
+    });
+  });
+  it("waits for a check that answers every pull request until it has", () => {
+    const lint = [done("Lint", "success")];
+    expect(ciOf(A, lint, [], [], "iPhone check")).toMatchObject({
+      state: "pending",
+      waiting: ["iPhone check: No answer from its machine yet"],
+    });
+    expect(ciOf(A, lint, [], ["loop-check:iPhone check"], "iPhone check").waiting).toEqual([
+      "iPhone check: Asked for, and not taken up yet",
+    ]);
+    const passed = [{ context: "iPhone check", state: "success" }];
+    expect(ciOf(A, lint, passed, [], "iPhone check").state).toBe("passing");
   });
   it("leaves the warden's loop/gate out of CI", () => {
     expect(
@@ -401,6 +436,15 @@ describe("a review's outcome", () => {
         verdict({ verdict: "changes", findings: [{ file: "a.ts", line: 3, summary: "off" }] }),
       ),
     ).toEqual({ text: "GPT asked for 1 change", points: ["a.ts:3: off"] });
+    // What it saw in a check's pictures comes after its points.
+    const saw = "The sky turned green.";
+    expect(outcome(verdict({ saw }))).toEqual({
+      text: "GPT approved",
+      points: [`In the pictures: ${saw}`],
+    });
+    expect(
+      outcome(verdict({ verdict: "changes", findings: [{ summary: "off" }], saw })),
+    ).toMatchObject({ points: ["off", `In the pictures: ${saw}`] });
     // An approval's small points are shown, and it stays an approval.
     expect(outcome(verdict({ findings: [{ summary: "naming" }] }))).toEqual({
       text: "GPT approved, with 1 small point that doesn't hold the merge",
@@ -465,6 +509,49 @@ describe("picturesHold", () => {
     expect(held()).toEqual({
       hold: null,
       points: ["KIMI looked at the pictures", "GLM isn't set to look at pictures"],
+    });
+  });
+
+  it("says of a phone change what the project's check has of it, and still asks", () => {
+    const phone = (
+      check: { differ: number; kept: number } | undefined,
+      viewed = ["review/1/kimi"],
+    ) =>
+      held({
+        files: ["apps/mobile/App.tsx"],
+        pictures: 0,
+        // Having seen the builder's pictures says nothing of the check's.
+        check: check && { name: "iPhone check", viewed, ...check },
+      }).hold;
+    expect(phone(undefined)).toBe(PHONE_LINE);
+    expect(phone({ differ: 30, kept: 24 })).toBe(
+      "This changes the phone app: see the iPhone check's pictures below.",
+    );
+    expect(phone({ differ: 30, kept: 24 }, [])).toBe(
+      "This changes the phone app: see the iPhone check's pictures below. No reviewer set to look at pictures saw them.",
+    );
+    expect(phone({ differ: 3, kept: 0 })).toContain("only on its page");
+    expect(phone({ differ: 0, kept: 0 })).toBe(
+      "This changes the phone app, and no picture of the iPhone check looks different.",
+    );
+  });
+
+  it("tells who saw the agents' pictures from who saw the check's", () => {
+    const seen = {
+      viewed: ["before", "both", "check", "earlier", "screens"],
+      shown: [
+        { step: "before", of: "pictures/1/check" },
+        { step: "both", of: "build" },
+        { step: "both", of: "pictures/2/check" },
+        { step: "check", of: "pictures/2/check" },
+        { step: "screens", of: "build" },
+      ],
+    };
+    // One noted before the server told whose it was shown counts as having seen the agents'. One that
+    // was shown only what the check took of an earlier head saw neither.
+    expect(whoSaw(seen, "pictures/2/check")).toEqual({
+      check: ["both", "check"],
+      agents: ["both", "earlier", "screens"],
     });
   });
 

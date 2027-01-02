@@ -28,7 +28,13 @@ case "$*" in
   *enter.sh*" again "*) exit "$AGAIN_EXIT" ;;
   "volume exists "*) exit "$NO_DEVICES" ;;
   "info "*) echo / ;;
-  *"--workdir /sim/out"*) cd "$FAKES/out" && sh -c "\${@: -1}" ;;
+  *"--workdir /sim/out"*) cd "$FAKES/out" && sh -c "\${@: -1}" | tee "$FAKES/all.tar" && tar -tf "$FAKES/all.tar" > "$FAKES/collected" ;;
+  *compare.ts*)
+    for option in "$@"; do
+      case $option in *:/main:ro) cat "\${option%%:*}/walk.txt" > "$FAKES/mains" 2> /dev/null ;; esac
+    done
+    mkdir "$FAKES/compared" && echo "1 of 1" > "$FAKES/compared/differs.txt" && tar -C "$FAKES/compared" -c .
+    ;;
 esac
 `;
 // Answers a list of artifacts through gh's own --jq, and a download with a file.
@@ -38,6 +44,7 @@ case "$*" in
   *"/zip") echo zip ;;
   *"/commits/"*) echo "No commit found" >&2; exit 1 ;;
   *"/statuses/"*) ;;
+  *"/pulls/193 "*) jq --raw-output "\${@: -1}" "$FAKES/merged.json" ;;
   *"/pulls/"*) jq --raw-output "\${@: -1}" "$FAKES/pull.json" ;;
   *"/git/ref/heads/main"*) jq --raw-output "\${@: -1}" "$FAKES/main.json" ;;
   *) jq --raw-output "\${@: -1}" "$FAKES/artifacts.json" ;;
@@ -71,17 +78,26 @@ const pictures = Effect.fnUntraced(function* (
     changes = { "apps/mobile/a.ts": "changed" },
     status = "All 44 steps passed",
     memory = ENOUGH,
+    walks = {},
+    busy = false,
+    prepared = false,
   }: {
     artifacts?: ReadonlyArray<object>;
     checkExit?: number;
     againExit?: number;
     noDevices?: number;
     branchLikeIt?: boolean;
-    pull?: object;
+    pull?: { readonly state?: string; readonly head?: object };
     /** What the pull request changes; null deletes a file. */
     changes?: Readonly<Record<string, string | null>>;
     status?: string;
     memory?: string;
+    /** Folders of earlier walks, and what each has as its `walked.json`. */
+    walks?: Readonly<Record<string, string | undefined>>;
+    /** Whether another run has the lock. */
+    busy?: boolean;
+    /** Whether an earlier try has prepared this head. */
+    prepared?: boolean;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -101,13 +117,17 @@ const pictures = Effect.fnUntraced(function* (
     at("repo", "package.json"),
     '{"engines":{"node":"26.0.0"},"packageManager":"pnpm@12.0.0"}',
   );
+  if (status !== "") {
+    yield* fs.writeFileString(at("out", "walked.json"), '{"missed":[]}');
+    yield* fs.writeFileString(at("out", "status.txt"), `${status}\n`);
+  }
   yield* fs.writeFileString(at("out", "chats.png"), "picture");
-  if (status !== "") yield* fs.writeFileString(at("out", "status.txt"), `${status}\n`);
   yield* fs.writeFileString(at("proc", "meminfo"), `${memory}\n`);
   yield* fs.makeDirectory(at("repo", "apps", "mobile"), { recursive: true });
   yield* fs.writeFileString(at("repo", "apps", "mobile", "a.ts"), "as it was");
   yield* fs.writeFileString(path.join(scripts, "demo-loop.ts"), "as it was");
-  for (const link of ["log.txt", "link.png"]) {
+  // Without a status, what stands where the list of steps should be is a link too.
+  for (const link of ["log.txt", "link.png", ...(status === "" ? ["walked.json"] : [])]) {
     yield* fs.symlink(at("artifacts.json"), at("out", link));
   }
   yield* fs.writeFileString(at("artifacts.json"), encodeJson({ artifacts }));
@@ -143,14 +163,37 @@ const pictures = Effect.fnUntraced(function* (
     at("pull.json"),
     encodeJson({
       state: "open",
-      head: { sha: head, ref: "rain", repo: { id: 1 } },
       base: { repo: { id: 1 } },
       ...pull,
+      head: { sha: head, ref: "rain", repo: { id: 1 }, ...pull.head },
     }),
   );
 
+  yield* fs.writeFileString(
+    at("merged.json"),
+    encodeJson({
+      merged_at: "2027-01-02T03:00:00Z",
+      base: { ref: "main" },
+      head: { sha: `10b91e41c5${"0".repeat(30)}` },
+    }),
+  );
+  for (const [name, walked] of Object.entries(walks)) {
+    yield* fs.makeDirectory(at("home", "pictures", name), { recursive: true });
+    if (walked !== undefined) {
+      yield* fs.writeFileString(at("home", "pictures", name, "walked.json"), walked);
+    }
+    // So old that the next walk deletes it.
+    yield* fs.utimes(at("home", "pictures", name), 0, 0);
+  }
+  yield* fs.makeDirectory(at("home"), { recursive: true });
+  yield* fs.makeDirectory(at("given"));
+  if (prepared) yield* fs.writeFileString(at("home", "fingerprint"), `${head} ${FINGERPRINT}\n`);
+
   // setsid: with no terminal, so nobody can be asked.
-  const command = ["--wait", "bash", path.join(scripts, "run.sh"), ...args(commit, head)];
+  const script = ["bash", path.join(scripts, "run.sh"), ...args(commit, head)].map((arg) =>
+    arg === "GIVEN" ? at("given") : arg,
+  );
+  const command = ["--wait", ...(busy ? ["flock", at("home", "lock")] : []), ...script];
   const { stderr, exitCode } = yield* run("setsid", command, {
     env: {
       PATH: `${at("bin")}:/usr/local/bin:/usr/bin:/bin`,
@@ -162,7 +205,7 @@ const pictures = Effect.fnUntraced(function* (
       AGAIN_EXIT: String(againExit),
       NO_DEVICES: String(noDevices),
     },
-    allowExit: [0, 1, 2, 3],
+    allowExit: [0, 1, 2, 3, 4, 5],
   });
   const lines = (file: string) =>
     fs.readFileString(at(file)).pipe(
@@ -177,6 +220,7 @@ const pictures = Effect.fnUntraced(function* (
     .pipe(Effect.orElseSucceed((): string[] => []));
   const steps = yield* fs.readDirectory(at("steps")).pipe(Effect.orElseSucceed((): string[] => []));
   const left = yield* fs.readDirectory(at("home")).pipe(Effect.orElseSucceed((): string[] => []));
+  const given = yield* fs.readDirectory(at("given"), { recursive: true });
   const gh = yield* lines("gh.log");
   const onHead = `api repos/horststaley/v3studio/statuses/${head} --silent -f state=`;
   return {
@@ -184,6 +228,12 @@ const pictures = Effect.fnUntraced(function* (
     head,
     steps,
     folders,
+    /** What `run` left in the folder it was given. */
+    given: given.toSorted(),
+    /** The files as they were copied out of the container. */
+    collected: yield* lines("collected"),
+    /** The walk of main's that the pictures were compared with. */
+    mains: (yield* lines("mains")).join(),
     report: yield* lines(path.join("home", "pictures", folders[0] ?? "", "report.txt")),
     /** What was posted, oldest first; a status on another commit is a failure. */
     statuses: gh
@@ -502,6 +552,118 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
       const ran = yield* gate({ changes: { "docs/a.ts": "as it was", "apps/mobile/a.ts": null } });
       assert.lengthOf(ran.statuses, 2);
       assert.lengthOf(inside(ran.podman), 2);
+    }).pipe(Effect.scoped),
+  );
+
+  const service = (options: Parameters<typeof pictures>[1] = {}) =>
+    pictures((_, head) => ["run", "7", head, "--out", "GIVEN"], options);
+
+  const WALKED = ["chats.png", "differs.txt", "log.txt", "status.txt", "walked.json"];
+  linux("run walks a commit for the check service as gate does, and posts nothing", () =>
+    Effect.gen(function* () {
+      const ran = yield* service({
+        changes: {
+          "apps/mobile/a.ts": "changed",
+          "scripts/iphone-pictures/steps/gen-1.json": "[]",
+        },
+        artifacts: [artifact(7, "main"), artifact(9, "rain"), artifact(11, "another-branch")],
+      });
+      assert.equal(ran.exitCode, 0, ran.stderr);
+      assert.include(inside(ran.podman)[1], `check ${ran.head} 9000`);
+      assert.deepEqual(ran.steps, ["gen-1.json"]);
+      assert.deepEqual(ran.given, WALKED);
+      // So a folder whose copy was cut off never passes for a whole walk.
+      assert.equal(ran.collected.at(-1), "./walked.json");
+      assert.deepEqual(ran.statuses, []);
+      assert.match(ran.folders.join(), /-gate-pr7-/);
+      const compared = ran.podman.find((call) => call.includes("compare.ts"));
+      assert.include(compared, "--network none --cap-drop all --read-only --user sim");
+      assert.notInclude(compared, ":/sim");
+      assert.deepEqual(ran.leftOver, []);
+    }).pipe(Effect.scoped),
+  );
+
+  const TOO_BUSY = "The machine was too busy to start a phone. Start it again later";
+  for (const [how, options, code, files, walks] of [
+    ["missed steps", { checkExit: 4, againExit: 4, status: "Missed 1 of 44 steps" }, 1, WALKED, 3],
+    // Without status.txt the service says that it couldn't run.
+    [
+      "a walk that broke off",
+      { checkExit: 1, status: "" },
+      1,
+      ["chats.png", "differs.txt", "log.txt"],
+      2,
+    ],
+    ["no build of its native parts", { artifacts: [] }, 3, [], 1],
+    ["no build yet, tried again", { artifacts: [], prepared: true }, 3, [], 0],
+    ["too little memory", { memory: "MemAvailable: 20971519 kB" }, 4, [], 0],
+    ["a machine too busy for a phone", { checkExit: 1, status: TOO_BUSY }, 4, [], 2],
+    ["another run", { busy: true }, 5, [], 0],
+    ["a fork's head", { pull: { head: { ref: "main", repo: { id: 2 } } } }, 1, [], 0],
+    ["a closed pull request", { pull: { state: "closed" } }, 1, [], 0],
+  ] as const) {
+    linux(`run tells the check service of ${how}`, () =>
+      Effect.gen(function* () {
+        const ran = yield* service(options);
+        assert.equal(ran.exitCode, code, ran.stderr);
+        assert.deepEqual(ran.given, [...files]);
+        assert.lengthOf(inside(ran.podman), walks);
+        assert.deepEqual(ran.statuses, []);
+        assert.notInclude(ran.podman, "sleep 30");
+      }).pipe(Effect.scoped),
+    );
+  }
+
+  linux("run doesn't walk a commit that is no longer the pull request's head", () =>
+    Effect.gen(function* () {
+      const ran = yield* pictures((commit) => ["run", "7", commit, "--out", "GIVEN"]);
+      assert.equal(ran.exitCode, 1);
+      assert.include(ran.stderr, `Pull request 7 has a newer commit than ${ran.commit}.`);
+      assert.deepEqual(ran.podman, []);
+    }).pipe(Effect.scoped),
+  );
+
+  linux("run compares with the newest walk that passed and whose head has merged", () =>
+    Effect.gen(function* () {
+      const merged = "20270102-021646-gate-pr193-10b91e41c5";
+      const passed = '{"missed":[]}';
+      const ran = yield* service({
+        walks: {
+          "20270101-000000-gate-pr193-10b91e41c5": passed,
+          [merged]: passed,
+          // Broke off, was cut short, missed a step, is of an older head, and is no pull request's.
+          "20270102-030000-gate-pr193-10b91e41c5": undefined,
+          "20270102-031000-gate-pr193-10b91e41c5": '{"missed":[',
+          "20270102-032000-gate-pr193-10b91e41c5": '{"missed":[{"step":"duo-open rain"}]}',
+          "20270102-040000-gate-pr193-249494d221": passed,
+          "20270102-050000-10b91e41c5": passed,
+        },
+      });
+      assert.equal(ran.exitCode, 0, ran.stderr);
+      assert.equal(ran.mains, merged);
+      assert.notInclude(ran.folders, merged);
+      assert.equal((yield* service()).mains, "");
+    }).pipe(Effect.scoped),
+  );
+
+  for (const [what, changes, code] of [
+    ["can't change the apps", { "docs/a.md": "a", "apps/mobile/a.test.ts": "a" }, 0],
+    ["can", { "docs/a.md": "a", "apps/mobile/a.ts": "changed" }, 3],
+    ["isn't on main's own list", { "scripts/iphone-pictures/cannot-change-the-apps.txt": "**" }, 3],
+  ] as const) {
+    linux(`skip says so of a commit that ${what}`, () =>
+      Effect.gen(function* () {
+        const ran = yield* pictures((_, head) => ["skip", head], { changes });
+        assert.equal(ran.exitCode, code, ran.stderr);
+        assert.deepEqual([...ran.podman, ...ran.statuses], []);
+      }).pipe(Effect.scoped),
+    );
+  }
+
+  linux("skip doesn't take a commit it can't find for one that can change the apps", () =>
+    Effect.gen(function* () {
+      const ran = yield* pictures(() => ["skip", "deadbeef00"]);
+      assert.equal(ran.exitCode, 1);
     }).pipe(Effect.scoped),
   );
 

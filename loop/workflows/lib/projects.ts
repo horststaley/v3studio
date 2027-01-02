@@ -14,13 +14,14 @@ import type {
 
 import { listProjects } from "./aristotle.ts";
 import { BLANKS } from "./briefs.ts";
+import { CHECK_NAME } from "./decide.ts";
 import { BRIEF_MOST, isZone, type Plan, timesIn, WEEKDAYS, WEEKLY_BRIEF } from "./reports.ts";
 import { branchHead, treeAt } from "./github.ts";
 import { dispatcherThread, ticketRuns } from "./keys.ts";
 import { mergedHere, type ProjectRecord, type WardenRead, wardenView } from "./outside.ts";
 import { isCode } from "./proof.ts";
 import { DispatcherThreads } from "./schemas.ts";
-import { notSites } from "./sites.ts";
+import { notSites, notSshSites, SITE_PATTERN, SSH_SITE_PATTERN } from "./sites.ts";
 import { isOwn } from "./updater.ts";
 import { settings as wardenSettings } from "./warden.ts";
 
@@ -82,15 +83,21 @@ const Entry = Schema.Struct({
   /** `turns`: one after another, up to the first finding. Absent in a run from before: at once. */
   review_order: Schema.optional(Schema.Literals(["turns", "together"])),
   /**
-   * Screens as globs (`apps/web/**`): a change to one needs pictures a reviewer named in `seeing`
-   * (the ones the app says look at pictures) looked at, or the owner is asked. A change to a
-   * `phone` path, which no box can run, always asks. Unset, no change needs pictures.
+   * Screens as globs (`apps/web/**`): a change to one needs pictures that a reviewer in `seeing` (as
+   * the app says) looked at, or the owner is asked, as a change to `phone` always does. `check`, one
+   * of `loop/checks` that answers every PR, brings its own; `guide` is its file for the builder.
    */
   pictures: Schema.optional(
     Schema.Struct({
       paths: Schema.Array(Schema.String).check(Schema.isMinLength(1)),
       phone: Schema.optional(Schema.Array(Schema.String)),
       seeing: Schema.optional(Schema.Array(Schema.String)),
+      check: Schema.optional(
+        Schema.Struct({
+          name: Schema.String.check(Schema.isPattern(CHECK_NAME)),
+          guide: Schema.optional(Schema.String),
+        }),
+      ),
     }),
   ),
   /** Review rounds before the run asks whether to go on. */
@@ -445,6 +452,8 @@ interface Fields {
   readonly dispatcher_sites?: string;
   readonly dispatcher_sites_refused?: string;
   readonly dispatcher_all_sites?: boolean;
+  readonly dispatcher_ssh_sites?: string;
+  readonly dispatcher_ssh_sites_refused?: string;
   readonly dispatcher_thread?: string;
   readonly dispatcher_digest?: boolean;
   readonly dispatcher_digest_times?: string;
@@ -632,6 +641,15 @@ const problems = (
           found.push({
             field,
             message: `Write each site as its name alone, such as docs.example.com or *.example.com, not ${wrong.join(", ")}`,
+          });
+        }
+      }
+      for (const field of ["dispatcher_ssh_sites", "dispatcher_ssh_sites_refused"] as const) {
+        const wrong = notSshSites(fields[field]);
+        if (wrong.length > 0) {
+          found.push({
+            field,
+            message: `Write each site as its whole name, such as git.example.com, not ${wrong.join(", ")}. GitHub is never open over SSH.`,
           });
         }
       }
@@ -898,6 +916,7 @@ export const LOOP = {
       help: "How many tickets it keeps going at once.",
       min: 1,
       max: 20,
+      picks: [1, 2, 3, 4, 5, 8, 10],
       default: DISPATCHER_RUNS,
       ...DISPATCHER,
       when: ["dispatcher"],
@@ -914,6 +933,9 @@ export const LOOP = {
       kind: "text",
       title: "Digest time",
       help: "In the project's time zone, on a 24-hour clock, such as 08:30. For more than one a day, put a space between them: 08:30 18:00.",
+      pick: "times",
+      pickHelp:
+        "In the project's time zone. It can come more than once a day. One time always stays: for no digest, turn Daily digest off.",
       zone: "dispatcher_zone",
       default: DIGEST_TIMES,
       ...DISPATCHER,
@@ -955,6 +977,8 @@ export const LOOP = {
       kind: "text",
       title: "Time zone",
       help: "For the times on cards, the digest and the weekly report, such as America/Los_Angeles or Europe/Paris.",
+      pick: "zone",
+      pickHelp: "For the times on cards, the digest and the weekly report.",
       default: SERVER_ZONE,
       ...PROJECT,
     },
@@ -1000,6 +1024,7 @@ export const LOOP = {
       help: "How many rounds of review and fixes it does before it asks you whether to go on.",
       min: 1,
       max: 20,
+      picks: [1, 2, 3, 4, 5, 8, 10],
       default: 3,
       ...REVIEWS,
     },
@@ -1009,6 +1034,7 @@ export const LOOP = {
       help: "From this round on, reviewers ask for changes only for what the last fix broke, for a serious fault and for what the ticket asks for and is missing. They still name everything else they find.",
       min: 1,
       max: 100,
+      picks: [1, 2, 3, 4, 5, 8, 10],
       default: LATE_ROUND,
       ...REVIEWS,
     },
@@ -1054,6 +1080,8 @@ export const LOOP = {
       help: "How many times it looks before it stops because the checks didn't finish.",
       min: 1,
       max: 1000,
+      picks: [15, 30, 60, 120, 240],
+      takes: "ci_poll",
       default: 60,
       ...CHECKS,
     },
@@ -1108,6 +1136,7 @@ export const LOOP = {
       help: "The most messages the dispatcher gets in an hour. The rest wait.",
       min: 1,
       max: 60,
+      picks: [2, 4, 6, 10, 20, 30, 60],
       default: DISPATCHER_WAKES,
       ...DISPATCHER_MORE,
     },
@@ -1115,13 +1144,21 @@ export const LOOP = {
       kind: "text",
       title: "Sites it may open",
       help: "GitHub and the usual package sites are always open. Put a space between others, such as docs.example.com. For a site and every site under it, write *.example.com. It asks you before it uses a new one.",
+      pick: "sites",
+      pickHelp:
+        "GitHub and the usual package sites are always open. For a site and every site under it, add *.example.com. It asks you before it uses a new one.",
+      pattern: SITE_PATTERN,
       optional: true,
       ...DISPATCHER_MORE,
     },
     dispatcher_sites_refused: {
       kind: "text",
       title: "Sites it may never open",
-      help: "Always closed, even with all other sites open, and it can't ask for them again. Written the same way. Git, npm and its other tools can still reach what the server allows for this project.",
+      help: "Always closed, over SSH too and even with all other sites open, and it can't ask for them again. Written the same way. Git, npm and its other tools can still reach what the server allows for this project.",
+      pick: "sites",
+      pickHelp:
+        "Always closed, over SSH too and even with all other sites open, and it can't ask for them again. Git, npm and its other tools can still reach what the server allows for this project.",
+      pattern: SITE_PATTERN,
       optional: true,
       ...DISPATCHER_MORE,
     },
@@ -1130,6 +1167,28 @@ export const LOOP = {
       title: "Open all other sites",
       help: "It may open every public site without asking, except the ones you closed above. This server and private networks always stay closed.",
       default: false,
+      ...DISPATCHER_MORE,
+    },
+    dispatcher_ssh_sites: {
+      kind: "text",
+      title: "Sites it may open over SSH",
+      help: "It can send and publish there with a key the site accepts. Write each site's whole name, such as git.example.com, with a space between two. Take a name out to close it. The sites above don't include SSH, and GitHub is never open over it.",
+      pick: "sites",
+      pickHelp:
+        "It can send and publish there with a key the site accepts. Each name opens that site alone: remove it to close the site. The sites above don't include SSH. GitHub can't be added: pushes there go through the loop's own checks, over https.",
+      pattern: SSH_SITE_PATTERN,
+      optional: true,
+      ...DISPATCHER_MORE,
+    },
+    dispatcher_ssh_sites_refused: {
+      kind: "text",
+      title: "Sites it may never open over SSH",
+      help: "It can't ask for SSH to them again. Written the same way. Take a name out to let it ask.",
+      pick: "sites",
+      pickHelp:
+        "It can't ask for SSH to them again. Remove a site to let it ask. GitHub can't be added: it is never open over SSH.",
+      pattern: SSH_SITE_PATTERN,
+      optional: true,
       ...DISPATCHER_MORE,
     },
     dispatcher_thread: {
@@ -1161,6 +1220,8 @@ export const LOOP = {
       kind: "text",
       title: "Report time",
       help: "On a 24-hour clock, such as 09:00.",
+      pick: "time",
+      pickHelp: "In the project's time zone.",
       zone: "dispatcher_zone",
       default: WEEKLY_TIME,
       ...DISPATCHER_MORE,

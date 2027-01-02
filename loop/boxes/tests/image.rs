@@ -836,6 +836,45 @@ PY
         "from npm\nfrom pip\nfrom venv\n"
     );
 
+    // ssh, and scp and git over it, take the image's settings whatever the checkout's or the home's
+    // own say, and ask the box's proxy for the site's port 22; the stand-in refuses it.
+    let (out, asked) = in_a_box(
+        6,
+        "sh",
+        &[
+            "-c",
+            "for home in . ~; do
+               mkdir -p $home/.ssh
+               printf 'Host *\n  ProxyCommand false\n  StrictHostKeyChecking no\n' > $home/.ssh/config
+             done
+             git config core.sshCommand false
+             git ls-remote aur@git.example.com:r.git
+             ssh aur@git.example.com true; scp .ssh/config aur@git.example.com:
+             ssh -G git.example.com; rm ~/.ssh/config
+             dpkg-divert --truename /usr/bin/ssh
+             stat -c '%u %a %n' /usr/bin/ssh /usr/local/libexec/loop-box/ssh*",
+        ],
+    );
+    let said = text(&out);
+    assert!(out.status.success(), "{said}");
+    for part in [
+        "stricthostkeychecking true\n",
+        "updatehostkeys false\n",
+        "identityfile /home/box/.ssh/sites/%h\n",
+        "userknownhostsfile /home/box/.ssh/known_hosts\n",
+        "/usr/bin/ssh.openssh\n",
+        "0 755 /usr/bin/ssh\n",
+        "0 755 /usr/local/libexec/loop-box/ssh-connect\n",
+        "0 755 /usr/local/libexec/loop-box/ssh-host-key\n",
+        "0 644 /usr/local/libexec/loop-box/ssh_config\n",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    let refused = "ssh-connect: git.example.com: Forbidden";
+    assert_eq!(said.matches(refused).count(), 3, "{said}");
+    let for_ssh = |r: &&Request| r.first.starts_with("CONNECT git.example.com:22 ");
+    assert_eq!(asked.iter().filter(for_ssh).count(), 3, "{asked:#?}");
+
     // Two wakes, as V3 Studio starts them: the second goes on in the first one's session, and what
     // it sends begins as the first's did, so the model's cache of it, kept for an hour, is read.
     let wake = |n: u32, session: [&str; 2], brief: &str| {

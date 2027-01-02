@@ -1,5 +1,5 @@
 // The runs on the demo server, which loads this from its workflows folder and hands it these globals.
-/* global T3, Effect, Schema, SUMMARY_END, SUMMARY_START, cardPoints, dispatcherSteps, experimentBody, loopCards, loginBody, mergeNote, readSummary, serverUpdate */
+/* global T3, Effect, Schema, SUMMARY_END, SUMMARY_START, cardPoints, dispatcherSteps, experimentBody, loopCards, loginBody, mergeNote, readSummary, serverUpdate, siteCard */
 const { workflow, ask, sleep, step, subject, title, wait } = T3;
 
 const Demo = Schema.Struct({
@@ -448,6 +448,25 @@ export const serverUpdates = workflow(
         : { end: "waited", names: ['thread "Sort the open orders"', "box of DEMO-22"] };
     const { done, text } = serverUpdate.endText(next, ended, now);
     return done ? { text } : yield* T3.stop(text);
+  }),
+);
+
+/** A dispatcher's card for SSH to a site, in the loop's own words. */
+export const site = workflow(
+  "demo-site",
+  { version: 1, title: "A site for a dispatcher", payload: Demo, asks: { site: "Allow a site" } },
+  Effect.fn(function* () {
+    yield* title("Site: SSH to packages.example.org");
+    yield* subject({ threadId: "garden-dispatcher" });
+    return yield* ask("site", {
+      kind: "site",
+      ...siteCard({
+        name: "garden",
+        site: "packages.example.org",
+        why: "To publish the seed planner there, as you asked.",
+        ssh: true,
+      }),
+    });
   }),
 );
 

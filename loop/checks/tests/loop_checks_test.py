@@ -35,7 +35,7 @@ hide = ["secret-place"]
 name = "Phones"
 repo = "someone/game"
 branch = "trusted"
-command = ["tools/check.sh", "run", "{commit}", "--out", "{out}"]
+command = ["tools/check.sh", "run", "{commit}", "--out", "{out}", "{pull}"]
 minutes = 5
 wait_hours = 1
 finished = "status.txt"
@@ -148,7 +148,7 @@ class LoopChecksTests(unittest.TestCase):
 
     def test_a_check_that_passes(self):
         service = self.ran()
-        self.assertEqual(self.lines("started"), [A])
+        self.assertEqual((self.lines("started"), self.lines("pulls")), ([A], ["7"]))
         commit, state, words = self.posted()[0]
         self.assertEqual((commit, state), (A, "pending"))
         self.assertRegex(words, r"^Running on Newton since \d\d:\d\d UTC$")
@@ -434,7 +434,7 @@ class LoopChecksTests(unittest.TestCase):
         self.assertEqual(
             self.posted()[-1], (A, "success", "Passed in 1 min; its files couldn't be sent to GitHub")
         )
-        self.assertIsNone(self.link())
+        self.assertEqual(self.link(), f"https://github.com/{REPO}/pull/7")
         self.assertEqual(len(list((self.state / "loop-checks/runs").iterdir())), 1)
 
     def test_the_files_name_nothing_of_the_machine(self):
@@ -526,6 +526,115 @@ class LoopChecksTests(unittest.TestCase):
         self.assertIn("No room on (hidden)", self.files()["log.txt"])
         self.assertIn("Waiting for Newton: (hidden) is busy", self.files()["result.txt"])
 
+    def answers_all(self, *needless):
+        """Has the check answer every pull request, and its own command say which commits need no run."""
+        (self.world / "needless").write_text("\n".join(needless))
+        settings = self.settings.read_text()
+        self.settings.write_text(settings.replace("minutes = 5", 'minutes = 5\nskip = ["tools/check.sh", "skip", "{commit}"]'))
+
+    def post_by_hand(self, state, commit=A):
+        status = {"commit": commit, "state": state, "context": "Phones", "description": "By hand"}
+        with (self.world / "posted.jsonl").open("a") as posted:
+            posted.write(json.dumps(status) + "\n")
+
+    NEEDLESS = "Nothing to run: no file here changes what this checks"
+    ADD = "Add the label loop-check:Phones: this pull request needs a run"
+
+    def test_a_commit_that_needs_no_run_passes_with_or_without_the_label(self):
+        self.answers_all(A, B)
+        self.pulls(pull(labels=()), pull(8, B))
+        service = self.service()
+        for _ in range(3):
+            service.step()
+        self.assertEqual(self.posted(), [(A, "success", self.NEEDLESS), (B, "success", self.NEEDLESS)])
+        self.assertEqual((self.lines("started"), service.asked), ([], {}))
+        self.assertEqual(len(self.lines("judged")), 2)
+
+    def test_says_to_add_the_label_and_runs_once_it_is_there(self):
+        self.answers_all()
+        self.pulls(pull(labels=()))
+        service = self.service()
+        service.step()
+        service.step()
+        self.assertEqual(self.posted(), [(A, "pending", self.ADD)])
+        self.pulls(pull())
+        self.ran(service)
+        self.assertEqual(self.posted()[-1], (A, "success", "Passed in 1 min"))
+        # The result stays, also once the label is gone.
+        self.pulls(pull(labels=()))
+        service.step()
+        self.assertEqual(self.posted()[-1], (A, "success", "Passed in 1 min"))
+        self.pulls(pull(head=B, labels=()))
+        service.step()
+        self.assertEqual(self.posted()[-1], (B, "pending", self.ADD))
+        self.assertEqual(self.lines("started"), [A])
+
+    def test_another_pull_request_gets_its_answer_during_a_run(self):
+        self.answers_all(B)
+        self.does("hang")
+        service = self.service()
+        service.step()
+        self.until_started()
+        with patch.object(checks, "git", side_effect=AssertionError("the run's checkout was touched")):
+            self.pulls(pull(), pull(8, B, labels=()))
+            service.step()
+        self.assertEqual(self.posted()[-1], (B, "success", self.NEEDLESS))
+        self.assertEqual(self.lines("stopped"), [])
+
+    def test_says_nothing_while_it_cannot_tell_whether_a_run_is_needed(self):
+        self.answers_all(A)
+        self.pulls(pull(labels=()), pull(8, B, labels=(), fork=True))
+        (self.world / "unsure").touch()
+        service = self.service()
+        service.step()
+        self.assertEqual(self.posted(), [])
+        (self.world / "unsure").unlink()
+        service.step()
+        self.assertEqual(self.posted(), [(A, "success", self.NEEDLESS)])
+
+    def test_runs_what_has_the_label_while_it_cannot_tell_whether_a_run_is_needed(self):
+        self.answers_all(A)
+        (self.world / "unsure").touch()
+        self.ran()
+        self.assertEqual(self.lines("started"), [A])
+        self.assertEqual(self.posted()[-1], (A, "success", "Passed in 1 min"))
+
+    def test_a_status_from_a_run_by_hand_is_left_alone(self):
+        self.answers_all()
+        for state in "pending", "success", "failure":
+            for labels in (), ("loop-check:Phones",):
+                with self.subTest(state=state, labels=labels):
+                    (self.world / "posted.jsonl").unlink(missing_ok=True)
+                    shutil.rmtree(self.state, ignore_errors=True)
+                    self.pulls(pull(labels=labels))
+                    self.post_by_hand(state)
+                    service = self.service()
+                    service.step()
+                    service.step()
+                    service.lock.close()
+                    self.assertEqual(self.posted(), [(A, state, "By hand")])
+                    self.assertEqual(self.lines("started"), [])
+
+    def test_waits_for_a_run_by_hand_of_the_same_commit_and_takes_its_result(self):
+        self.answers_all()
+        service = self.service()
+        with self.lock.open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.post_by_hand("pending")
+            service.step()
+        self.post_by_hand("success")
+        service.step()
+        self.assertEqual([state for _, state, _ in self.posted()], ["pending", "success"])
+        self.assertEqual(self.lines("started"), [])
+
+    def test_a_container_can_read_the_tools_own_files(self):
+        self.addCleanup(os.umask, os.umask(0o077))
+        self.ran()
+        checkout = self.state / "loop-checks/checkouts/someone-game-phones"
+        self.assertEqual((checkout / "tools").stat().st_mode & 0o777, 0o755)
+        self.assertEqual((checkout / "tools/check.sh").stat().st_mode & 0o777, 0o755)
+        self.assertEqual((self.state / "loop-checks").stat().st_mode & 0o777, 0o700)
+
     def test_files_of_closed_pull_requests_are_deleted(self):
         service = self.ran()
         self.pulls(pull(8, B))
@@ -601,8 +710,8 @@ class LoopChecksTests(unittest.TestCase):
 
     def test_the_example_settings_can_be_read(self):
         settings = checks.read_settings(here.parent / "config.example.toml")
-        self.assertEqual([check.label for check in settings.checks], ["loop-check:x86Sim"])
-        self.assertEqual(set(settings.checks[0].later), {3, 4})
+        self.assertEqual([check.label for check in settings.checks], ["loop-check:x86Sim", "loop-check:iPhone check"])
+        self.assertEqual([set(check.later) for check in settings.checks], [{3, 4}, {3, 4, 5}])
 
     def test_refuses_settings_it_does_not_understand(self):
         for right, wrong in (
@@ -610,6 +719,7 @@ class LoopChecksTests(unittest.TestCase):
             ("[[check]]", '[[check]]\ncolour = "red"'),
             ('["secret-place"]', '"secret-place"'),
             ('["logs/*-boot.log", "load.csv"]', '"load.csv"'),
+            ("minutes = 5", 'minutes = 5\nskip = ["tools/check.sh", "skip"]'),
         ):
             self.settings.write_text(SETTINGS.replace(right, wrong))
             with self.assertRaises(SystemExit):

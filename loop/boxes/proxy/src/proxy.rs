@@ -210,8 +210,9 @@ impl Proxy {
             inner: conn,
             // A session that has ended already, as a connection is taken while it ends, still
             // gets its refusal if its head comes within a second or so, and is closed if not.
+            // `now` is in whole seconds, so two of them are one at least.
             until: if session.expired() {
-                Until::fixed(head_by.min(now().saturating_add(SLICE.as_secs())))
+                Until::fixed(head_by.min(now().saturating_add(2)))
             } else {
                 Until::session(session).sooner(head_by)
             },
@@ -476,8 +477,8 @@ impl Proxy {
             port,
             route: None,
         };
-        let host = match sites::site(target) {
-            Ok(host) => host,
+        let (host, port) = match sites::site(target) {
+            Ok(site) => site,
             Err((status, named, why)) => {
                 let named = named.as_ref();
                 let o = outcome(named.map(|(h, _)| h.as_str()), named.map(|(_, p)| *p));
@@ -485,11 +486,24 @@ impl Proxy {
                 return;
             }
         };
-        let o = outcome(Some(&host), Some(443));
-        let standing = || held.standing(&host, || self.sites.sites(&s.run, &s.step));
+        let o = outcome(Some(&host), Some(port));
+        let over_ssh = port == sites::SSH;
+        let standing = || held.standing(&host, port, || self.sites.sites(&s.run, &s.step));
         let refusal = || match standing() {
             Standing::Allowed => None,
             Standing::Refused => Some((403, format!("the owner said no to {host}"))),
+            // V3 Studio leaves a site refused over SSH alone out of the list, and doesn't say so.
+            Standing::NotAsked if over_ssh => Some((
+                403,
+                format!(
+                    "the owner hasn't allowed {host} over SSH: unless they said no to it, ask \
+                     with t3_dispatch, action `site`, with `ssh` true"
+                ),
+            )),
+            Standing::Older => Some((
+                503,
+                "this server can't open sites over SSH yet: it needs an update".to_owned(),
+            )),
             Standing::NotAsked => Some((
                 403,
                 format!("the owner hasn't allowed {host}: ask with t3_dispatch, action `site`"),
@@ -503,7 +517,8 @@ impl Proxy {
             self.refuse(&mut out, s, &o, status, &why);
             return;
         }
-        let addrs = match net::resolve_public_until(&self.net, &host, 443, SLICE, &|| s.expired()) {
+        let addrs = match net::resolve_public_until(&self.net, &host, port, SLICE, &|| s.expired())
+        {
             Some(found) => found.and_then(|addrs| {
                 let networks = self.net.networks().map_err(|_| DialError::Failed)?;
                 let near = |ip| sites::near(ip, &self.own_addresses, &networks);
@@ -543,13 +558,17 @@ impl Proxy {
         let tell = |out: &mut Box<dyn Conn>, status, why: &str| {
             let _ = out.write_all(&http::answer(status, why, &format!("loop-proxy: {why}\n")));
         };
-        if (self.record(s, &o, "allow", "a site the owner allows")).is_err() {
+        let reason = match over_ssh {
+            true => "a site the owner allows over SSH",
+            false => "a site the owner allows",
+        };
+        if self.record(s, &o, "allow", reason).is_err() {
             tell(&mut out, 503, "can't log the request");
             return;
         }
         // An address can take seconds to fail: each is dialled only if the site is allowed still.
         let stop = || closed().is_some();
-        let far = net::connect(self.net.as_ref(), &addrs, 443, &stop);
+        let far = net::connect(self.net.as_ref(), &addrs, port, &stop);
         // The session may have ended, or the owner refused the site, as it was reached.
         let far = match (closed(), far) {
             (None, Ok(far)) => far,

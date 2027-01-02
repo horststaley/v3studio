@@ -19,6 +19,9 @@ export const WorkflowSettingsFieldKind = Schema.Literals([
 ]);
 export type WorkflowSettingsFieldKind = typeof WorkflowSettingsFieldKind.Type;
 
+/** How an app lets a person pick a text that has a form of its own; it is stored as text all the same. */
+export type WorkflowSettingsPick = "zone" | "time" | "times" | "sites";
+
 /** Where a choice's values come from when the declaration does not list them. */
 export const WorkflowSettingsSource = Schema.Literals([
   "projects",
@@ -58,6 +61,8 @@ export const WorkflowSettingsField = Schema.Struct({
   kind: WorkflowSettingsFieldKind,
   title: Schema.String,
   help: Schema.optional(Schema.String),
+  /** Said in place of `help` by an app that lets a person pick the value, as `pick` or `picks` say. */
+  pickHelp: Schema.optionalKey(Schema.String),
   /** Fields with the same group show together, in the order they are declared. */
   group: Schema.optional(Schema.String),
   /** Shown folded under "More", apart from the settings people change first. */
@@ -73,6 +78,20 @@ export const WorkflowSettingsField = Schema.Struct({
   zone: Schema.optionalKey(Schema.String),
   /** For a text: the server finds what it can be (`choices` in `outside`), so it's picked, not typed. */
   found: Schema.optionalKey(Schema.Boolean),
+  /**
+   * For a text: a `WorkflowSettingsPick`. Any string decodes, so that one a later server names
+   * costs an app only the picker: it shows the text field. "zone" has the server's own zone as its
+   * default and the names to pick from in `zones`; "sites" has in `pattern` what a site looks like.
+   */
+  pick: Schema.optionalKey(Schema.String),
+  zones: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Names that zones had before, each with today's, so that a search for the old one finds it. */
+  zonesBefore: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  pattern: Schema.optionalKey(Schema.String),
+  /** For a number: common values, offered before "Custom". */
+  picks: Schema.optionalKey(Schema.Array(Schema.Number)),
+  /** For a number of times: the key of the span each one takes, so an app says how long all take. */
+  takes: Schema.optionalKey(Schema.String),
   /**
    * For choices that are each a `WorkflowSettingsFolder`: what the other half of one is called, as
    * in "Aristotle project". The server lists both halves, as `from: "folders"` and `"linked"`.

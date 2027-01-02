@@ -241,7 +241,13 @@ const runDetail = (runId: string) =>
 /** The lister over that run. */
 const list = WorkflowHttp.makeStepLister(runDetail);
 
-const SITES = { all: false, allowed: ["docs.example.com"], refused: ["tracker.example.net"] };
+const SITES = {
+  all: false,
+  allowed: ["docs.example.com"],
+  refused: ["tracker.example.net"],
+  ssh: ["git.example.com"],
+  sshRefused: [],
+};
 
 /** The reader over in-memory sources: one run, one project, a fork's checkout. */
 const read = WorkflowHttp.makeStepReader({

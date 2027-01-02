@@ -41,6 +41,7 @@ import {
   WorkflowForgeError,
 } from "../../../apps/server/src/workflows/WorkflowForge.ts";
 import {
+  type PicturesKept,
   type PicturesSeen,
   WorkflowPictures,
 } from "../../../apps/server/src/workflows/WorkflowPictures.ts";
@@ -98,6 +99,7 @@ interface StatusState {
   readonly context: string;
   readonly state: string;
   readonly description: string | null;
+  readonly target_url?: string;
   readonly creator: { readonly login: string };
 }
 
@@ -175,6 +177,11 @@ export class GitHubState {
   bases: Array<string> = ["main"];
   /** Each file's text, the same at every commit. */
   readonly files = new Map<string, string>();
+  /** Commits that no branch has, by their ids: a check's page. */
+  readonly pages = new Map<
+    string,
+    { readonly message: string; readonly files: Readonly<Record<string, string>> }
+  >();
   /** The commit each read of a file's text asked for, so a test can check it read the right one. */
   readonly refs: Array<string> = [];
   /** Whether GitHub fails (502) a read of a file's text at a commit. */
@@ -611,6 +618,8 @@ export interface World {
   restarted?: true;
   /** How the run of `Scenario.beside` ended. */
   second?: Ended;
+  /** The pictures a step kept among the run's, each time. */
+  readonly brought: Array<PicturesKept & { readonly step: string }>;
   /** The run as it paused: at `upgrade.at`, before the restart, or beside another ticket's. */
   paused?: Ended;
 }
@@ -942,7 +951,28 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
     if (branch !== undefined) {
       return send(200, { ref: `refs/heads/${branch}`, object: { type: "commit", sha: BASE } });
     }
+    match = /^\/git\/commits\/([0-9a-f]{40})$/.exec(path);
+    if (match !== null) {
+      const page = state.pages.get(match[1]!);
+      return page === undefined
+        ? send(404, { message: "Not Found" })
+        : send(200, { message: page.message });
+    }
+    match = /^\/git\/blobs\/([0-9a-f]{40})$/.exec(path);
+    if (match !== null) {
+      const text = [...state.pages.values()]
+        .flatMap((page) => Object.entries(page.files))
+        .find(([name]) => sha(name) === match![1])?.[1];
+      return text === undefined
+        ? send(404, { message: "Not Found" })
+        : send(200, { encoding: "base64", content: Buffer.from(text).toString("base64") });
+    }
     match = /^\/git\/trees\/([^/]+)$/.exec(path);
+    const page = state.pages.get(match?.[1] ?? "");
+    if (page !== undefined) {
+      const tree = Object.keys(page.files).map((name) => ({ path: name, sha: sha(name) }));
+      return send(200, { truncated: false, tree });
+    }
     if (match !== null) {
       const blob = (text: string) =>
         NodeCrypto.createHash("sha1")
@@ -1262,6 +1292,7 @@ export const runTicket = async (scenario: Scenario) => {
     ticketStates: [],
     refusedMoves: [],
     answered: [],
+    brought: [],
     aristotle: () => {
       // Read while the run's folder is there, and kept for after.
       lastFake = fake?.read() ?? lastFake;
@@ -1461,6 +1492,11 @@ export const runTicket = async (scenario: Scenario) => {
         ? Layer.empty
         : Layer.mock(WorkflowPictures)({
             seen: () => Effect.sync(() => scenario.pictures!(world)),
+            keep: (_, step, given) =>
+              Effect.sync(() => {
+                world.brought.push({ ...given, step });
+                return given.pictures.length;
+              }),
             changes: pictureChanges,
           });
     /** A server whose workflows are the file `module`'s. */

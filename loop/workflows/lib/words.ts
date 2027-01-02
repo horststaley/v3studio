@@ -4,7 +4,17 @@ import { answersTo, inline, point, written, type SendBack, type TicketChange } f
 import { named } from "./decide.ts";
 import type { Message } from "./messages.ts";
 import type { Look } from "./ticketChange.ts";
-import type { Answer, Ci, Fixed, Gate, Landed, PicturesCheck, Pull, Verdict } from "./schemas.ts";
+import type {
+  Answer,
+  CheckPictures,
+  Ci,
+  Fixed,
+  Gate,
+  Landed,
+  PicturesCheck,
+  Pull,
+  Verdict,
+} from "./schemas.ts";
 
 type Model = { readonly model: string };
 
@@ -92,16 +102,20 @@ export const verdictOutcome = (who: string, head: string) => (verdict: Verdict) 
   if (verdict.head !== head) return `${who} reviewed another commit, which counts as changes`;
   const { asks, small } = named(verdict);
   const beside = count(small.length, "small point that doesn't", "small points that don't");
+  const saw = verdict.saw === undefined ? [] : [`In the pictures: ${verdict.saw}`];
+  const said = (text: string, points: ReadonlyArray<string>) =>
+    points.length + saw.length === 0 ? text : { text, points: [...points, ...saw] };
   if (verdict.verdict === "approve") {
-    return small.length === 0
-      ? `${who} approved`
-      : { text: `${who} approved, with ${beside} hold the merge`, points: small.map(point) };
+    return said(
+      small.length === 0 ? `${who} approved` : `${who} approved, with ${beside} hold the merge`,
+      small.map(point),
+    );
   }
-  if (asks.length === 0) return `${who} asked for changes without naming any`;
-  return {
-    text: `${who} asked for ${count(asks.length, "change", "changes")}${small.length === 0 ? "" : `, and named ${beside} hold the merge`}`,
-    points: [...asks.map(point), ...small.map((one) => `Small: ${point(one)}`)],
-  };
+  if (asks.length === 0) return said(`${who} asked for changes without naming any`, []);
+  return said(
+    `${who} asked for ${count(asks.length, "change", "changes")}${small.length === 0 ? "" : `, and named ${beside} hold the merge`}`,
+    [...asks.map(point), ...small.map((one) => `Small: ${point(one)}`)],
+  );
 };
 
 type Ticket = { readonly displayKey: string; readonly title: string };
@@ -443,6 +457,14 @@ export const picturesOutcome = (checked: PicturesCheck) =>
       : checked.points.length === 0
         ? "It changes no screen"
         : { text: "A reviewer looked at the pictures of its screens", points: checked.points };
+
+/** What came of looking for the pictures that the project's check, `name`, took of a head. */
+export const checkPicturesOutcome = (name: string, base: string) => (read: CheckPictures) =>
+  read.url === null
+    ? `No pictures from the ${name}${read.why === null ? "" : `: ${read.why}`}`
+    : read.differ === 0
+      ? `No picture of the ${name} looks different from ${base}'s`
+      : `Brought ${read.kept === read.differ ? "" : `${read.kept} of `}the ${count(read.differ, "picture", "pictures")} of the ${name} that ${read.differ === 1 ? "differs" : "differ"} from ${base}'s or ${read.differ === 1 ? "has" : "have"} none to compare with`;
 
 export const landedOutcome = (number: number, base: string) => (landed: Landed) => {
   switch (landed.outcome) {
