@@ -165,8 +165,9 @@ export const demo = workflow(
         reason: signsIn
           ? "To read which of the open orders are late."
           : "To read the forecast for the beds outside.",
-        thread: "orders",
-        thread_title: "Sort the open orders",
+        // An open Duo's list has no room for the orders, so the key is asked for in the dispatcher's chat.
+        thread: signsIn ? "orders" : "garden-dispatcher",
+        thread_title: signsIn ? "Sort the open orders" : "Garden dispatcher",
         project: "Garden",
         target: signsIn
           ? { tab: "tab-1" }
