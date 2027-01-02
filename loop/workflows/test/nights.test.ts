@@ -510,6 +510,7 @@ describe("what a night's job shows", () => {
     [6, { state: "short", code: 6 }],
     [3, { state: "short", code: 3 }],
     [7, { state: "short", code: 7, why: "GitHub's job lost track of its run on Aristotle" }],
+    [2, { state: "short", code: 2, why: "Aristotle's program found a mistake in its setup" }],
     // Aristotle can refuse it also once the run goes, which V3 Studio then has to find.
     [5, { state: "short", code: 5, why: "its Aristotle key is missing or was refused" }],
   ] as const)("is the exit code %i alone when it didn't finish", (code, end) => {
@@ -1629,6 +1630,9 @@ describe("reading Aristotle's nights", () => {
             `Aristotle has more than one run by the name the night gave it. ${PASSED_OVER}`,
           ),
         ],
+        // It started none, and its job says why.
+        [{ how: 2 }, unchecked("Aristotle's program found a mistake in its setup")],
+        [{ how: 5 }, unchecked("its Aristotle key is missing or was refused")],
         // Another project has its name in another case, which the CLI then shows.
         [
           { how: 1, found: PUSH, called: (name) => name.toUpperCase() },

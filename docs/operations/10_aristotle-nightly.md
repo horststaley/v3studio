@@ -11,8 +11,9 @@ project's dispatcher look at what it found ("Each night", in the [loop's guide](
 - **No night covers again what an earlier one did,** whether that one passed, found faults, was still going when its job
   ended, or was stopped. Code that a night doesn't finish is not reviewed again unless it changes or someone starts a run
   by hand. So no later night finds a fault again either: V3 Studio keeps each one until the project's dispatcher settles it.
-- A night doesn't count if it had code to review but started no review, if its review broke off before its job's time was
-  up and had refuted nothing, or if its job was stopped or broke off on GitHub. The next one covers its code.
+- A night doesn't count if it had code to review but started no review, or if its job failed without learning that its
+  review had ended with a result or still went on. That is so where the review broke off early and had refuted nothing,
+  where someone stopped the job, and where the job broke off on GitHub or lost its key. The next one covers its code.
 - **It asks for few properties, the most important first:** at most `PROPERTIES`, and only of functions that changed and of
   callers whose use of them did. It tells Aristotle the changed lines, as git has them. **That is a request, not a limit:**
   Aristotle can state more, or of other code, so nothing else may count on it. Each night says how many it stated.

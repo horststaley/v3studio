@@ -330,8 +330,9 @@ one at a time for a project and the oldest first, which is the night's page unde
   names what was found in that function before.
 - **A run that broke off** still counts for what it refuted, though the night shows as stopped. But Aristotle
   checks a run's results only at its end: where its job didn't see that end, the night speaks of possible
-  faults, and the message tells the dispatcher that each is only a claim. It names none where its job was
-  stopped, broke off on GitHub, or lost its run or its key on the way: the next one covers that code.
+  faults, and the message tells the dispatcher that each is only a claim. Where the run broke off and its
+  job was stopped, broke off on GitHub, or lost the run or its key on the way, it names none: the next one
+  covers that code.
 - **Many faults**, of one place side by side, go to the dispatcher in one message while they fit. It proposes one ticket
   for each cause, not for each property.
 - **Only refuted properties read from Aristotle** lead to a ticket, never a red job alone.
