@@ -632,18 +632,20 @@ describe("what a night's job shows", () => {
     const next = [lines[0], "++ other.c\n", ...lines.slice(2, 9), ...lines.slice(11), "a\n", "b\n"];
     NodeFS.writeFileSync(at(odd), next.join(""));
     NodeFS.writeFileSync(at("new.c"), "a\nb\n");
+    const quoted = 'q"uo\\te\t.c';
+    NodeFS.writeFileSync(at(quoted), "a\n");
     NodeFS.writeFileSync(at("demo.c"), "y\n");
     git("add", ".");
     git("commit", "-qm", "two");
     NodeFS.writeFileSync(
       NodePath.join(folder, "dry"),
-      `Verifying 2 file(s):\n  src/${odd}\n  src/new.c\nDry run: no more\n`,
+      `Verifying 3 file(s):\n  src/${odd}\n  src/${quoted}\n  src/new.c\nDry run: no more\n`,
     );
     program(
       folder,
       "docker",
       `case "$*" in *--dry-run*) cat "${folder}/dry"; exit 0 ;; esac
-for one in "$@"; do case "$one" in ARISTOTLE_INSTRUCTIONS=*) echo "$one" > "${folder}/asked" ;; esac; done
+for one in "$@"; do case "$one" in ARISTOTLE_INSTRUCTIONS=*) printf '%s\n' "$one" > "${folder}/asked" ;; esac; done
 `,
     );
     const ran = runs(REVIEWS, folder, { ...reviewing(folder), BASE: base });
@@ -651,15 +653,22 @@ for one in "$@"; do case "$one" in ARISTOTLE_INSTRUCTIONS=*) echo "$one" > "${fo
     const asked = NodeFS.readFileSync(NodePath.join(folder, "asked"), "utf8");
     expect(asked).toContain("State at most 40 in all");
     expect(asked.slice(asked.indexOf("Changed lines:"))).toBe(
-      `Changed lines:\nsrc/${odd}: 2, 9, 19-20\nsrc/new.c: 1-2\n`,
+      `Changed lines:\nsrc/${odd}: 2, 9, 19-20\nsrc/${quoted}: 1\nsrc/new.c: 1-2\n`,
     );
     // A name it can't list whole would leave out the files after it, or its own lines.
     for (const broken of ["line\nbreak.c", "line\n break.c", "line\n  break.c", "line\n"]) {
-      const listed = `Verifying 3 file(s):\n  src/new.c\n  src/${broken}\n  src/${odd}\n`;
-      NodeFS.writeFileSync(NodePath.join(folder, "dry"), listed);
-      runs(REVIEWS, folder, { ...reviewing(folder), BASE: base });
-      const unsure = NodeFS.readFileSync(NodePath.join(folder, "asked"), "utf8");
-      expect(unsure.slice(unsure.indexOf("Changed lines:"))).toBe("Changed lines:\n(not known)\n");
+      for (const names of [
+        ["new.c", broken, odd],
+        ["new.c", odd, broken],
+      ]) {
+        const listed = `Verifying 3 file(s):\n${names.map((name) => `  src/${name}\n`).join("")}`;
+        NodeFS.writeFileSync(NodePath.join(folder, "dry"), listed);
+        runs(REVIEWS, folder, { ...reviewing(folder), BASE: base });
+        const unsure = NodeFS.readFileSync(NodePath.join(folder, "asked"), "utf8");
+        expect(unsure.slice(unsure.indexOf("Changed lines:"))).toBe(
+          "Changed lines:\n(not known)\n",
+        );
+      }
     }
     expect(NodeFS.existsSync(NodePath.join(folder, "loop/owned"))).toBe(false);
     expect(NodeFS.existsSync(NodePath.join(folder, "owned"))).toBe(false);
@@ -1528,7 +1537,7 @@ describe("reading Aristotle's nights", () => {
         // Aristotle ended well, and stated nothing of the code.
         [
           { how: 0, found: [] },
-          "stopped: Nothing was checked. Changed code: Aristotle stated nothing about it",
+          `stopped: Nothing was checked. Changed code: Aristotle stated nothing about it. ${PASSED_OVER}`,
         ],
         // With a question alone, and nothing refuted: the count leaves out what it reached.
         [

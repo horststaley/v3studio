@@ -465,7 +465,7 @@ export const partText = (part: Part, came: Came) => {
         ...(came.faults.length === 0 ? [] : [`${came.faults.length} refuted`]),
         ...(open === 0 ? [] : [`${open} without a result`]),
       ]);
-      return `${name}: ${came.total === 0 ? "Aristotle stated nothing about it" : counts}${came.asks ? `. Aristotle stopped with questions only you can answer${leftText(came)}` : ""}`;
+      return `${name}: ${came.total === 0 ? "Aristotle stated nothing about it" : counts}${came.asks ? ". Aristotle stopped with questions only you can answer" : ""}${came.asks || came.total === 0 ? leftText(came) : ""}`;
     }
   }
 };

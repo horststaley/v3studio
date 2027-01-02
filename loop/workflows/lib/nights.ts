@@ -55,10 +55,11 @@ export const NIGHT = "loop-night";
 export const TIMES = {
   again: 2 * 60_000,
   /**
-   * How often GitHub is asked for a night with its log, each wait twice the one before, and then without
-   * it, each `going` apart: for a day, as no one stops a run of a night that can't be read.
+   * How often GitHub is asked again for a night with its log, each wait twice the one before: no longer than
+   * one `going` in all, as no one stops a run of a night that isn't read yet. Then without its log, each
+   * `going` apart, for a day.
    */
-  tries: 5,
+  tries: 3,
   bare: 96,
   /** How often Aristotle is asked again when it doesn't answer. */
   unread: 100,

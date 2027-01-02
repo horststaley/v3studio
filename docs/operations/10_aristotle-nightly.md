@@ -266,21 +266,25 @@ jobs:
           changed=
           if docker run --rm "${given[@]}" "$IMAGE" "${cli[@]}" --dry-run > "$out/dry" 2>&1; then
             mapfile -t files < <(awk '/^Verifying /{on=1;next} on&&!/^  /{exit} on{print substr($0,3)}' "$out/dry")
-            # None if they aren't as many as it says, as with a line break in a name.
-            if [ "${#files[@]}" = "$(sed -n 's/^Verifying \([0-9]*\) file.*/\1/p' "$out/dry")" ]; then
-              changed=$(cd "$FOLDER" && git -c core.quotePath=false --literal-pathspecs diff --relative --no-renames \
-                --no-ext-diff --no-color --no-prefix -U0 "$BASE" HEAD -- "${files[@]}" | awk '
-                  /^\\/ { next }
-                  skip > 0 { skip--; next }
-                  /^\+\+\+ / { file = substr($0, 5); sub(/\t$/, "", file); next } # a tab ends a name with a space
-                  /^@@ / {
-                    split(substr($2, 2), old, ","); split(substr($3, 2), new, ",")
-                    gone = old[2] == "" ? 1 : old[2]; come = new[2] == "" ? 1 : new[2]
-                    skip = gone + come
-                    from = new[1] == 0 ? 1 : new[1]
-                    if (file != last) { printf "%s%s: ", (last == "" ? "" : "\n"), file; last = file } else printf ", "
-                    printf((come > 1 ? "%d-%d" : "%d"), from, from + come - 1)
-                  }')
+            # Not if they aren't as many as it says, or one isn't there, as with a line break in a name.
+            listed=$(sed -n 's/^Verifying \([0-9]*\) file.*/\1/p' "$out/dry")
+            for file in "${files[@]}"; do [ -e "$FOLDER/$file" ] || listed=; done
+            if [ "${#files[@]}" = "$listed" ]; then
+              changed=$(for file in "${files[@]}"; do
+                lines=$(git -C "$FOLDER" --literal-pathspecs diff --no-renames --no-ext-diff --no-color -U0 \
+                  "$BASE" HEAD -- "$file" | awk '
+                    /^\\/ { next }
+                    skip > 0 { skip--; next }
+                    /^@@ / {
+                      split(substr($2, 2), old, ","); split(substr($3, 2), new, ",")
+                      gone = old[2] == "" ? 1 : old[2]; come = new[2] == "" ? 1 : new[2]
+                      skip = gone + come
+                      from = new[1] == 0 ? 1 : new[1]
+                      printf((come > 1 ? "%s%d-%d" : "%s%d"), comma, from, from + come - 1)
+                      comma = ", "
+                    }')
+                [ -z "$lines" ] || printf '%s: %s\n' "$file" "$lines"
+              done)
             fi
           fi
           # One variable holds 128 KB at most.
