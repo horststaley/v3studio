@@ -569,6 +569,11 @@ it.layer(McpToolAccessTestkit.liveThreadsLayer)("t3_logins", (it) => {
           true,
           "didn't take the code as typed. This page marks no field for the password, which may be on its next page. Nothing is sent yet. Don't press the page's button",
         ],
+        [
+          { outcome: "filled", filled: [], refused: ["password"] },
+          false,
+          "The page's field didn't take the password as typed.",
+        ],
         [{ outcome: "noField" }, false, "marks no field"],
         [
           { outcome: "crossSiteFrame", origin: "https://login.example" },
