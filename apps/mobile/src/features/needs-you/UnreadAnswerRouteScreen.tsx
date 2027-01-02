@@ -80,7 +80,7 @@ function AnswerScreen({ read }: UnreadAnswerParams) {
             <EmptyState
               variant="plain"
               title={gt`Nothing to read here any more`}
-              detail={gt`This message was read, here or on another device.`}
+              detail={gt`This message was read, here or on another device, or something new happened in its chat.`}
               actionLabel={chat === null ? undefined : gt`Open the chat`}
               onAction={() => {
                 if (chat !== null) navigation.dispatch(StackActions.replace("Thread", chat));

@@ -9,7 +9,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { SHOWCASE_PROJECTS, seedShowcaseEnvironment } from "../mobile-showcase-environment.ts";
 import { issuePairingCredential, waitForPort } from "../mobile-showcase.ts";
 import { run, ScenarioError } from "../scenarios/shell.ts";
-import { leaveUnread, UNREAD_CHATS } from "./demo-answers.ts";
+import { ANSWERED_CHATS, setAnswers } from "./demo-answers.ts";
 import { startLinear } from "./demo-linear.ts";
 import { startLogins } from "./demo-logins.ts";
 import { adviseOn, askedLast, encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
@@ -25,7 +25,7 @@ export interface Demo {
   /**
    * Asks the question that the walk answers; each key asks it once. It takes back one that still waits,
    * as after a missed step: with two, the next card after the one would be the other. The answers that
-   * were read are unread again too, but for the last pages, which show an empty list.
+   * were read are unread again too. On the last pages, which show an empty list, they are read.
    */
   readonly askMerge: (
     key: string,
@@ -158,7 +158,7 @@ export const startDemo = Effect.fn("startDemo")(
     for (const kind of ["naming", "sent-back", "advised"]) yield* ask(kind, kind);
     yield* startWork(start, garden);
     yield* giveChat(dbPath);
-    yield* leaveUnread(dbPath);
+    yield* setAnswers(dbPath, "unread");
     // A command returns once its run is there, which may be before its question.
     yield* adviseOn(
       dbPath,
@@ -202,17 +202,18 @@ export const startDemo = Effect.fn("startDemo")(
         Effect.mapError((error) => new ScenarioError({ message: String(error) })),
       );
 
-    const unreadAgain = leaveUnread(dbPath).pipe(
-      Effect.andThen(
-        // The chats aren't settled, so this changes nothing but sends each one to the phone.
-        Effect.forEach(
-          UNREAD_CHATS,
-          (id) => run("node", cli("thread", "unsettle", id, "--base-dir", baseDir)),
-          { concurrency: 2, discard: true },
+    const answers = (state: "unread" | "read") =>
+      setAnswers(dbPath, state).pipe(
+        Effect.andThen(
+          // The chats aren't settled, so this changes nothing but sends each one to the phone.
+          Effect.forEach(
+            ANSWERED_CHATS,
+            (id) => run("node", cli("thread", "unsettle", id, "--base-dir", baseDir)),
+            { concurrency: 2, discard: true },
+          ),
         ),
-      ),
-      Effect.mapError((error) => new ScenarioError({ message: String(error) })),
-    );
+        Effect.mapError((error) => new ScenarioError({ message: String(error) })),
+      );
 
     return {
       address: `127.0.0.1:${port}`,
@@ -224,11 +225,11 @@ export const startDemo = Effect.fn("startDemo")(
       askMerge: (key) =>
         withdraw((name) => name === mergeOf(12)).pipe(
           Effect.andThen(ask("merge", key)),
-          Effect.andThen(key.startsWith("last-") ? Effect.void : unreadAgain),
+          Effect.andThen(answers(key.startsWith("last-") ? "read" : "unread")),
         ),
       withdrawAll: withdraw(() => true),
       refillLogins: loginStore.refill.pipe(
-        Effect.andThen(unreadAgain),
+        Effect.andThen(answers("unread")),
         // A step that needs them says so itself.
         Effect.ignore({ log: "Warn" }),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

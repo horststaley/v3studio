@@ -171,7 +171,11 @@ export function NeedsYouScreen() {
     >
       {items.length === 0 && more === null ? (
         <Text className="px-8 py-8 text-center text-base text-foreground-muted">
-          <T>Nothing needs you right now.</T>
+          {answers.length > 0 ? (
+            <T>Nothing waits for your answer.</T>
+          ) : (
+            <T>Nothing needs you right now.</T>
+          )}
         </Text>
       ) : null}
       {needsYouGroups(items).map(({ group, items }) => (
@@ -237,7 +241,10 @@ export function NeedsYouScreen() {
       message.key,
       <UnreadAnswerCard
         item={message}
-        onRead={() => setReadKey(undefined)}
+        onRead={() => {
+          // It can be sent after another message was opened, which stays.
+          setReadKey((open) => (open === message.key ? undefined : open));
+        }}
         onOpenChat={(written) => {
           if (!written) setReadKey(undefined);
           navigation.dispatch(

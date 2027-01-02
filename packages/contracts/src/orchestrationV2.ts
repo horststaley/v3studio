@@ -633,6 +633,8 @@ export const OrchestrationV2UnreadAnswer = Schema.Struct({
   completedAt: IsoDateTime,
   /** When the unread answers before it came, oldest first. */
   earlier: Schema.Array(IsoDateTime),
+  /** Said while the agent's own work was still out: the answer once that ends stands in its place. */
+  interim: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2UnreadAnswer = typeof OrchestrationV2UnreadAnswer.Type;
 

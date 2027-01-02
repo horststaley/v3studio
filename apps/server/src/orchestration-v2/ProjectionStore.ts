@@ -2889,7 +2889,7 @@ export function isSilentRunForShell(
 
 const BACKGROUND_WAKE_SOURCE_KINDS = new Set(["background_task", "command", "monitor"]);
 
-function isBackgroundWakeRunForShell(
+export function isBackgroundWakeRunForShell(
   run: OrchestrationV2ThreadProjection["runs"][number],
   projection: Pick<OrchestrationV2ThreadProjection, "messages">,
 ): boolean {

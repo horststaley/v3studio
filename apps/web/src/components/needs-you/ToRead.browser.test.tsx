@@ -31,6 +31,7 @@ import { needsYou, unreadAnswersAtom } from "../../state/needsYou";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession } from "../../state/session";
+import { environmentShell } from "../../state/shell";
 import { startComposerTurn, threadEnvironment } from "../../state/threads";
 import { makeThreadFixture } from "../../test-fixtures";
 import { SidebarProvider } from "../ui/sidebar";
@@ -93,7 +94,9 @@ async function open(options: {
     AsyncResult.success({ authenticated: true, scopes: [AuthOrchestrationOperateScope] }),
   );
   const phase = Atom.make(options.offline ? "offline" : "connected");
+  const shell = Atom.make("live");
   const spies = {
+    shell: vi.spyOn(environmentShell, "statusAtom").mockReturnValue(shell as never),
     phase: vi
       .spyOn(environmentPresentations, "connectionPhaseAtom")
       .mockReturnValue(phase as never),
@@ -179,6 +182,7 @@ async function open(options: {
     field: message.getByRole("textbox", { name: "Write back" }),
     setAnswers: (answers: ReadonlyArray<UnreadAnswer>) =>
       act(() => registry.ensureNode(unreadAnswersAtom).setInitialValue(answers)),
+    setShell: (status: "empty" | "live") => act(() => registry.set(shell, status)),
     marked: () => spies.read.mock.calls.map(([, { input }]) => input),
     [Symbol.asyncDispose]: () => resources.disposeAsync(),
   };
@@ -192,7 +196,7 @@ const markOf = ({ thread, answer }: UnreadAnswer) => ({
 describe("To read on the web", () => {
   it.each([1200, 500])("lists answers and opens one whole, at %i wide", async (width) => {
     await using app = await open({ width });
-    await expect.element(app.screen.getByText("Nothing needs you right now.")).toBeVisible();
+    await expect.element(app.screen.getByText("Nothing waits for your answer.")).toBeVisible();
     await expect.element(app.list.getByText("and 2 more")).toBeVisible();
     expect(app.list.getByRole("listitem").elements()).toHaveLength(2);
     await app.row(roses).click();
@@ -231,7 +235,13 @@ describe("To read on the web", () => {
 
   it("says that a linked message was read", async () => {
     await using app = await open({ width: 500, answers: [], read: gate.key });
-    await expect.element(app.message.getByText(/This message was read/)).toBeVisible();
+    // No one can tell before the server's chats are here.
+    await app.setShell("empty");
+    await expect.element(app.message.getByText("Loading…")).toBeVisible();
+    await app.setShell("live");
+    await expect
+      .element(app.message.getByText(/This message was read, here or on another device/))
+      .toBeVisible();
     await app.button("Open the chat").click();
     expect(app.router.state.location.pathname).toBe(`/garden/${gate.thread.id}`);
   });

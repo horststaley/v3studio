@@ -11,7 +11,7 @@ const CHATS = [
   { id: "garden-dispatcher", earlier: 1, asked: false },
 ] as const;
 /** The chats with an answer to read. */
-export const UNREAD_CHATS = CHATS.map(({ id }) => id);
+export const ANSWERED_CHATS = CHATS.map(({ id }) => id);
 
 interface Said {
   readonly itemId: string;
@@ -20,7 +20,7 @@ interface Said {
   readonly askItemId: string | null;
 }
 
-const note = (db: NodeSqlite.DatabaseSync) => {
+const note = (db: NodeSqlite.DatabaseSync, visitedAt: string) => {
   const answers = db.prepare(
     `SELECT turn_item_id AS itemId, json_extract(payload_json, '$.text') AS text,
        json_extract(payload_json, '$.completedAt') AS at,
@@ -32,7 +32,7 @@ const note = (db: NodeSqlite.DatabaseSync) => {
   );
   const write = db.prepare(
     `UPDATE orchestration_v2_projection_threads SET payload_json = json_set(
-       payload_json, '$.unreadAnswer', json(?), '$.lastVisitedAt', '2026-01-01T00:00:00.000Z'
+       payload_json, '$.unreadAnswer', json(?), '$.lastVisitedAt', ?
      ) WHERE thread_id = ?`,
   );
   for (const { id, earlier, asked } of CHATS) {
@@ -50,21 +50,21 @@ const note = (db: NodeSqlite.DatabaseSync) => {
       completedAt: last.at,
       earlier: before.slice(0, earlier).map(({ at }) => at),
     };
-    write.run(JSON.stringify(answer), id);
+    write.run(JSON.stringify(answer), visitedAt, id);
   }
 };
 
 /**
- * Leaves the last answer in those chats unread, also after the walk read it. No agent runs here, and a
- * server counts nothing as unread that it finds on its first start. It tells the phones with the next
- * change to a chat.
+ * Makes the last answer in those chats unread, also after the walk read it, or read. No agent runs here,
+ * and a server counts nothing as unread that it finds on its first start. It tells the phones with the
+ * next change to a chat.
  */
-export const leaveUnread = (dbPath: string) =>
+export const setAnswers = (dbPath: string, state: "unread" | "read") =>
   Effect.try({
     try: () => {
       const db = new NodeSqlite.DatabaseSync(dbPath, { timeout: 30_000 });
       try {
-        note(db);
+        note(db, `${state === "unread" ? 2026 : 2100}-01-01T00:00:00.000Z`);
       } finally {
         db.close();
       }

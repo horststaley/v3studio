@@ -275,6 +275,7 @@ export function NeedsYouPage() {
   const listProps = {
     items,
     unlisted,
+    toRead: answers.length > 0,
     openKey,
     project: projectOf,
     serverLabel,

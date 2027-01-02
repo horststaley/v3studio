@@ -4,6 +4,7 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
+  GuestMessageId,
   MessageId,
   ProjectId,
   ProviderThreadId,
@@ -99,6 +100,8 @@ interface Turn {
   /** What started the turn; the owner's own words when it says nothing else. */
   readonly sent?: Partial<OrchestrationV2ConversationMessage>;
   readonly steered?: Partial<OrchestrationV2ConversationMessage>;
+  /** The turn ended before the agent read what was steered into it. */
+  readonly steerUnread?: boolean;
   readonly said?: ReadonlyArray<
     string | (Partial<Extract<OrchestrationV2TurnItem, { type: "assistant_message" }>> & object)
   >;
@@ -106,7 +109,10 @@ interface Turn {
 }
 
 /** Turn `n` of the chat, sent and ended in its minute. */
-const run = Effect.fn(function* (n: number, { sent, steered, said, status }: Turn = {}) {
+const run = Effect.fn(function* (
+  n: number,
+  { sent, steered, steerUnread, said, status }: Turn = {},
+) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const runId = RunId.make(`run-${n}`);
   const at = minute(n);
@@ -129,8 +135,8 @@ const run = Effect.fn(function* (n: number, { sent, steered, said, status }: Tur
       activeAttemptId: null,
       status: status ?? "completed",
       requestedAt: at,
-      startedAt: at,
-      completedAt: status === "running" ? null : completedAt,
+      startedAt: status === "queued" ? null : at,
+      completedAt: status === "running" || status === "queued" ? null : completedAt,
       checkpointId: null,
       contextHandoffId: null,
     },
@@ -160,6 +166,36 @@ const run = Effect.fn(function* (n: number, { sent, steered, said, status }: Tur
   };
   yield* write(sent ?? {});
   if (steered !== undefined) yield* write({ id: MessageId.make(`steered-${n}`), ...steered });
+  if (steerUnread === true) {
+    yield* store.apply({
+      ...event,
+      id: EventId.make(`event:steer:${n}`),
+      type: "turn-item.updated",
+      payload: {
+        id: TurnItemId.make(`steer-${n}`),
+        threadId: chat,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: n * 100 + 50,
+        status: "pending",
+        title: null,
+        startedAt: at,
+        completedAt: null,
+        updatedAt: at,
+        type: "user_message",
+        createdBy: "user",
+        creationSource: "web",
+        messageId: MessageId.make(`steered-${n}`),
+        inputIntent: "steer",
+        text: `Steer ${n}`,
+        attachments: [],
+      },
+    });
+  }
   for (const [index, words] of (said ?? [`Answer ${n}`]).entries()) {
     const item = typeof words === "string" ? { text: words } : words;
     const id = MessageId.make(`said-${n}-${index}`);
@@ -243,6 +279,36 @@ const wake = (outcome: "completed" | "updated", kind: "command" | "monitor" = "c
     creationSource: "server",
     notification: { source: { kind }, outcome, summary: "The build ended" },
   }) as const;
+
+const providerThreadId = ProviderThreadId.make("provider-thread-1");
+/** Sets what the agent has going by itself. */
+const workOut = (pendingBackgroundTasks: OrchestrationV2ProviderThread["pendingBackgroundTasks"]) =>
+  Effect.flatMap(ProjectionStore.ProjectionStoreV2, (store) =>
+    store.apply({
+      id: EventId.make(`event:work:${pendingBackgroundTasks?.length}`),
+      type: "provider-thread.updated",
+      threadId: chat,
+      occurredAt: start,
+      payload: {
+        id: providerThreadId,
+        appThreadId: chat,
+        ownerNodeId: null,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: instanceId,
+        providerSessionId: null,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "idle",
+        firstRunOrdinal: null,
+        lastRunOrdinal: null,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: start,
+        updatedAt: start,
+        pendingBackgroundTasks,
+      },
+    }),
+  );
 
 describe("the answer the owner hasn't read", () => {
   it.effect("is the newest one, with its ask, until its chat is opened", () =>
@@ -337,13 +403,18 @@ describe("the answer the owner hasn't read", () => {
       yield* turn(1, { sent: agent });
       yield* turn(2, { sent: { scheduledTaskId: ScheduledTaskId.make("task-1") } });
       expect(yield* unread).toBeNull();
-      // Work that ends reports to whoever asked for it.
-      yield* turn(3, { sent: wake("completed") });
+      const guest = { guestMessageId: GuestMessageId.make("guest-1"), name: "Kim", text: "Hello" };
+      yield* turn(3, { sent: { context: { version: 1, records: [], guest } } });
       expect(yield* unread).toBeNull();
-      yield* turn(4, { sent: agent, steered: {} });
+      // Work that ends reports to whoever asked for it.
+      yield* turn(4, { sent: wake("completed") });
+      expect(yield* unread).toBeNull();
+      yield* turn(5, { sent: agent, steered: {}, steerUnread: true });
+      expect(yield* unread).toBeNull();
+      yield* turn(6, { sent: agent, steered: {} });
       expect(yield* unread).toMatchObject({
-        text: "Answer 4",
-        askItemId: IdAllocator.derive.userTurnItem({ messageId: MessageId.make("steered-4") }),
+        text: "Answer 6",
+        askItemId: IdAllocator.derive.userTurnItem({ messageId: MessageId.make("steered-6") }),
       });
     }).pipe(Effect.provide(layer)),
   );
@@ -361,45 +432,63 @@ describe("the answer the owner hasn't read", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("names the ask that the agent was given, not one that still waits", () =>
+    Effect.gen(function* () {
+      yield* createThread();
+      yield* run(1);
+      yield* run(2, { said: [], status: "queued" });
+      yield* turn(3, { sent: wake("completed") });
+      expect(yield* unread).toMatchObject({
+        text: "Answer 3",
+        askItemId: IdAllocator.derive.userTurnItem({ messageId: MessageId.make("sent-1") }),
+      });
+      yield* turn(4, { steered: {}, steerUnread: true });
+      expect(yield* unread).toMatchObject({
+        text: "Answer 4",
+        askItemId: IdAllocator.derive.userTurnItem({ messageId: MessageId.make("sent-4") }),
+      });
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("stands in for what the agent said while its subagents were out", () =>
+    Effect.gen(function* () {
+      yield* createThread({ activeProviderThreadId: providerThreadId });
+      yield* turn(1);
+      yield* workOut([{ taskId: "task", kind: "subagent" }]);
+      yield* turn(2, { said: ["Two agents look at it."] });
+      expect(yield* unread).toMatchObject({ text: "Two agents look at it.", count: 2 });
+      yield* workOut([]);
+      // Nothing better came of it, so that is still the last word.
+      yield* turn(3, { sent: wake("completed"), status: "failed" });
+      expect(yield* unread).toMatchObject({ text: "Two agents look at it.", count: 2 });
+      yield* turn(4, { sent: wake("completed"), said: ["Both found it."] });
+      expect(yield* unread).toMatchObject({ text: "Both found it.", count: 2 });
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("is not each line a monitor wakes the agent for", () =>
     Effect.gen(function* () {
-      const providerThreadId = ProviderThreadId.make("provider-thread-1");
       yield* createThread({ activeProviderThreadId: providerThreadId });
-      const store = yield* ProjectionStore.ProjectionStoreV2;
-      const monitors = (
-        pendingBackgroundTasks: OrchestrationV2ProviderThread["pendingBackgroundTasks"],
-      ) =>
-        store.apply({
-          id: EventId.make(`event:monitors:${pendingBackgroundTasks?.length}`),
-          type: "provider-thread.updated",
-          threadId: chat,
-          occurredAt: start,
-          payload: {
-            id: providerThreadId,
-            appThreadId: chat,
-            ownerNodeId: null,
-            driver: ProviderDriverKind.make("codex"),
-            providerInstanceId: instanceId,
-            providerSessionId: null,
-            nativeThreadRef: null,
-            nativeConversationHeadRef: null,
-            status: "idle",
-            firstRunOrdinal: null,
-            lastRunOrdinal: null,
-            handoffIds: [],
-            forkedFrom: null,
-            createdAt: start,
-            updatedAt: start,
-            pendingBackgroundTasks,
-          },
-        });
       yield* turn(1, { said: ["The server is up; I watch it."] });
-      yield* monitors([{ taskId: "watch", kind: "monitor" }]);
+      yield* workOut([{ taskId: "watch", kind: "monitor" }]);
       yield* turn(2, { sent: wake("updated", "monitor"), said: ["Still fine."] });
       expect(yield* unread).toMatchObject({ text: "The server is up; I watch it.", count: 1 });
-      yield* monitors([]);
-      yield* turn(3, { sent: wake("updated", "monitor"), said: ["It went down."] });
+      // The next line waits already as this one's answer is noted.
+      yield* run(3, { sent: wake("updated", "monitor"), said: ["Fine again."] });
+      yield* run(4, { sent: wake("updated", "monitor"), said: [], status: "queued" });
+      yield* note(3);
+      expect(yield* unread).toMatchObject({ text: "The server is up; I watch it.", count: 1 });
+      yield* workOut([]);
+      yield* turn(5, { sent: wake("updated", "monitor"), said: ["It went down."] });
       expect(yield* unread).toMatchObject({ text: "It went down.", count: 2 });
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("is not another workflow's, whatever its step's role", () =>
+    Effect.gen(function* () {
+      yield* createThread({ workflowRun: { ...dispatcherOf.workflowRun, workflow: "other" } });
+      yield* turn(1);
+      expect(yield* unread).toBeNull();
     }).pipe(Effect.provide(layer)),
   );
 
@@ -466,12 +555,32 @@ describe("the answer the owner hasn't read", () => {
         threadId: chat,
       });
       expect(yield* unread).toBeNull();
+      // Nor does one come back that is noted only now, as after a slow checkpoint.
+      yield* turn(2);
+      expect(yield* unread).toBeNull();
       yield* orchestrator.dispatch({
         type: "thread.delete",
         commandId: CommandId.make("delete"),
         threadId: chat,
       });
       yield* note(1, "note-deleted");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("is noted in a chat that settled by itself as the turn ended", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      // The owner had put the chat away before this turn.
+      yield* createThread({ unreadAnswer: null });
+      yield* run(1);
+      yield* orchestrator.dispatch({
+        type: "thread.auto-settle",
+        commandId: CommandId.make("auto-settle"),
+        threadId: chat,
+        snapshotAt: yield* DateTime.now,
+      });
+      yield* note(1);
+      expect(yield* unread).toMatchObject({ text: "Answer 1", count: 1 });
     }).pipe(Effect.provide(layer)),
   );
 

@@ -270,9 +270,9 @@ export function UnreadAnswerPane({
   );
 }
 
-const NO_CHAT_ATOM = Atom.make("empty" as const).pipe(Atom.withLabel("unread-answer:no-chat"));
+const NO_CHAT_ATOM = Atom.make("live" as const).pipe(Atom.withLabel("unread-answer:no-chat"));
 
-/** In place of a message that was read: its chat, and what was written back and not sent. */
+/** In place of a message that isn't in the list any more: its chat, and what was written back and not sent. */
 export function ReadAnswerPane({
   itemKey,
   onOpenThread,
@@ -286,7 +286,7 @@ export function ReadAnswerPane({
   const status = useAtomValue(
     chat === null ? NO_CHAT_ATOM : environmentShell.statusAtom(chat.environmentId),
   );
-  if (status === "synchronizing") {
+  if (status === "empty" || status === "synchronizing") {
     return (
       <p className="text-sm text-muted-foreground" role="status">
         <T>Loading…</T>
@@ -296,7 +296,9 @@ export function ReadAnswerPane({
   return (
     <div className="space-y-3 text-sm" role="status">
       <p>
-        <T>This message was read, here or on another device.</T>
+        <T>
+          This message was read, here or on another device, or something new happened in its chat.
+        </T>
       </p>
       {words === "" ? null : (
         <div>

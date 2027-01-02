@@ -8,13 +8,13 @@ import { useMessages } from "gt-react-native";
 import { useSyncExternalStore } from "react";
 
 // `sentence` wraps the time in one translated message ("asked 5m ago"); otherwise a compact
-// "5m". A component because the React Compiler caches inline calls on the timestamp alone.
-export function RelativeTime(props: { timestamp: string; sentence?: RelativeTimeSentence }) {
+// "5m". A hook because the React Compiler caches inline calls on the timestamp alone.
+export function useRelativeTime(timestamp: string, sentence?: RelativeTimeSentence) {
   const messages = useMessages();
   const subscribe = (onChange: () => void) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const schedule = () => {
-      const delayMs = msUntilRelativeTimeChange(props.timestamp);
+      const delayMs = msUntilRelativeTimeChange(timestamp);
       if (delayMs === null) return;
       timer = setTimeout(() => {
         onChange();
@@ -25,8 +25,13 @@ export function RelativeTime(props: { timestamp: string; sentence?: RelativeTime
     return () => clearTimeout(timer);
   };
   const getSnapshot = () =>
-    props.sentence
-      ? formatRelativeTimeSentence(props.timestamp, props.sentence, messages)
-      : formatCompactRelativeTime(props.timestamp, messages);
+    sentence
+      ? formatRelativeTimeSentence(timestamp, sentence, messages)
+      : formatCompactRelativeTime(timestamp, messages);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/** The same on its own, so that only the time renders again as it passes. */
+export function RelativeTime(props: { timestamp: string; sentence?: RelativeTimeSentence }) {
+  return useRelativeTime(props.timestamp, props.sentence);
 }

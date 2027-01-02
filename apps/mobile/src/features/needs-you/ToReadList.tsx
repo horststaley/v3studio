@@ -3,7 +3,7 @@ import type { UnreadAnswer } from "@t3tools/client-runtime/state/unread-answers"
 import { T, useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
-import { RelativeTime } from "../../components/RelativeTime";
+import { useRelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { cn } from "../../lib/cn";
@@ -27,12 +27,15 @@ function AnswerRow(props: {
       : gt({
           context: "under a chat's newest unread answer: how many more unread ones it has",
         })`and ${{ count }} more`;
+  const age = useRelativeTime(answer.completedAt);
   const below = [more, props.serverLabel].filter(Boolean);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected: props.selected }}
-      accessibilityLabel={[project, thread.title, answer.text, ...below].filter(Boolean).join(", ")}
+      accessibilityLabel={[project, thread.title, age, answer.text, ...below]
+        .filter(Boolean)
+        .join(", ")}
       className={cn(
         "gap-1 border-b border-l-2 border-b-border-subtle border-l-transparent px-5 py-3 active:bg-subtle",
         props.selected && "border-l-primary bg-subtle",
@@ -48,9 +51,7 @@ function AnswerRow(props: {
             {project}
           </Text>
         )}
-        <Text className="ms-auto text-xs text-foreground-muted">
-          <RelativeTime timestamp={answer.completedAt} />
-        </Text>
+        <Text className="ms-auto text-xs text-foreground-muted">{age}</Text>
       </View>
       <Text className="font-t3-medium text-base text-foreground" numberOfLines={1}>
         {thread.title}

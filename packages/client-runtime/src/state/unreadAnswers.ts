@@ -7,6 +7,7 @@ import {
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import { isDispatcherThread } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Atom from "effect/reactivity/Atom";
 
@@ -26,7 +27,7 @@ export interface UnreadAnswer {
 
 /** An agent that goes on by itself isn't done, whatever it said so far. A dispatcher always does. */
 const isAtWork = ({ source }: EnvironmentThreadShell) =>
-  source.workflowRun?.role !== "dispatcher" &&
+  !isDispatcherThread(source) &&
   (source.activityRunStatus != null ||
     backgroundWorkHoldsCompletion(source.pendingBackgroundTasks ?? []));
 

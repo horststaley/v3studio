@@ -6556,8 +6556,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             settledOverride: "settled",
             settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
             lastResultAt: null,
-            // Put away by the owner, its answer is done with; by the clock, still unread.
-            ...(origin === "auto-settle" || !thread.unreadAnswer ? {} : { unreadAnswer: null }),
+            // Put away by the owner, its answer is done with; by the clock, still unread. On a
+            // settled thread null says it was the owner, for an answer that is noted only then.
+            unreadAnswer: origin === "auto-settle" ? (thread.unreadAnswer ?? undefined) : null,
             // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
             limitRecovery: thread.limitRecovery
               ? { ...thread.limitRecovery, autoResume: false, snooze: false }
