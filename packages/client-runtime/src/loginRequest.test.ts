@@ -1,6 +1,6 @@
 import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { LoginStoreError, type LoginSummary } from "@t3tools/contracts/login";
-import { SecretRequestError } from "@t3tools/contracts/secretRequest";
+import { SecretRequestError, SecretRequestFailureReason } from "@t3tools/contracts/secretRequest";
 import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
 import { loginTabCard } from "@t3tools/shared/logins";
 import * as Redacted from "effect/Redacted";
@@ -92,7 +92,7 @@ describe("the card's answer", () => {
     const gone = loginRequestProblem(new SecretRequestError({ reason: "agent_stopped" }));
     expect(gone.text).toContain("has stopped");
     // Said after a save and after a no, neither of which is a "secret" here.
-    for (const reason of ["record_failed", "already_answered"] as const) {
+    for (const reason of SecretRequestFailureReason.literals) {
       const { text } = loginRequestProblem(new SecretRequestError({ reason }));
       expect(text).not.toMatch(/secret|saved/i);
     }

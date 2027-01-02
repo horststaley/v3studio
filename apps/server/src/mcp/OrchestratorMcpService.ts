@@ -2458,7 +2458,7 @@ const make = Effect.gen(function* () {
     ) {
       return yield* failure(
         "parent_not_active",
-        "Asking for a secret requires an active run owned by this MCP provider session.",
+        "Asking the owner on a card requires an active run owned by this MCP provider session.",
       );
     }
     return { threadId, run: { id: run.id, rootNodeId: run.rootNodeId } };

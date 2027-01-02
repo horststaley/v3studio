@@ -90,9 +90,14 @@ export function loginRequestAnswer(
 const isStoreError = Schema.is(LoginStoreError);
 const isRequestError = Schema.is(SecretRequestError);
 
-/** True of a save and of a no alike. After a save, the card then finds the login and offers to replace it. */
+/**
+ * True of a save and of a no alike, as the errors' own texts, which speak of a secret, are not.
+ * After a save that the agent wasn't told of, the card finds the login and offers to replace it.
+ */
 const REQUEST_PROBLEMS: Partial<Record<SecretRequestError["reason"], string>> = {
+  not_found: msg("This request no longer exists."),
   already_answered: msg("This request was already answered."),
+  agent_stopped: msg("The agent that asked has stopped."),
   record_failed: msg("The agent couldn't be told your answer. Try again."),
 };
 
@@ -101,9 +106,10 @@ export const loginRequestProblem = (failure: unknown, resolve: M = mSource): Log
   isStoreError(failure)
     ? loginProblem(failure, resolve)
     : {
-        text:
-          (isRequestError(failure) && resolve(REQUEST_PROBLEMS[failure.reason])) ||
-          secretRequestFailureMessage(failure, resolve),
+        text: isRequestError(failure)
+          ? (resolve(REQUEST_PROBLEMS[failure.reason]) ??
+            secretRequestFailureMessage(null, resolve))
+          : secretRequestFailureMessage(failure, resolve),
       };
 
 /** The open tab the login could sign in on right away, while the sites typed still have its site. */
