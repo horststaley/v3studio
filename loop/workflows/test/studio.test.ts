@@ -138,6 +138,7 @@ describe("what the chat may ask for", () => {
         "dispatcher_wakes",
         "done",
         "labels",
+        "late_round",
         "merge_method",
         "project",
         "prove",
