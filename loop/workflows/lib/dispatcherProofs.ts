@@ -36,6 +36,8 @@ const Shown = Schema.Struct({
   page: Schema.optional(Schema.String),
   /** How many of its properties came out how. */
   found: Schema.optional(Schema.String),
+  /** What it had cost when its run last read that. */
+  cost: Schema.optional(Schema.String),
   /**
    * Aristotle's summary, each property and the open questions: only of the run asked for. The
    * properties and the questions are left out when they can't be told.
@@ -235,6 +237,9 @@ const shown = Effect.fn("shown")(function* (
     ...(stands.state === "ended" && result !== undefined ? { ended: result.status } : {}),
     ...(page === null ? {} : { page }),
     ...(found === "" ? {} : { found }),
+    ...(record.cost === undefined
+      ? {}
+      : { cost: `As of ${record.cost.at}: ${proof.costLine(record.cost)}` }),
     ...(result === undefined || !whole
       ? {}
       : {

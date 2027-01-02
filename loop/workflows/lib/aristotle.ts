@@ -37,10 +37,24 @@ export interface Property {
   readonly why: string;
 }
 
+/** What Aristotle says of a property it refuted while its run goes on, each text cut. */
+export interface Refutation {
+  /** What the property states, and what shows that it doesn't hold. */
+  readonly states: string;
+  readonly why: string;
+  /** Where in the code it is, as `src/a.c:12`, if Aristotle says. */
+  readonly at: string | null;
+  /** The first files in its project that reproduce it. */
+  readonly paths: ReadonlyArray<string>;
+}
+
 /** One property as it stands while a run goes on. */
 export interface Standing {
   readonly id: string;
   readonly mark: string;
+  readonly name: string;
+  /** Only of a refuted one. */
+  readonly refutation?: Refutation;
   readonly outcome: Property["outcome"];
   /** When it last changed, as an ISO time; null when the CLI doesn't say. */
   readonly updated: string | null;
@@ -139,6 +153,8 @@ const WORKING = new Set(["QUEUED", "IN_PROGRESS"]);
 const CALL_MS = 15 * 60_000;
 // A look at how far a run is: the run goes on without one that takes longer.
 const LOOK_MS = 60_000;
+// A look at what a run has cost, which a proof's questions wait behind.
+const COST_MS = 20_000;
 // A look at whether a project has a proof's files, which come one request each.
 const HOLDS_MS = 5 * 60_000;
 const OUTPUT_MAX = 16 * 1024 * 1024;
@@ -188,11 +204,12 @@ const exec = (
   args: ReadonlyArray<string>,
   ms: number,
   signal?: AbortSignal,
+  command = config.cli,
 ) =>
   new Promise<Exit>((resolve, reject) => {
     let hard: ReturnType<typeof setTimeout> | undefined;
     const child = NodeChildProcess.execFile(
-      config.cli,
+      command,
       args,
       {
         env: {
@@ -685,22 +702,104 @@ export const propertiesOf = (config: AristotleConfig, project: string) =>
     async (signal) => (await declarationsOf(config, project, CALL_MS, signal))?.map(marked) ?? null,
   );
 
+// The most of each of a refutation's texts, so that one fits two points of a step.
+const REFUTED_MAX = { name: 160, states: 800, why: 1500, path: 200, paths: 5 } as const;
+const refutationOf = (declaration: unknown): Refutation => {
+  const file = text(field(declaration, "source_file"));
+  const line = field(declaration, "source_line");
+  const paths = field(declaration, "artifact_paths");
+  const said = (words: string, max: number) => cut(scrub(words), max);
+  return {
+    states: said(text(field(declaration, "description")), REFUTED_MAX.states),
+    why: said(text(field(declaration, "evidence_message")), REFUTED_MAX.why),
+    at:
+      file === ""
+        ? null
+        : said(`${file}${typeof line === "number" ? `:${line}` : ""}`, REFUTED_MAX.path),
+    paths: (Array.isArray(paths) ? paths : [])
+      .filter((path): path is string => typeof path === "string" && path !== "")
+      .slice(0, REFUTED_MAX.paths)
+      .map((path) => said(path, REFUTED_MAX.path)),
+  };
+};
+
 /** How the project's properties stand while a run goes on; null when Aristotle doesn't answer. */
 export const standing = (config: AristotleConfig, project: string) =>
   attempt(async (signal): Promise<ReadonlyArray<Standing> | null> => {
     const listed = await declarationsOf(config, project, LOOK_MS, signal);
     return (
       listed
-        ?.filter((each) => field(each, "status") !== REMOVED)
+        ?.filter(
+          (each) =>
+            field(each, "status") !== REMOVED && field(each, "declaration_type") !== DEFINITION,
+        )
         .map((each) => {
           const updated = Date.parse(text(field(each, "last_updated")));
+          const outcome = STATUSES[Number(field(each, "status"))] ?? "unknown";
           return {
             ...marked(each),
-            outcome: STATUSES[Number(field(each, "status"))] ?? "unknown",
+            name: cut(scrub(text(field(each, "name"))), REFUTED_MAX.name),
+            ...(outcome === "refuted" ? { refutation: refutationOf(each) } : {}),
+            outcome,
             updated: Number.isFinite(updated) ? new Date(updated).toISOString() : null,
           };
         }) ?? null
     );
+  }).pipe(Effect.orElseSucceed(() => null));
+
+/**
+ * What a run has cost so far, in small credits, 10,000 to one the site shows: its own, or where that
+ * can't be told from the other runs' there, the whole project's.
+ */
+export interface Cost {
+  readonly credits: number;
+  readonly of: "run" | "project";
+}
+
+// No command of the CLI gives the cost, so this asks with the CLI's own client, which signs in as
+// the CLI does. The path isn't documented: an update can take it away, and the cost is then unknown.
+const COST = `
+import asyncio, sys
+from urllib.parse import quote
+from aristotlelib.api_request import AristotleRequestClient
+
+async def main():
+    async with AristotleRequestClient() as client:
+        runs = await client.get(f"/billing/usage/projects/{quote(sys.argv[1], safe='')}/runs")
+        print(runs.text)
+
+asyncio.run(main())
+`;
+
+/**
+ * What `task` has cost so far, or its project where it isn't `alone` there; null when that can't be
+ * read, never 0. It runs the Python the CLI is installed with, which is beside it.
+ */
+export const costSoFar = (
+  config: AristotleConfig,
+  project: string,
+  task: string | null,
+  alone: boolean,
+) =>
+  attempt(async (signal): Promise<Cost | null> => {
+    const python = NodePath.join(NodePath.dirname(await NodeFSP.realpath(config.cli)), "python");
+    const exit = await exec(config, ["-I", "-c", COST, project], COST_MS, signal, python);
+    const runs = field(json(exit), "runs");
+    if (exit.code !== 0 || !Array.isArray(runs) || runs.length === 0) return null;
+    const costs = runs.map((run) => {
+      const credits = field(run, "credits");
+      return {
+        id: text(field(run, "run_id")),
+        credits: typeof credits === "number" ? credits : NaN,
+      };
+    });
+    if (!costs.every(({ credits }) => Number.isSafeInteger(credits) && credits >= 0)) return null;
+    const own =
+      costs.find(({ id }) => id !== "" && id === task) ??
+      (alone && costs.length === 1 ? costs[0] : undefined);
+    return own === undefined
+      ? { credits: costs.reduce((sum, { credits }) => sum + credits, 0), of: "project" }
+      : { credits: own.credits, of: "run" };
   }).pipe(Effect.orElseSucceed(() => null));
 
 /** The ids of the properties `events` added or moved. */

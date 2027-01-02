@@ -1,5 +1,5 @@
 // The runs on the demo server, which loads this from its workflows folder and hands it these globals.
-/* global T3, Effect, Schema, dispatcherSteps, experimentBody, loopCards, loginBody */
+/* global T3, Effect, Schema, dispatcherSteps, experimentBody, loopCards, loginBody, proofWords */
 const { workflow, ask, sleep, step, subject, title, wait } = T3;
 
 const Demo = Schema.Struct({
@@ -27,6 +27,36 @@ const ticket = (projectId, key, name, known) =>
 const did = (name, label, value = null) =>
   step(name, { returns: Schema.Json, label }, Effect.succeed(value));
 const forever = (name, label) => wait(name, { returns: Schema.Json, label });
+
+/** How far a made-up proof is at a look, as the loop keeps it. */
+const PROVING = {
+  proved: 2,
+  refuted: 1,
+  unresolved: 0,
+  open: 1,
+  earlier: 0,
+  changed: "2026-03-02T07:05:00.000Z",
+  at: "2026-03-02T07:40:00.000Z",
+  refutations: [
+    {
+      id: "turns",
+      name: "turns_stay_apart",
+      says: {
+        states: "Two turns of the same heap are at least six hours apart.",
+        why: "At 23:30 the next turn is set for 05:30. At midnight the clock starts again from 0, so the heap is turned a second time after 30 minutes.",
+        at: "firmware/compost/turner.c:48",
+        paths: ["checks/turns_stay_apart.c"],
+      },
+    },
+  ],
+  back: [],
+  others: [
+    { name: "lid_shut_before_turn", outcome: "proved" },
+    { name: "motor_stops_when_full", outcome: "proved" },
+    { name: "heat_below_limit", outcome: "in_progress" },
+  ],
+  cost: { credits: 1_480_000, of: "run" },
+};
 
 /** A merge question as the loop asks it, whose third answer sends the version back. */
 const askMerge = (name, ticket, pull) =>
@@ -254,9 +284,23 @@ export const demo = workflow(
         purpose: "proof",
         ticket: "DEMO-32",
         waited: "6 hours",
-        far: "On Mar 2 at 7:40 AM: 7 proved, 1 refuted and 4 still open. The numbers last changed on Mar 2 at 4:05 AM.",
+        far: "On Mar 2 at 7:40 AM: 7 proved, 1 refuted and 4 still open. The numbers last changed on Mar 2 at 4:05 AM. Aristotle's run has cost 412 credits so far.",
         url: "https://example.com/compost",
         timeout: "7 days",
+      });
+    } else if (kind === "proving") {
+      yield* ticket(project, "DEMO-33", "Turn the compost on time");
+      yield* did("build", {
+        title: "The builder is working",
+        outcome: () => "Opened a pull request",
+      });
+      yield* forever("watch", {
+        title: proofWords.waitingTitle(PROVING),
+        task: proofWords.waitingTask(
+          ["firmware/compost/turner.c"],
+          PROVING,
+          "2026-03-02T05:25:00.000Z",
+        ),
       });
     } else if (kind === "advised") {
       yield* ticket(project, "DEMO-24", "Remind me to sow");

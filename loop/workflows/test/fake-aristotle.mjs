@@ -60,6 +60,31 @@ try {
     NodeFS.readFileSync(NodePath.join(folder, "aristotle", "credentials.json"), "utf8"),
   ).api_key;
 } catch {}
+if (args[0] === "python") {
+  // The Python beside the CLI, asked with its own client what a project's runs cost: each time's
+  // answer, the last for every later one too.
+  const [, isolated, run, script, project] = args;
+  (state.costsAsked ??= []).push(project);
+  write(state);
+  const reads = script?.includes("/billing/usage/projects/") && script.includes("client.get(");
+  const cost = state.costs?.[Math.min(state.costsAsked.length, state.costs.length) - 1] ?? "gone";
+  if (isolated !== "-I" || run !== "-c" || !reads || cost === "gone") {
+    process.stderr.write("aristotlelib.api_request.AristotleAPIError: 404 Not Found\n");
+    process.exit(1);
+  }
+  if (typeof cost === "string") process.stdout.write(cost);
+  else {
+    print({
+      runs: Object.entries(cost).map(([id, credits]) => ({
+        run_id: id,
+        credits,
+        credits_display: `${credits} small credits`,
+        pending: { events: 0, oldest_event_at: null },
+      })),
+    });
+  }
+  process.exit(0);
+}
 state.calls.push(args);
 state.envs.push(Object.keys(process.env).toSorted());
 state.authed.push(key === state.key);
@@ -135,7 +160,7 @@ const changedLast = (project) =>
   [project.touched ?? "2026-12-01T00:00:00+00:00", ...project.tasks.map((task) => task.updated)]
     .toSorted()
     .at(-1);
-const STATUS = { proved: 3, refuted: 2, in_progress: 1, unresolved: 6 };
+const STATUS = { proved: 3, refuted: 2, in_progress: 1, unresolved: 6, removed: 4 };
 /**
  * Sets `properties` in the task's project, which holds every run's, as Aristotle's does: by name,
  * a new one getting an id. Each change is an event of the run.
@@ -152,6 +177,7 @@ const setProperties = (s, task, properties) => {
         description: set.states ?? "",
         source_file: set.at ?? null,
         source_line: set.at === undefined ? null : 12,
+        artifact_paths: set.paths ?? [],
         last_updated: now(),
       };
       project.properties.push(held);
@@ -172,6 +198,8 @@ const setProperties = (s, task, properties) => {
       });
     }
     Object.assign(held, {
+      ...(set.at === undefined ? {} : { source_file: set.at, source_line: 12 }),
+      ...(set.paths === undefined ? {} : { artifact_paths: set.paths }),
       outcome: set.outcome,
       status: STATUS[set.outcome] ?? 0,
       evidence: set.outcome === "refuted" ? 1 : null,
@@ -525,6 +553,8 @@ if (command === "show" && !args.includes("--non-interactive")) {
   const task = taskById(state, option("--task"));
   const project = state.projects.find((each) => each.id === task.project);
   task.looks = (task.looks ?? 0) + 1;
+  const moved = task.script.lookProgress?.[task.looks];
+  if (moved !== undefined) setProperties(state, task, moved);
   const unread = task.script.lookExits?.[task.looks];
   if (unread !== undefined) {
     write(state);
@@ -585,7 +615,9 @@ if (command === "properties") {
           ...held,
         },
   );
-  print({ project_id: project.id, declarations, pagination_key: null });
+  // All of it, however long, before the exit cuts it off.
+  const listed = JSON.stringify({ project_id: project.id, declarations, pagination_key: null });
+  await new Promise((resolve) => process.stdout.write(listed, resolve));
   process.exit(0);
 }
 if (command === "show") {

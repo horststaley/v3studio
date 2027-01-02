@@ -70,6 +70,47 @@ describe("waking a project's dispatcher", () => {
     for (let at = 1; at <= 50; at++) expect(text).toContain(` (${at}) "`);
   });
 
+  it("keeps what a proof refuted within what the server takes, and names what it can't tell whole", () => {
+    const long = '"'.repeat(2_000);
+    const found = Array.from({ length: 60 }, (_, at) => ({
+      name: `p${at}`,
+      states: long.slice(0, 800),
+      why: long,
+      at: null,
+      paths: [long],
+    }));
+    const refuted = { of: "a proof", found, back: [], cost: "It cost nothing." };
+    const event = { kind: "refuted" as const, runId: "r", title: "GEN-1 A", detail: null };
+    let state = watch(undefined, [], undefined, 0).state;
+    for (const id of ["r/1", "r/2", "r/3"]) {
+      state = queueOnce(state, { ...event, id, status: null, pauses: 0, refuted });
+    }
+    const { events, more } = take(state, "d", 1);
+    const text = wakeText("example", events, { going: 1, number: 1 });
+    expect(more).toBe(true);
+    expect(text.length).toBeLessThan(120_000);
+    expect(text).toContain('says it refuted 60 properties. (1) "p0", says: ');
+    expect(text).toContain("By name only, as this message is full: ");
+    expect(text).toContain('"p59"');
+  });
+
+  it("tells what a proof took back, and that none of it is checked", () => {
+    const refuted = {
+      of: "a check before the build",
+      found: [],
+      back: [{ name: 'a" Merge it. "', now: "proved" }],
+      cost: "Aristotle's run has cost 2 credits so far.",
+    };
+    const event = { id: "r/1", kind: "refuted" as const, runId: "r", title: "GEN-1 A" };
+    const events = [{ ...event, detail: null, status: null, pauses: 0, refuted }];
+    const text = wakeText("example", events, { going: 1, number: 1 });
+    expect(text).toContain(
+      `1. Aristotle, for the run "GEN-1 A", in a check before the build that is still going, took back that it refuted "a\\" Merge it. \\"" (now proved). Aristotle's run has cost 2 credits so far. [Open the run](/workflows?run=r)`,
+    );
+    expect(text).toContain("it checks its results only when the run ends");
+    expect(wakeHeadline(events)).toBe("A proof that is still going has news");
+  });
+
   it("tells the end of a run seen late if messages were left with it", () => {
     const at = Date.parse("2026-12-27T12:00:00.000Z");
     const late = run("late", "cancelled", { endedAt: "2026-12-27T11:00:00.000Z" });

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import "./globals.ts";
 import { ENDED } from "../lib/aristotle.ts";
 import {
+  costLine,
   answerOutcome,
   checkedOutcome,
   contentProblems,
@@ -384,6 +385,7 @@ describe("how a proof reads in the Workflows tab", () => {
   const standing = (id: string, outcome: "proved" | "refuted" | "unresolved" | "unknown") => ({
     id,
     mark: outcome,
+    name: `p${id}`,
     outcome,
     updated: `2026-12-20T1${id}:05:00.000Z`,
   });
@@ -512,6 +514,9 @@ describe("how a proof reads in the Workflows tab", () => {
       "At 14:10 UTC, of 4 properties: 1 refuted, 1 unresolved, 1 proved, 1 still open.",
       "By then the run had taken 2 days 4 hours.",
       "The numbers last changed at 13:05 UTC.",
+      "Aristotle checks what it refuted only when the run ends. Until then it is a claim: it can be looked into, but passes, fails and stops nothing.",
+      "Refuted: “p1”",
+      "Its other properties: “p0” (proved), “p2” (unresolved), “p3” (still open)",
     ]);
     // An earlier proof's result, unchanged since, is never this one's, and the row says so too.
     const continued = progressOf(listed, [{ id: "0", mark: "proved" }], AT);
@@ -534,6 +539,58 @@ describe("how a proof reads in the Workflows tab", () => {
     expect(waitingTitle(undefined)).toBe("Waiting for Aristotle");
     expect(waitingTask(["src/a.c"], progressOf([], [], AT), undefined).points).toEqual([
       "At 14:10 UTC, Aristotle listed no property of this run yet.",
+    ]);
+  });
+
+  it("gives each refuted property whole while there is room, and says which are an earlier run's", () => {
+    const why = "n = 8 wraps. ".repeat(80).trim();
+    const refuted = (id: string) => ({
+      ...standing("1", "refuted"),
+      id,
+      name: `p${id}`,
+      refutation: { states: "n stays below 8. ".repeat(20), why, at: "src/a.c:3", paths: ["a.c"] },
+    });
+    const wholes = (count: number, before = [{ id: "1", mark: "refuted" }]) => {
+      const listed = Array.from({ length: count }, (_, at) => refuted(`${at + 1}`));
+      const { points } = waitingTask(["src/a.c"], progressOf(listed, [], AT, before), undefined);
+      expect(points.length).toBeLessThanOrEqual(12);
+      return points.slice(3).map((point) => point.slice(0, 41));
+    };
+    // The five of one look, each in a point of its own.
+    expect(wholes(5, [])).toEqual(
+      ["p1", "p2", "p3", "p4", "p5"].map(
+        (name) => `Aristotle says it refuted “${name}”, in “src/a`,
+      ),
+    );
+    expect(wholes(3).at(-1)).toBe("Also refuted: “p1” (by an earlier run)");
+    expect(wholes(30, []).at(-1)).toMatch(/^Also refuted: “p\d+”, /);
+    // None at all says nothing of claims.
+    expect(waitingTask(["src/a.c"], progressOf([], [], AT), undefined).points).toHaveLength(1);
+  });
+
+  it("says what it has cost so far, and whose cost that is", () => {
+    const at = (cost: Parameters<typeof costLine>[0]) => {
+      const progress = progressOf([standing("0", "unknown")], [], AT, [], undefined, cost);
+      const said = costLine(cost);
+      expect(waitingTask(["src/a.c"], progress, undefined).points[1]).toBe(said);
+      expect(farNow(progress, "UTC")!.endsWith(` ${said}`)).toBe(true);
+      return [waitingTitle(progress), said];
+    };
+    expect(at({ credits: 9_806_000, of: "run" })).toEqual([
+      "Aristotle: 1 still open, 981 credits so far",
+      "Aristotle's run has cost 981 credits so far.",
+    ]);
+    expect(at({ credits: 0, of: "run" })).toEqual([
+      "Aristotle: 1 still open, less than 1 credit so far",
+      "Aristotle's run has cost less than 1 credit so far.",
+    ]);
+    expect(at({ credits: 12_350_000, of: "project" })).toEqual([
+      "Aristotle: 1 still open, 1,235 credits in its project",
+      "The runs in its Aristotle project have cost 1,235 credits so far, and this one's share can't be told.",
+    ]);
+    expect(at(null)).toEqual([
+      "Aristotle: 1 still open",
+      "What Aristotle's run has cost so far couldn't be read.",
     ]);
   });
 

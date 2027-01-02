@@ -141,7 +141,11 @@ describe("a dispatcher's look at its project's proofs", () => {
       ([going, out, budget, done]) => ({
         "project-1": {
           "run-1": {
-            spec: record({ purpose: "spec", on: going! }),
+            spec: record({
+              purpose: "spec",
+              on: going!,
+              cost: { credits: 9_810_000, of: "run", at: "2026-12-20T10:30:00.000Z" },
+            }),
             "proof/1": record({ on: out!, at: "2026-12-20T09:00:00.000Z" }),
             "proof/2": record({ on: budget!, at: "2026-12-20T08:00:00.000Z" }),
             "proof/3": record({ on: done!, at: "2026-12-20T07:00:00.000Z" }),
@@ -198,6 +202,11 @@ describe("a dispatcher's look at its project's proofs", () => {
       sent: "2026-12-20T10:00:00.000Z",
       updated: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
     });
+    // What it had cost when its run last read that; nothing of one whose cost was never read.
+    expect(proofs.map(({ cost }) => cost)).toEqual([
+      "As of 2026-12-20T10:30:00.000Z: Aristotle's run has cost 981 credits so far.",
+      ...Array.from({ length: 5 }, () => undefined),
+    ]);
     expect(proofs[4]).not.toHaveProperty("sent");
     // In brief: the properties are for a look at one run.
     expect(proofs[3]).not.toHaveProperty("properties");

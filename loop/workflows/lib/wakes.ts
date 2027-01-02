@@ -88,6 +88,7 @@ export const WakeEvent = Schema.Struct({
     "again",
     "reviewed",
     "night",
+    "refuted",
     "message",
   ]),
   runId: Schema.NullOr(Schema.String),
@@ -143,6 +144,26 @@ export const WakeEvent = Schema.Struct({
           near: Schema.Literals(["function", "file"]),
         }),
       ),
+    }),
+  ),
+  /** For `refuted`: what Aristotle refuted, and took back, in a proof of the run that goes on. */
+  refuted: Schema.optional(
+    Schema.Struct({
+      /** What the proof is of, in the loop's own words. */
+      of: Schema.String,
+      found: Schema.Array(
+        Schema.Struct({
+          name: Schema.String,
+          states: Schema.String,
+          why: Schema.String,
+          at: Schema.NullOr(Schema.String),
+          paths: Schema.Array(Schema.String),
+        }),
+      ),
+      /** `now` is how it stands, in the loop's own words. */
+      back: Schema.Array(Schema.Struct({ name: Schema.String, now: Schema.String })),
+      /** What it has cost so far, in the loop's own words. */
+      cost: Schema.String,
     }),
   ),
 });
@@ -557,16 +578,15 @@ const QUOTED_AT_MOST = 300;
  * characters and lone surrogates go too, as `JSON.stringify` would write each as six: escaped, a
  * quote is then at most twice its length, which `BATCH_MOST` counts on.
  */
-export const quote = (text: string) => {
+const quoteUpTo = (most: number, text: string) => {
   const line = text
     .toWellFormed()
     .replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
-  return JSON.stringify(
-    line.length > QUOTED_AT_MOST ? `${line.slice(0, QUOTED_AT_MOST - 1).toWellFormed()}…` : line,
-  );
+  return JSON.stringify(line.length > most ? `${line.slice(0, most - 1).toWellFormed()}…` : line);
 };
+export const quote = (text: string) => quoteUpTo(QUOTED_AT_MOST, text);
 
 /** Text longer than this, as quoted, is cut: a message past the server's limit never goes. */
 const WORDS_MOST = 50_000;
@@ -654,6 +674,40 @@ const nightly = ({ faults, all, first, unsure }: NonNullable<WakeEvent["night"]>
 const NIGHTLY =
   "What to do about what a nightly review refuted: until a night passes, each one reviews the same code again and words what it finds anew, so first look at the project's open tickets and your own open proposals: where one covers a fault, or it is one found before in other words, propose nothing for it. Then read the code, and judge by it whether each is real; the run's steps say more of the first few. Several often have one cause: propose one ticket for each cause that is real, not one for each property. The card only the owner sees, but a ticket and its pull request may be public: in the ticket say what is wrong and where, and that it is a fault Aristotle's nightly review found, but not how to set it off, and put there no link to Aristotle, no id of its projects and no account's name. Once its run is going, send its builder how to set the fault off as a message, which stays here.";
 
+/** The most of one text of a refuted property, which the look at it has cut already. */
+const REFUTED_MOST = 2_000;
+const refuting = ({ of, found, back, cost }: NonNullable<WakeEvent["refuted"]>) => {
+  // Whole while they fit, then by name: one event over the server's limit would never go.
+  let room = WORDS_MOST;
+  const fits = (text: string) => (room -= text.length) >= 0;
+  const whole = found
+    .map(
+      ({ name, states, why, at, paths }, index) =>
+        ` (${index + 1}) ${quote(name)}${at === null ? "" : `, at ${quote(at)}`}${states === "" ? "" : `, says: ${quoteUpTo(REFUTED_MOST, states)}`}.${why === "" ? "" : ` Its counterexample: ${quoteUpTo(REFUTED_MOST, why)}.`}${paths.length === 0 ? "" : ` The files in its Aristotle project that reproduce it: ${paths.map((path) => quote(path)).join(", ")}.`}`,
+    )
+    .filter(fits);
+  room = WORDS_MOST / 5;
+  const names = found.slice(whole.length).map(({ name }) => quote(name));
+  const named = names.filter(fits);
+  const left = names.length - named.length;
+  const gone = back.map(({ name, now }) => `${quote(name)} (now ${now})`);
+  const told = gone.filter(fits);
+  const more = (number: number) => (number === 0 ? "" : ` and ${number} more`);
+  return [
+    `, in ${of} that is still going,`,
+    found.length === 0
+      ? ""
+      : ` says it refuted ${found.length === 1 ? "a property" : `${found.length} properties`}.${whole.join("")}${names.length === 0 ? "" : ` By name only, as this message is full: ${named.join(", ")}${more(left)}.`}`,
+    back.length === 0
+      ? ""
+      : `${found.length === 0 ? "" : " It also"} took back that it refuted ${told.join(", ")}${more(gone.length - told.length)}.`,
+    ` ${cost}`,
+  ].join("");
+};
+/** What the dispatcher does about it: once in a message. */
+const REFUTING =
+  "What Aristotle refuted in a proof that is still going is its claim alone: it checks its results only when the run ends. Until then it passes, fails and stops nothing, and the run takes the checked result itself. You may look into a counterexample at once. Keep what it says out of every ticket, pull request, commit and comment, which may be public: it is for you and the owner. `proofs` in `t3_workflow`, with the run's id, gives how every property stands.";
+
 const WROTE: Record<Waiting["from"]["kind"], string> = {
   thread: "The agent of another thread",
   schedule: "A scheduled task",
@@ -692,6 +746,10 @@ const line = (event: WakeEvent) => {
       return event.night === undefined
         ? ""
         : `The nightly review ${quote(event.title)}${nightly(event.night)}${link}`;
+    case "refuted":
+      return event.refuted === undefined
+        ? ""
+        : `Aristotle, for the run ${quote(event.title)}${refuting(event.refuted)}${link}`;
     case "message":
       return event.message === undefined ? "" : wrote(event.message);
     case "report":
@@ -709,6 +767,7 @@ const COUNTED: Record<WakeEvent["kind"], (count: number) => string> = {
     `${count} ${count === 1 ? "review isn't settling" : "reviews aren't settling"}`,
   reviewed: (count) => `${count} ${count === 1 ? "review" : "reviews"} came in`,
   night: () => "Aristotle's nightly review found something",
+  refuted: () => "a proof that is still going has news",
   answered: (count) => `you answered ${count} ${count === 1 ? "question" : "questions"}`,
   edited: (count) =>
     `${count} ${count === 1 ? "ticket was" : "tickets were"} edited without your Yes`,
@@ -749,6 +808,7 @@ export const wakeText = (
     ...events.map((event, index) => `${index + 1}. ${line(event)}`),
     "",
     ...(events.some(({ kind }) => kind === "night") ? [NIGHTLY, ""] : []),
+    ...(events.some(({ kind }) => kind === "refuted") ? [REFUTING, ""] : []),
     `Runs going: ${now.going} of ${now.number}.`,
     "",
     WHEN_TO_WRITE,

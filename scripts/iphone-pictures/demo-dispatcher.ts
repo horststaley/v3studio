@@ -156,7 +156,7 @@ export const startWork = Effect.fn("startWork")(function* (
     ([minutes, text]) => start("demo-wake-up", { minutes, text }, `wake-up-${minutes}`),
     { concurrency: 4 },
   );
-  for (const kind of ["build", "review"]) {
+  for (const kind of ["proving", "build", "review"]) {
     yield* start("demo-ticket", { kind, project: garden }, kind);
   }
 });

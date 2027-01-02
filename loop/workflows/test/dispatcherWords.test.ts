@@ -42,6 +42,13 @@ describe("a dispatcher's run, in words", () => {
     expect(why("night", { night: { all: 1, first: 1, unsure: false, faults: [fault] } })).toBe(
       "Aristotle's nightly review found something",
     );
+    const claim = { name: "a", states: "", why: "", at: null, paths: [] };
+    const refuted = { of: "a proof", found: [claim], back: [], cost: "" };
+    expect(why("refuted", { refuted })).toBe("Aristotle refuted something in GEN-249");
+    const back = [{ name: "a", now: "proved" }];
+    expect(why("refuted", { refuted: { ...refuted, found: [], back } })).toBe(
+      "Aristotle took back what it refuted in GEN-249",
+    );
     expect(why("edited")).toBe("GEN-249 was edited without your Yes");
     expect(why("again")).toBe("GEN-249 is reviewed once more: you changed its ticket");
     expect(why("unsettled", { detail: "Go on?" })).toBe("GEN-249's review isn't settling");

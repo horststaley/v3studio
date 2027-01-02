@@ -274,10 +274,26 @@ maintainer could get wrong:
   that paused or asked gets no new "Wait for a proof" for it, as the owner gave it none. However long
   Aristotle can't be read, the card stays. An answer that comes first counts, and the time the card
   was open doesn't count against the wait. The card says how far the proof was at the last look: how
-  many properties were proved, refuted and still open, when that last changed, and that such numbers
-  can stand still for hours and then jump. Its times have their day, as its text stays as it was asked,
-  and are in the project's "Time zone". Where that is the server's own, as when none is picked, or the
-  run began before runs kept it, they name it.
+  many properties were proved, refuted and still open, when that last changed, what it has cost so
+  far, and that such numbers can stand still for hours and then jump. Its times have their day, as its
+  text stays as it was asked, and are in the project's "Time zone". Where that is the server's own, as
+  when none is picked, or the run began before runs kept it, they name it.
+- Each look at a proof under way also says what it refuted so far, from the same
+  `aristotle properties` call that gives the numbers (`standing` in `lib/aristotle.ts`), and what the
+  run has cost. Each refuted property has its name, statement, counterexample, place in the code and
+  the files that reproduce it, each cut to a set length, on the watch's page for as many as fit there;
+  the other properties have their names and how they stand. It is Aristotle's claim: nothing passes,
+  fails or stops on it before the run ends and its result is checked. The project's dispatcher is told
+  once of each, those of one look in one message, and once of each that Aristotle takes back
+  (`tellRefuted` in `lib/proving.ts`); a change of the numbers alone is told to nobody. The proof's record keeps what
+  was told, with a message that isn't queued yet, so a restart neither repeats nor loses one. What an
+  earlier run refuted in the same project, and this one hasn't changed, is marked so and never told
+  as new. Like all a running proof says, none of this goes to GitHub, the ticket or an agent's brief.
+- No command of Aristotle's CLI says what a run costs. `costSoFar` in `lib/aristotle.ts` asks the page
+  Aristotle's own site uses, with the CLI's own client and login, run by the Python beside the
+  installed CLI, so the loop never reads the key. The path isn't documented. When it can't be read, the
+  page and the card say so, and the proof goes on. In a project several runs share, a cost that can't
+  be told apart is given as the project's.
 - When the wait runs out just as a question was handled, the run looks once more before it asks the
   owner whether to wait on: once a wait, so a proof that keeps asking still reaches them. How many
   questions got no answer is said on the merge question and in the pull request's comment.
@@ -674,9 +690,9 @@ in it, to move there unless the file is there already.
 Its `proofs` in `t3_workflow` reads how the project's proofs on Aristotle stand: going, paused and why,
 ended, never started, or not known and why; and whether credits are left. Without a `runId` it gives
 the latest in brief, with how many properties came out how; with one, that run's alone, each property
-with its words, result and reason, and the open questions. Where known, it gives when each was sent and
-when Aristotle last changed it. While one is going, it says that counts standing still don't by
-themselves mean it is stuck. Each ticket's run keeps where its proofs went (`lib/proofRecords.ts`),
+with its words, result and reason, and the open questions. Where known, it gives when each was sent,
+when Aristotle last changed it and what it had cost when its run last read that. While one is going, it
+says that counts standing still don't by themselves mean it is stuck. Each ticket's run keeps where its proofs went (`lib/proofRecords.ts`),
 under its V3 Studio project, and keeps that once it ended. The server starts a `loop-dispatcher-proofs`
 run for the calling thread's project, which reads those records and asks Aristotle with the loop's
 login, on the server. So the key reaches no box, the dispatcher names no project, and nothing there is
@@ -907,6 +923,10 @@ pushed over meanwhile is reviewed again and never told. The run doesn't signal t
 watcher's next look does, within a minute, so a question the run asks before that look comes in the
 same message; one asked later, as after a proof, wakes it again. So the dispatcher needs no wake-up
 of its own to look.
+
+What Aristotle refutes, or takes back, in a proof that is still going wakes the dispatcher at the
+look that finds it ("Proving with Aristotle", above). The message quotes Aristotle's words as
+information and says that they are unchecked, and private to the dispatcher and you.
 
 That a question is open is no news to a dispatcher that has already put its advice under it. Just
 before each try to send a message (`wake/<n>/<k>/news`) the run leaves out the questions advised on
@@ -1338,7 +1358,8 @@ The proof tests run a fake of Aristotle's CLI that behaves as its reference desc
 real one, so none is billed. `test/namedProofs.test.ts` has the named projects and the runs a ticket asks
 for: a second ticket that goes on in the project, a file that differs there sent again or named,
 two tickets taking turns, a restart that sends nothing twice, a check before the build, and a pull request
-with only documents. `test/dispatcherProofs.test.ts` has what a dispatcher reads of them, and
+with only documents. `test/dispatcherProofs.test.ts` has what a dispatcher reads of them,
+`test/refutedProofs.test.ts` what a running one has refuted and cost, and
 `test/nights.test.ts` the nightly reviews: the scripts of the docs' workflow file with stand-ins for `gh` and
 `docker`, and what V3 Studio reads of a night from a fake GitHub and the fake CLI.
 

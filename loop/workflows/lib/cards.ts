@@ -701,7 +701,7 @@ export const proofLate = (
       data: {
         ticket: asked.ticket,
         body: [
-          asked.far ?? "How far it is couldn't be read.",
+          asked.far ?? "How far it is and what it has cost so far couldn't be read.",
           "",
           "The numbers can stand still for hours and then jump.",
           "",

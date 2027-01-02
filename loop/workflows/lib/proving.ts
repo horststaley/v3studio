@@ -23,7 +23,7 @@ import * as github from "./github.ts";
 import * as keys from "./keys.ts";
 import * as proof from "./proof.ts";
 import { recordsOf } from "./proofRecords.ts";
-import { type Project, PROOF_WATCH, span } from "./projects.ts";
+import { type Loop, type Project, PROOF_WATCH, span } from "./projects.ts";
 import {
   type Asked,
   CommitId,
@@ -43,6 +43,8 @@ import {
   Pull,
   SpecResults,
 } from "./schemas.ts";
+import { dispatcherOn, queue, wake } from "./tellDispatcher.ts";
+import type { WakeEvent } from "./wakes.ts";
 import { ARISTOTLE, kept, saved } from "./words.ts";
 
 const { step, agent, sleep, store, within } = T3;
@@ -195,6 +197,9 @@ interface Proving {
   readonly watch: string;
   readonly watchBefore: string;
   readonly runId: string;
+  readonly loop: Loop;
+  /** The name of the project's entry, which its dispatcher goes by. */
+  readonly entry: string;
   /** The Aristotle project of each code folder the settings name one for. */
   readonly folders: ReadonlyArray<proof.FolderProject>;
   /** The proof of the finished pull request the ticket asks for, in place of the builder's offer. */
@@ -479,12 +484,6 @@ const note = Effect.fn("note")(function* (
     };
   });
 });
-
-/** What may `note` on its way to an `A`. */
-type Noting<A> =
-  ReturnType<typeof note> extends Effect.Effect<infer _, infer E, infer R>
-    ? Effect.Effect<A, E, R>
-    : never;
 
 /**
  * Notes what a send, or a look for it, came to. One Aristotle doesn't show yet stays as sent until
@@ -1006,17 +1005,128 @@ const begun = Effect.fn("begun")(function* <E, R>(
  */
 type SeenPaused = "never" | "before" | "last";
 
+/** Changes what the run keeps of the job's proof, once it keeps one; `undefined` leaves it. */
+const amend = (
+  ctx: Proving,
+  job: Job,
+  change: (record: ProofRecord) => Partial<ProofRecord> | undefined,
+) =>
+  recordsOf(ctx.p.project, ctx.runId).update((all) => {
+    const records = Option.getOrElse(all, (): Readonly<Record<string, ProofRecord>> => ({}));
+    const record = records[job.at];
+    const changed = record && change(record);
+    return record === undefined || changed === undefined
+      ? records
+      : { ...records, [job.at]: { ...record, ...changed } };
+  });
+
+/** What a job is called where its dispatcher reads of it. */
+const OF: Readonly<Record<proof.Purpose, string>> = {
+  proof: "a proof",
+  spec: "a check before the build",
+};
+
+/**
+ * Tells the project's dispatcher, in one message, what `listed` has refuted or taken back since it was
+ * told last. The message is kept before it is queued, and what comes next waits until it is, so a
+ * step run again, or a dispatcher not there yet, neither loses nor repeats any of it.
+ */
+const tellRefuted = Effect.fn("tellRefuted")(function* (
+  ctx: Proving,
+  job: Job,
+  listed: ReadonlyArray<aristotle.Standing>,
+  before: aristotle.Before | undefined,
+  cost: aristotle.Cost | null,
+) {
+  const { project } = ctx.p;
+  if (!(yield* dispatcherOn(ctx.loop, ctx.entry, project))) return;
+  const send = Effect.fn("tellRefuted.send")(function* (event: WakeEvent) {
+    const { waits, told } = yield* queue(ctx.entry, project, event);
+    if (waits) yield* wake(ctx.entry, project, event.id);
+    if (told) {
+      yield* amend(ctx, job, ({ told: kept }) => {
+        if (kept === undefined) return undefined;
+        const { next: _, ...rest } = kept;
+        return { told: rest };
+      });
+    }
+    return told;
+  });
+  const kept = Option.getOrUndefined(yield* recordsOf(project, ctx.runId).get)?.[job.at];
+  const waiting = kept?.told?.next;
+  if (waiting !== undefined && !(yield* send(waiting))) return;
+  let next: WakeEvent | undefined;
+  yield* amend(ctx, job, ({ told = { times: 0, refuted: [] } }) => {
+    const news = proof.refutedNews(told.refuted, listed, before?.properties ?? []);
+    if (news === undefined) return undefined;
+    const times = told.times + 1;
+    const { displayKey, title } = ctx.ticket();
+    next = {
+      id: `${ctx.runId}/refuted/${job.at}/${times}`,
+      kind: "refuted",
+      runId: ctx.runId,
+      title: `${displayKey} ${title}`,
+      detail: null,
+      status: null,
+      pauses: 0,
+      refuted: {
+        of: OF[job.purpose],
+        found: news.found.map(({ id: _, ...found }) => found),
+        back: news.back.map(({ name, now }) => ({ name, now: proof.standingWord(now) })),
+        cost: proof.costLine(cost),
+      },
+    };
+    return { told: { times, refuted: news.told, next } };
+  });
+  if (next !== undefined) yield* send(next);
+});
+
+/**
+ * How a run under way stands and what it has cost, only reading, which its dispatcher is told of where
+ * something is refuted; undefined when Aristotle doesn't answer.
+ */
+const lookAt = Effect.fn("lookAt")(function* (
+  ctx: Proving,
+  job: Job,
+  sent: Sent,
+  before: aristotle.Before | undefined,
+) {
+  const [listed, cost] = yield* Effect.all(
+    [
+      aristotle.standing(ctx.config, sent.project),
+      aristotle.costSoFar(ctx.config, sent.project, sent.task, before === undefined),
+    ],
+    { concurrency: 2 },
+  );
+  if (cost !== null) {
+    const at = yield* nowIso;
+    yield* amend(ctx, job, () => ({ cost: { ...cost, at } }));
+  }
+  if (listed === null) return undefined;
+  yield* tellRefuted(ctx, job, listed, before, cost);
+  return { listed, cost };
+});
+
+/** What may `note`, and `lookAt` the proof, on its way to an `A`. */
+type Looking<A> =
+  ReturnType<typeof lookAt> extends Effect.Effect<infer _, infer E, infer R>
+    ? Effect.Effect<A, E, R>
+    : never;
+
 /**
  * One watch, and how long it took, so the run counts its wait from what it journaled. Unless the
  * run ended, it then reads how far the proof is, which starts and bills nothing on Aristotle.
  */
 const timed = Effect.fn("timed")(function* (
   ctx: Proving,
+  job: Job,
   sent: Sent,
   reported: ReadonlyArray<{ readonly id: string; readonly mark: string }>,
   before: aristotle.Before | undefined,
   ms: number,
   paused: SeenPaused,
+  /** How far it was at the look before. */
+  last: ProofProgress | undefined,
 ) {
   yield* onPage(sent.url);
   const look = (sure: boolean) =>
@@ -1042,17 +1152,25 @@ const timed = Effect.fn("timed")(function* (
   if (read.state === "ended") return read;
   if (read.state === "paused") {
     yield* onPage(read.result.url);
+    yield* lookAt(ctx, job, sent, before);
     const credits = read.why === "budget" ? null : yield* aristotle.creditsLeft(ctx.config);
     return { ...read, credits };
   }
   if (read.state === "running" && read.url !== sent.url) yield* onPage(read.url);
-  const listed = yield* aristotle.standing(ctx.config, sent.project);
+  const now = yield* lookAt(ctx, job, sent, before);
   const going = read.state === "asked" ? { ...read, looks: "once" as const } : read;
-  return listed === null
+  return now === undefined
     ? going
     : {
         ...going,
-        progress: proof.progressOf(listed, reported, yield* nowIso, before?.properties),
+        progress: proof.progressOf(
+          now.listed,
+          reported,
+          yield* nowIso,
+          before?.properties,
+          last,
+          now.cost,
+        ),
       };
 });
 
@@ -1144,7 +1262,7 @@ const askLate = Effect.fn("askLate")(function* <E, R>(
   ctx: Proving,
   name: string,
   ask: Effect.Effect<boolean | undefined, E, R>,
-  look: Noting<"ended" | "paused" | "asked" | "over" | null>,
+  look: Looking<"ended" | "paused" | "asked" | "over" | null>,
   purpose: proof.Purpose,
   /** What the run's page says where no one answered, which the card's own row can't tell. */
   unanswered: string,
@@ -1734,7 +1852,7 @@ const runs = Effect.fn("runs")(function* (
         }
         // At every watch, for a proof that started before its run kept this.
         yield* note(ctx, job, offer, { state: "started", on: onOf(sent, before) });
-        return yield* timed(ctx, sent, reported, before, most(watchMs), paused);
+        return yield* timed(ctx, job, sent, reported, before, most(watchMs), paused, progress);
       }),
     );
     if (watched.state === "overtaken") return { kind: "lost", why: OVERTAKEN } satisfies Came;
@@ -2034,10 +2152,11 @@ const runs = Effect.fn("runs")(function* (
         ),
         // Noted here too, for a run that waited here before runs kept this. Only while the card is
         // open, as a run past it goes through this again after an update.
-        Effect.andThen(
-          note(ctx, job, offer, { state: "started", on: onOf(sent, before) }),
-          aristotle.newsOf(ctx.config, sent.project, sent.task, before, [...handled]),
-        ),
+        Effect.gen(function* () {
+          yield* note(ctx, job, offer, { state: "started", on: onOf(sent, before) });
+          yield* lookAt(ctx, job, sent, before);
+          return yield* aristotle.newsOf(ctx.config, sent.project, sent.task, before, [...handled]);
+        }),
         purpose,
         cards.WENT_ON.late(purpose),
         inProof,

@@ -613,6 +613,8 @@ export const ticket = workflow(
     const asksProof = proving.askedFor(dispatch.value.proof);
     const proofs = proving.proofsOf(p, {
       runId: run.id,
+      loop,
+      entry: name,
       asked: asksProof,
       ticket: () => ticketText,
       branch,

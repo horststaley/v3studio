@@ -83,6 +83,35 @@ describe("Aristotle's CLI, as the client reads it", () => {
     }),
   );
 
+  it.live.each([
+    ["the site has no such page", undefined, null],
+    ["it lists no run yet", {}, null],
+    ["it gives no number", { "t-1": null }, null],
+    ["it gives one below nothing", { "t-1": -1 }, null],
+    ["another run there has no number", { "t-1": 20_000, other: null }, null],
+    ["it answers something else", "<html>Sign in</html>", null],
+    ["it has the run's own", { other: 50_000, "t-1": 0 }, { credits: 0, of: "run" }],
+    ["one run alone is there, by another id", { one: 20_000 }, { credits: 20_000, of: "run" }],
+    [
+      "several are, by other ids",
+      { one: 12_340_000, two: 10_000 },
+      { credits: 12_350_000, of: "project" },
+    ],
+  ] as const)("reads what a run has cost when %s", ([, cost, read]) =>
+    Effect.gen(function* () {
+      const costs = cost === undefined ? {} : { costs: [cost] };
+      const run = yield* started([{ ...proved, hold: true }], costs);
+      const { config, project, task } = run;
+      expect(yield* aristotle.costSoFar(config, project, task, true)).toEqual(read);
+      // In a project that had runs before, one alone by another id may be one of those.
+      if (cost !== undefined && typeof cost !== "string" && "one" in cost) {
+        expect((yield* aristotle.costSoFar(config, project, task, false))?.of).toBe("project");
+      }
+      // Of this project alone, and by no call of the CLI that could start anything.
+      expect(new Set(run.read()?.costsAsked)).toEqual(new Set([project]));
+    }),
+  );
+
   const HALF = { name: "q", outcome: "in_progress" };
   const asks = (of: object) => ({ questions: [{ id: "q-1", content: "Why?", ...of }] });
   const stopped = (of: object) => ({ endsAsking: 0, ...asks(of) });
