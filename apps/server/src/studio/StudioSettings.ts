@@ -74,7 +74,7 @@ import {
 
 /** As many rows as a client is given: a chat's older ones still show what its agent said. */
 const CHANGES_SHOWN = 300;
-/** How much of a brief or another long text the chat is given. */
+/** How much of each brief or other long text comes with a project; one asked for alone comes whole. */
 const TEXT_SHOWN = 2_000;
 /** Who made a change, in the project's history. */
 const STUDIO = { label: "Studio chat", studio: true } as const;
@@ -136,8 +136,11 @@ export class StudioSettings extends Context.Service<
   {
     /** Every app setting by its page, those each device keeps, other pages, and the projects. */
     readonly app: Effect.Effect<Schema.Json, StudioError>;
-    /** A project's workflow settings as they are now. */
-    readonly project: (project: string) => Effect.Effect<Schema.Json, StudioError>;
+    /** A project's workflow settings as they are now, or the one named `setting`, a long text whole. */
+    readonly project: (
+      project: string,
+      setting?: string,
+    ) => Effect.Effect<Schema.Json, StudioError>;
     /** What changed: the projects' histories, or one's, and what the Studio chat changed. */
     readonly history: (project?: string) => Effect.Effect<Schema.Json, StudioError>;
     /** The accounts that are on, with their models and each one's options. */
@@ -482,9 +485,7 @@ const make = Effect.gen(function* () {
     value: unknown,
   ) =>
     field.kind === "long-text" && typeof value === "string"
-      ? value.length > TEXT_SHOWN
-        ? `${value.slice(0, TEXT_SHOWN)}…`
-        : value || "None"
+      ? value || "None"
       : (names.value(field, value) ?? fieldWords(known, field, value));
 
   const undo = Effect.fn("StudioSettings.undo")(
@@ -631,9 +632,14 @@ const make = Effect.gen(function* () {
         layoutGuide: `${SIDEBAR_ROW_LAYOUT_FORM}\n\`{}\` is the standard layout.`,
       };
     }),
-    project: Effect.fn("StudioSettings.project")(function* (project) {
+    project: Effect.fn("StudioSettings.project")(function* (project, setting) {
       const group = yield* loop;
       const entry = yield* entryIn(group, project);
+      const isAsked = ({ key }: WorkflowSettingsField) => setting === undefined || key === setting;
+      const all = [...group.declaration.fields, ...group.declaration.shared];
+      if (setting !== undefined && !all.some(isAsked)) {
+        return yield* fail(`A project has no setting "${setting}". Read the project first.`);
+      }
       const names = yield* namesIn(group);
       const called = names.entry(project);
       const known = yield* providers;
@@ -641,15 +647,24 @@ const make = Effect.gen(function* () {
         fields: ReadonlyArray<WorkflowSettingsField>,
         values: WorkflowSettingsEntry["values"],
       ) =>
-        fields.map((field): Schema.Json => {
+        fields.filter(isAsked).map((field): Schema.Json => {
           const way = workflowWay(
             LOOP_SETTINGS,
             fields === group.declaration.shared ? null : field,
           );
           const value = values[field.key];
+          const text = fieldSaid(known, names, field, value);
+          const isCut =
+            setting === undefined && field.kind === "long-text" && text.length > TEXT_SHOWN;
           return {
             title: workflowTitle(field),
-            value: fieldSaid(known, names, field, value),
+            value: isCut ? text.slice(0, TEXT_SHOWN) : text,
+            // Else a brief would seem to end here.
+            ...(isCut
+              ? {
+                  cutShort: `These are the first ${TEXT_SHOWN} of ${text.length} characters. Read project with \`setting\` "${field.key}" for the whole text.`,
+                }
+              : {}),
             ...(field.help === undefined ? {} : { help: field.help }),
             ...(field.when === undefined
               ? {}
@@ -674,13 +689,17 @@ const make = Effect.gen(function* () {
           };
         });
       const outside = group.outside;
-      return {
+      const read = {
         project,
         called,
         on: entry.on,
         link: link("workflows", `${called}'s settings`, project),
         settings: said(group.declaration.fields, entry.values),
         forEveryProject: said(group.declaration.shared, group.values.shared),
+      };
+      if (setting !== undefined) return read;
+      return {
+        ...read,
         setOnTheServer: [
           ...(outside?.shared ?? []),
           ...(outside !== undefined && Object.hasOwn(outside.entries, project)

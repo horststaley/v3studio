@@ -127,7 +127,9 @@ export const layer = McpToolAccess.toLayer(StudioToolkit, {
         case "project":
           return project === undefined
             ? yield* invalid("project needs `project`, a project's name.")
-            : { read: yield* studio.project(project).pipe(Effect.mapError(refused)) };
+            : {
+                read: yield* studio.project(project, input.setting).pipe(Effect.mapError(refused)),
+              };
         case "history":
           return { read: yield* studio.history(project).pipe(Effect.mapError(refused)) };
         case "models":

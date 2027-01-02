@@ -518,6 +518,36 @@ describe("a project's settings", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("says where it cuts a long text short, and gives that setting whole when asked", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const service = yield* WorkflowSettings.WorkflowSettings;
+      const brief = `${"Build it in small steps. ".repeat(100)}Never touch the billing code.`;
+      const save = (value: string) =>
+        service.setField({ name: "loop", entry: "tailspin", field: "brief_builder", value }, phone);
+      yield* save("Build it in small steps.");
+      assert.notInclude(JSON.stringify(yield* studio.project("tailspin")), "cutShort");
+      yield* save(brief);
+      const read = JSON.stringify(yield* studio.project("tailspin"));
+      assert.notInclude(read, "billing code");
+      assert.include(read, `These are the first 2000 of ${brief.length} characters.`);
+      assert.include(read, 'Read project with `setting` \\"brief_builder\\"');
+      const alone = (yield* studio.project("tailspin", "brief_builder")) as unknown as {
+        readonly settings: ReadonlyArray<{ readonly value: string }>;
+        readonly forEveryProject: ReadonlyArray<unknown>;
+      };
+      assert.deepStrictEqual(
+        alone.settings.map(({ value }) => value),
+        [brief],
+      );
+      assert.deepStrictEqual(alone.forEveryProject, []);
+      assert.include(
+        (yield* studio.project("tailspin", "brief_cook").pipe(Effect.flip)).message,
+        'no setting "brief_cook"',
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("says so when what the server sets couldn't be read", () =>
     Effect.gen(function* () {
       const studio = yield* StudioSettings.StudioSettings;
