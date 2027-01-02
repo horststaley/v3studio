@@ -374,6 +374,7 @@ describe("sign-in fill", () => {
       "const next = this.cloneNode(); next.value = ''; this.replaceWith(next)",
       "this.value = ''",
       "this.value = this.value.slice(0, 4)",
+      "const next = this.cloneNode(); next.value = this.value.slice(0, 4); this.replaceWith(next)",
     ]) {
       const on = `oninput="${change}"`;
       for (const inputs of [

@@ -567,7 +567,7 @@ it.layer(McpToolAccessTestkit.liveThreadsLayer)("t3_logins", (it) => {
         [
           { outcome: "filled", filled: ["username"], refused: ["oneTimeCode"] },
           true,
-          "didn't take the code as typed",
+          "didn't take the code as typed. This page marks no field for the password, which may be on its next page. Nothing is sent yet. Don't press the page's button",
         ],
         [{ outcome: "noField" }, false, "marks no field"],
         [

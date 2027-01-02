@@ -458,7 +458,8 @@ const FILL_LOGIN_SCRIPT = `function (expected, values, stored) {
     // password than the stored one. What a sign-in page does to the one typed is its taking it.
     const holds = (input) => input.value === value || (!fields.signUp && typed.includes(input));
     let inBoth = false;
-    for (let now = fields, turn = 0; turn < 5; turn += 1) {
+    let now = fields;
+    for (let turn = 0; turn < 5; turn += 1) {
       // A page that has gone on from signing up, or to it, asks for something else.
       const live = now.signUp === fields.signUp ? [now.password, now.repeat].filter(Boolean) : [];
       const next = live.find((input) => !holds(input));
@@ -475,8 +476,12 @@ const FILL_LOGIN_SCRIPT = `function (expected, values, stored) {
       now = choose();
     }
     if (typed.length === 0) return false;
-    const { password, repeat } = choose();
-    const copies = [password, repeat].filter((input) => input && input.value === value);
+    // Emptied are the fields typed into and those the page put in their place, which may hold all
+    // of it or a part.
+    now = choose();
+    const copies = [now.password, now.repeat].filter(
+      (input) => input && (input.value === value || (now.signUp && fields.signUp)),
+    );
     clear([...new Set([...typed, ...copies])]);
     refusedNow = true;
     return false;

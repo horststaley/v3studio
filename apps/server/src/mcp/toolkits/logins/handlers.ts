@@ -86,7 +86,9 @@ const fillOutcome = (
           : [
               `This page marks no field for the ${listed(missing)}, which may be on its next page.`,
             ]),
-        "Nothing is sent yet: press the page's own button, which preview_snapshot shows.",
+        refusedKinds.length === 0
+          ? "Nothing is sent yet: press the page's own button, which preview_snapshot shows."
+          : "Nothing is sent yet. Don't press the page's button while that is missing.",
         `If the next page asks for more, call again. ${again}`,
         `Scripts, copying and dragging are off in this page; they work again on a page loaded after it. If the site wants anything else, ${TAKE_OVER.charAt(0).toLowerCase()}${TAKE_OVER.slice(1)}`,
       ];
