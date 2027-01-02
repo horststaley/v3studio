@@ -162,7 +162,8 @@ export function DispatcherQuestions(props: {
     ? dispatcherThreadQuestions(items, thread)
     : threadLoginQuestions(items, thread);
   return (
-    <>
+    // The messages scroll behind it.
+    <View className="bg-thread-canvas">
       {dispatches ? <DispatcherStopped origin={origin} projectId={thread.projectId} /> : null}
       {/* Keyed by thread: the fold lasts while the thread is open. */}
       <QuestionsFold
@@ -171,6 +172,6 @@ export function DispatcherQuestions(props: {
         maxHeight={props.maxHeight}
         composerFocused={props.composerFocused}
       />
-    </>
+    </View>
   );
 }

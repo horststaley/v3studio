@@ -190,10 +190,11 @@ export function DispatcherQuestions({
     ? dispatcherThreadQuestions(items, thread)
     : threadLoginQuestions(items, thread);
   return (
-    <>
+    // The messages scroll behind it.
+    <div className="rounded-md bg-background">
       {dispatches ? <DispatcherStopped origin={origin} projectId={thread.projectId} /> : null}
       {/* Keyed by thread: the fold lasts while the thread is open. */}
       <QuestionsFold key={`${thread.environmentId}:${thread.id}`} asked={asked} />
-    </>
+    </div>
   );
 }
