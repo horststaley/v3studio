@@ -60,6 +60,7 @@ import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { AppState, Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button } from "../../components/ui/Button";
+import { TimeOfDayPicker } from "../../components/TimeOfDayPicker";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import {
@@ -176,19 +177,6 @@ function formatRunAtDate(value: Date): string {
 
 function formatRunAtTime(value: Date): string {
   return value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-}
-
-function timePickerValue(value: string): Date {
-  const [hours, minutes] = value.split(":").map(Number);
-  // Native pickers read local hours, and 2000-01-01 has no DST change in any zone, unlike today.
-  const time = new Date(2000, 0, 1);
-  time.setHours(
-    Number.isInteger(hours) ? (hours ?? 9) : 9,
-    Number.isInteger(minutes) ? (minutes ?? 0) : 0,
-    0,
-    0,
-  );
-  return time;
 }
 
 function isWeekdays(weekdays: ReadonlyArray<number>): boolean {
@@ -1166,19 +1154,15 @@ function TaskForm({
                 />
               </Pressable>
               {timePickerOpen ? (
-                <DateTimePicker
-                  value={timePickerValue(draft.schedule.timeOfDay)}
-                  mode="time"
-                  display={Platform.OS === "ios" ? "spinner" : "default"}
-                  onDismiss={() => setTimePickerOpen(false)}
-                  onValueChange={(_, selected) => {
-                    if (Platform.OS === "android") setTimePickerOpen(false);
-                    const timeOfDay = `${String(selected.getHours()).padStart(2, "0")}:${String(selected.getMinutes()).padStart(2, "0")}`;
+                <TimeOfDayPicker
+                  value={draft.schedule.timeOfDay}
+                  onClose={() => setTimePickerOpen(false)}
+                  onChange={(timeOfDay) =>
                     setDraft((current) => ({
                       ...current,
                       schedule: { ...current.schedule, timeOfDay },
-                    }));
-                  }}
+                    }))
+                  }
                 />
               ) : null}
               <SettingsSelectRow

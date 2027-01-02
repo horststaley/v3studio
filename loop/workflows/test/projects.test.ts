@@ -10,6 +10,7 @@ import { declare } from "../../../apps/server/src/workflows/settings.ts";
 import * as WorkflowSettings from "../../../apps/server/src/workflows/WorkflowSettings.ts";
 import "./globals.ts";
 import { fakeGitHub, installAristotle, REPO } from "./harness.ts";
+import { notSites, notSshSites } from "../lib/sites.ts";
 import {
   dispatchersOf,
   loadMachine,
@@ -408,6 +409,80 @@ describe("the loop's settings", () => {
     expect(declared).toThrow("Review rounds");
     settingsWith({ timeouts: "1 hour" });
     expect(declared).toThrow("Time to plan");
+  });
+});
+
+describe("how the loop's settings are picked", () => {
+  /** The settings that are typed, each with why nothing could be offered to pick. Name a new one here. */
+  const TYPED: Readonly<Record<string, string>> = {};
+  const typed = (fields: Parameters<typeof T3.settings>[1]["fields"]) =>
+    Object.entries(fields ?? {}).flatMap(([key, { kind, pick, picks, found }]) =>
+      (kind === "text" && pick === undefined && found !== true) ||
+      (kind === "number" && picks === undefined)
+        ? [key]
+        : [],
+    );
+
+  it("never by typing alone, unless the reason is stated here", () => {
+    expect(
+      typed({
+        note: { kind: "text", title: "Note" },
+        count: { kind: "number", title: "Count" },
+        at: { kind: "text", title: "At", pick: "time" },
+        few: { kind: "number", title: "Few", picks: [1, 2] },
+        chat: { kind: "text", title: "Chat", found: true },
+      }),
+    ).toEqual(["note", "count"]);
+    expect(typed({ ...LOOP.shared, ...LOOP.fields }).toSorted()).toEqual(
+      Object.keys(TYPED).toSorted(),
+    );
+    expect(Object.values(TYPED).filter((reason) => reason.trim() === "")).toEqual([]);
+  });
+
+  it("with each default among what is offered", () => {
+    for (const field of declare("loop", LOOP).declaration.fields) {
+      if (field.picks !== undefined) expect(field.picks).toContain(field.default);
+    }
+  });
+
+  it("with sites that the app refuses just as a save does", () => {
+    const { dispatcher_sites: open, dispatcher_sites_refused: never } = LOOP.fields;
+    expect(never.pattern).toBe(open.pattern);
+    const allowed = new RegExp(open.pattern);
+    for (const site of ["docs.example.com", "*.example.com", "a-b.example.co.uk"]) {
+      expect([site, allowed.test(site), notSites(site)]).toEqual([site, true, []]);
+    }
+    for (const site of [
+      "https://docs.example.com",
+      "docs.example.com/a",
+      "localhost",
+      "a.loop.internal",
+      "10.0.0.1",
+      "*",
+      "*.com*",
+    ]) {
+      expect([site, allowed.test(site), notSites(site)]).toEqual([site, false, [site]]);
+    }
+  });
+
+  it("with sites over SSH by their whole names, and never GitHub", () => {
+    const { dispatcher_ssh_sites: open, dispatcher_ssh_sites_refused: never } = LOOP.fields;
+    expect([open.pick, never.pick, never.pattern]).toEqual(["sites", "sites", open.pattern]);
+    const allowed = new RegExp(open.pattern);
+    for (const site of ["git.example.com", "a-b.example.co.uk", "notgithub.com"]) {
+      expect([site, allowed.test(site), notSshSites(site)]).toEqual([site, true, []]);
+    }
+    for (const site of [
+      "*.example.com",
+      "github.com",
+      "ssh.github.com",
+      "git@git.example.com",
+      "git.example.com:22",
+      "localhost",
+      "10.0.0.1",
+    ]) {
+      expect([site, allowed.test(site), notSshSites(site)]).toEqual([site, false, [site]]);
+    }
   });
 });
 

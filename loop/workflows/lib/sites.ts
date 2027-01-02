@@ -7,9 +7,11 @@ import { inline, spelled } from "./briefs.ts";
 const NAME =
   "(?!(?:.*\\.)?(?:localhost|loop\\.internal)$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?";
 /** A site as the settings list it: its name, or `*.` and a name for it and every site under it. */
-const SITE = new RegExp(`^(?:\\*\\.)?(?=.{1,253}$)${NAME}$`);
+export const SITE_PATTERN = `^(?:\\*\\.)?(?=.{1,253}$)${NAME}$`;
+const SITE = new RegExp(SITE_PATTERN);
 /** A site open over SSH: one whole name, and never GitHub's, whose pushes go through the gate. */
-const SSH_SITE = new RegExp(`^(?!(?:.*\\.)?github\\.com$)(?=.{1,253}$)${NAME}$`);
+export const SSH_SITE_PATTERN = `^(?!(?:.*\\.)?github\\.com$)(?=.{1,253}$)${NAME}$`;
+const SSH_SITE = new RegExp(SSH_SITE_PATTERN);
 
 export const wordsOf = (list: string | undefined) =>
   (list ?? "")
