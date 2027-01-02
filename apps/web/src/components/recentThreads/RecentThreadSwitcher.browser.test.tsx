@@ -95,7 +95,17 @@ function threadShell(name: string) {
 }
 
 const threadA = threadShell("thread-a");
-const threadB = threadShell("thread-b");
+// The Studio chat, which is in no project.
+const threadB = {
+  ...threadShell("thread-b"),
+  workflowRun: {
+    environmentId: ENVIRONMENT_ID,
+    runId: "run-studio",
+    workflow: "loop-studio",
+    step: "chat",
+    role: "studio" as const,
+  },
+};
 const threadC = threadShell("thread-c");
 const ALL_THREADS = [threadA, threadB, threadC] as const;
 
@@ -275,7 +285,8 @@ it("shows the list on a held second Tab and opens the highlighted thread on rele
   await expect.element(composer).toHaveValue("draft");
   const options = recentThreads().getByRole("option");
   await expect.element(options.nth(2)).toHaveAttribute("aria-selected", "true");
-  await expect.element(options.nth(2)).toHaveAccessibleName(/Thread thread-a/);
+  await expect.element(options.nth(2)).toHaveAccessibleName("Thread thread-a, render, 3 of 3");
+  await expect.element(options.nth(1)).toHaveAccessibleName("Thread thread-b, 2 of 3");
   await userEvent.keyboard("{/Control}");
 
   await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadA)));

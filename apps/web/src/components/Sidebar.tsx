@@ -170,7 +170,7 @@ import { usePagePanelRef } from "../state/pagePanel";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects, projectIconFallbacksByKeyAtom } from "../state/projects";
-import { studioProject } from "./studio/studioProject";
+import { threadRowProject } from "./studio/studioProject";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
@@ -4094,6 +4094,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const rowProject = projectByKey.get(
                         `${thread.environmentId}:${thread.projectId}`,
                       );
+                      const shown = threadRowProject(
+                        thread,
+                        rowProject ?? null,
+                        projectDisplayNameByKey.get(
+                          `${thread.environmentId}:${thread.projectId}`,
+                        ) ?? null,
+                      );
                       const rowVariant = outline
                         ? "outline"
                         : folderRow
@@ -4174,22 +4181,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           environmentMachine={
                             environmentMachineById.get(thread.environmentId) ?? "server"
                           }
-                          project={
-                            rowProject !== undefined && thread.workflowRun?.role === "studio"
-                              ? studioProject(rowProject)
-                              : (rowProject ?? null)
-                          }
+                          project={shown.project}
                           projectIconFallbacks={projectIconFallbacksByKey.get(
                             `${thread.environmentId}:${thread.projectId}`,
                           )}
-                          projectDisplayName={
-                            // The chat about settings is in no project.
-                            thread.workflowRun?.role === "studio"
-                              ? null
-                              : (projectDisplayNameByKey.get(
-                                  `${thread.environmentId}:${thread.projectId}`,
-                                ) ?? null)
-                          }
+                          projectDisplayName={shown.name}
                           providerEntryByInstanceId={
                             providerEntriesByEnvironment.get(thread.environmentId) ??
                             EMPTY_PROVIDER_ENTRIES

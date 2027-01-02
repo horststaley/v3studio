@@ -25,6 +25,7 @@ import { useThreadSearch } from "~/state/queries";
 import { environmentThreadShells } from "~/state/threads";
 import { textDirection } from "~/textDirection";
 
+import { isStudioChat } from "./studio/studioProject";
 import { Command, CommandInput, CommandItem, CommandList } from "./ui/command";
 import { PickerRowContent } from "./ui/picker-row-content";
 
@@ -124,7 +125,9 @@ export function ThreadLinkPicker({
     ]),
   );
   const projectNameFor = (thread: EnvironmentThreadShell) =>
-    projectNames.get(scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)));
+    isStudioChat(thread)
+      ? undefined
+      : projectNames.get(scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)));
   const matches = threadLinkMatcher(query);
   const { candidates, matchesElsewhere } = threadLinkCandidates(threads, environmentId, (thread) =>
     matches(`${thread.title} ${projectNameFor(thread) ?? ""}`),

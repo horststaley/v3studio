@@ -198,6 +198,13 @@ it("shows no project, and takes no files or commands", async () => {
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${chat.id}`);
   // Its row in the sidebar is named by its title alone.
   await expect.element(page.getByRole("button", { name: "Studio", exact: true })).toBeVisible();
+  // So is the row that a search finds.
+  const search = page.getByRole("combobox", { name: "Search threads" });
+  await search.fill("Studio");
+  await expect
+    .element(page.getByRole("listbox", { name: "Thread search results" }).getByRole("option"))
+    .toHaveAccessibleName("Studio");
+  await search.fill("");
   const editor = page.getByTestId("composer-editor");
   await expect.element(editor).toHaveAttribute("aria-placeholder", "Ask about your settings");
   await expect.element(page.getByRole("button", { name: /attach/i })).not.toBeInTheDocument();

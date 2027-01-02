@@ -12,6 +12,7 @@ import { textDirection } from "~/textDirection";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
 import { ProjectFavicon } from "./ProjectFavicon";
+import { isStudioChat } from "./studio/studioProject";
 import { ThreadHoverCard } from "./ThreadHoverCard";
 import { ThreadPullRequestsMiniList } from "./ThreadStatusIndicators";
 import { MiddleTruncate } from "./ui/middle-truncate";
@@ -67,7 +68,7 @@ export function ThreadChipHoverCard(props: {
         ) : null
       }
     >
-      {props.project ? (
+      {props.project && !isStudioChat(shell) ? (
         <div className="flex min-w-0 items-center gap-2">
           <ProjectFavicon
             project={props.project}

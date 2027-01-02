@@ -37,6 +37,7 @@ import { textDirection } from "~/textDirection";
 import { useUiStateStore } from "../../uiStateStore";
 import { useProjectLookups } from "../CommandPaletteLookups";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { threadRowProject } from "../studio/studioProject";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { resolveThreadLastVisitedAt, threadShortcutContext } from "../Sidebar.logic";
 import {
@@ -364,7 +365,8 @@ function RecentThreadRow(props: {
   const current = index === 0 && !view.open.covered;
   const selected = index === view.open.highlight;
   const projectKey = `${thread.environmentId}:${thread.projectId}`;
-  const project = props.projectLookups.projectByKey.get(projectKey) ?? null;
+  const found = props.projectLookups.projectByKey.get(projectKey) ?? null;
+  const { project, name: projectName } = threadRowProject(thread, found, found?.title ?? null);
   const environmentLabel = props.environmentLabelById.get(thread.environmentId) ?? null;
   const { status, topStatus } = resolveSidebarThreadStatus(
     thread,
@@ -374,7 +376,7 @@ function RecentThreadRow(props: {
   );
   const spoken = [
     thread.title,
-    project?.title,
+    projectName,
     environmentLabel,
     topStatus?.label,
     current ? gt({ context: "the thread you are on now" })`current` : null,
@@ -421,14 +423,16 @@ function RecentThreadRow(props: {
           </span>
         </span>
         <span className="flex h-4 min-w-0 items-center gap-1.5 text-secondary-label text-xs">
-          {project ? (
-            <span className="max-w-[40%] shrink-0 truncate" dir={textDirection(project.title)}>
-              {project.title}
+          {projectName !== null ? (
+            <span className="max-w-[40%] shrink-0 truncate" dir={textDirection(projectName)}>
+              {projectName}
             </span>
           ) : null}
           {environmentLabel !== null ? (
             <>
-              {project ? <span className="shrink-0 text-muted-foreground/70">·</span> : null}
+              {projectName !== null ? (
+                <span className="shrink-0 text-muted-foreground/70">·</span>
+              ) : null}
               <EnvironmentMachineIcon
                 aria-hidden
                 kind={props.environmentMachineById.get(thread.environmentId) ?? "server"}

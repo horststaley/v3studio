@@ -324,6 +324,28 @@ describe("buildThreadActionItems", () => {
     expect(item?.searchTerms.join(" ").toLowerCase()).not.toContain("users");
   });
 
+  it("names no project for the Studio chat, which is in none", () => {
+    const describe = (thread: Thread) =>
+      buildThreadActionItems({
+        threads: [thread],
+        projectByKey: new Map([
+          [`${LOCAL_ENVIRONMENT_ID}:${PROJECT_ID}`, { title: "No project", isScratch: true }],
+        ]),
+        icon: null,
+        runThread: async () => undefined,
+      }).map(({ description }) => description);
+    const workflowRun = {
+      environmentId: LOCAL_ENVIRONMENT_ID,
+      runId: "run-studio",
+      workflow: "loop-studio",
+      step: "chat",
+      role: "studio" as const,
+    };
+
+    expect(describe(makeThread())).toEqual(["No project"]);
+    expect(describe(makeThread({ title: "Studio", workflowRun }))).toEqual([""]);
+  });
+
   it("does not match scratch threads on the 'No project' placeholder title", () => {
     const scratchProjectId = ProjectId.make("scratch");
     const items = buildThreadActionItems({

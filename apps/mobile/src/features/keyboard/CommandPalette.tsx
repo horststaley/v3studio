@@ -597,7 +597,8 @@ export function CommandPalette(props: {
         kind: "thread",
         title: thread.title || gt`Untitled thread`,
         // First-strong isolates keep right-to-left names from reordering across the dot.
-        detail: [project?.title, environment]
+        // The chat about settings is in no project.
+        detail: [thread.workflowRun?.role === "studio" ? null : project?.title, environment]
           .filter(Boolean)
           .map((label) => `\u2068${label}\u2069`)
           .join(" · "),
