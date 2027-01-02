@@ -1,0 +1,7 @@
+[
+  {
+    "name": "review-beside-tests",
+    "press": ["control:Workflows", "DEMO-26: Warn before the first frost"],
+    "shows": "The tests are running"
+  }
+]

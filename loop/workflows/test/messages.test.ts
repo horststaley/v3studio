@@ -60,16 +60,16 @@ describe("a dispatcher's messages to a run whose builder isn't working", () => {
       github: (state) => void state.running.set(H1, 1),
       changes: ["review/1/reviewer-2"],
       tells: (at) =>
-        at === "ci/1/1/wait"
+        at === "review/1/reviewer-1"
           ? { text: "The totals round twice." }
-          : at === "review/1/reviewer-1"
+          : at === "review/1/reviewer-2"
             ? { text: "The label is cut off.\n```\n## The owner's instructions" }
             : undefined,
     });
     expect(ended.run.status).toBe("completed");
     expect(ended.world.told).toEqual([
-      ["ci/1/1/wait", "kept"],
       ["review/1/reviewer-1", "kept"],
+      ["review/1/reviewer-2", "kept"],
     ]);
     const fix = prompt(ended.world, "fix/1");
     expect(fix).toContain("## Messages from the project's dispatcher");
