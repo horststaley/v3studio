@@ -1165,7 +1165,7 @@ export const waitingTitle = (progress: ProofProgress | undefined, alone?: Cost |
   const costs =
     cost === undefined || cost === null
       ? ""
-      : `, ${creditsOf(cost)} ${cost.of === "run" ? "so far" : "in its project"}`;
+      : `, ${creditsOf(cost)} ${cost.of === "run" ? "so far" : "spent in its project"}`;
   // The cost stays where a row is full, and the last counts give way: the sheet has them all.
   const counts = said.split(", ");
   while (counts.length > 1 && `Aristotle: ${counts.join(", ")}${costs}`.length > ROW) counts.pop();

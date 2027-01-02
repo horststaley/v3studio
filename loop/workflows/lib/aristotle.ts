@@ -40,8 +40,9 @@ export interface Property {
 
 /** What Aristotle says of a property it refuted while its run goes on, each text cut. */
 export interface Refutation {
-  /** What the property states, and what shows that it doesn't hold. */
+  /** What the property states. */
   readonly states: string;
+  /** The counterexample: what shows that it doesn't hold. */
   readonly why: string;
   /** Where in the code it is, as `src/a.c:12`, if Aristotle says. */
   readonly at: string | null;

@@ -689,7 +689,7 @@ describe("how a proof reads in the Workflows tab", () => {
       "Aristotle's run has cost less than 1 credit so far.",
     ]);
     expect(at({ credits: 12_350_000, of: "project" })).toEqual([
-      "Aristotle: 1 still open, 1,235 credits in its project",
+      "Aristotle: 1 still open, 1,235 credits spent in its project",
       "The runs in its Aristotle project have cost 1,235 credits so far, and this one's share can't be told.",
     ]);
     expect(at(null)).toEqual([
