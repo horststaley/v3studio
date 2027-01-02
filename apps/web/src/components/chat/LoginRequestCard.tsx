@@ -75,13 +75,16 @@ export function LoginRequestCard(props: {
   const asks = loginRequestAsks(item.login);
   const match = loginRequestMatch(draft, logins?.logins ?? []);
   const update = (patch: Partial<LoginDraft>) => {
-    props.onBegun?.();
     setProblem(null);
     setDraft((current) => ({ ...current, ...patch }));
   };
+  const edit = (patch: Partial<LoginDraft>) => {
+    props.onBegun?.();
+    update(patch);
+  };
   const setPassword = (password: string, made = false) => {
     setIsMade(made);
-    update({ password });
+    edit({ password });
   };
   const formRef = useRef<HTMLFormElement>(null);
   useFillFromPaste(environmentId, item.threadId, (value) => {
@@ -151,7 +154,7 @@ export function LoginRequestCard(props: {
         describedBy={`${id}-note ${id}-problem`}
         onChange={(value) => {
           if (key === "password") setPassword(value);
-          else update({ [key]: value });
+          else edit({ [key]: value });
         }}
       />
       {problem?.field === key ? <Problem id={`${id}-problem`} text={problem.text} /> : null}

@@ -16,6 +16,7 @@ import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { act, render } from "../../../test/render";
 import { loginEnvironment } from "../../state/logins";
+import { serverEnvironment } from "../../state/server";
 import { LoginRequestCard } from "./LoginRequestCard";
 import { fillPendingSecretRequest } from "./SecretRequestCard";
 
@@ -145,6 +146,18 @@ it("says when it is begun and when its answer is taken, and not that a refused o
     );
     expect(told.includes("answered")).toBe(refuses === undefined);
   }
+});
+
+it("isn't begun by a Decline alone", async () => {
+  const { card, told } = await open();
+  await using _card = card;
+  const decline = vi
+    .spyOn(serverEnvironment.answerSecretRequest, "run")
+    .mockReturnValue(Effect.void as never);
+  card.use(decline);
+  await userEvent.click(button("Decline"));
+  await vi.waitFor(() => expect(told).toEqual(["answered"]));
+  expect(decline).toHaveBeenCalledOnce();
 });
 
 it("takes a key pasted in the composer, while its own field is empty", async () => {

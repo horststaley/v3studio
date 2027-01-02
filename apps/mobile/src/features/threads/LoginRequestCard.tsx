@@ -98,13 +98,16 @@ export function LoginRequestCard(props: {
       ? loginRequestSignIn(item.login, match?.sites ?? typedLoginSites(draft.sites))
       : undefined;
   const update = (patch: Partial<LoginDraft>) => {
-    props.onBegun?.();
     setProblem(null);
     setDraft((current) => ({ ...current, ...patch }));
   };
+  const edit = (patch: Partial<LoginDraft>) => {
+    props.onBegun?.();
+    update(patch);
+  };
   const setPassword = (password: string, made = false) => {
     setIsMade(made);
-    update({ password });
+    edit({ password });
   };
   useFillFromPaste(environmentId, item.threadId, (value) => {
     if (inFlight.current || draft.password !== "") return false;
@@ -169,7 +172,7 @@ export function LoginRequestCard(props: {
         editable={!busy}
         onChangeText={(value) => {
           if (name === "password") setPassword(value);
-          else update({ [name]: value });
+          else edit({ [name]: value });
         }}
         onSubmitEditing={() => {}}
         onFieldFocusChange={props.onFieldFocusChange ?? NO_FOCUS_CHANGE}
