@@ -202,6 +202,7 @@ import {
   WorkflowSettingsChoicesRouteScreen,
   WorkflowSettingsFolderRouteScreen,
   WorkflowSettingsModelRouteScreen,
+  WorkflowSettingsZoneRouteScreen,
 } from "./features/workflows/settings/WorkflowSettingsPickers";
 
 const settingsPage = () => pageRoute({ itemStyle: "standard" });
@@ -283,6 +284,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   WorkflowSettingsBranch: msg({ context: "noun, page title for picking a git branch" })`Branch`,
   WorkflowSettingsFolder: msg({ context: "noun, page title for picking a code folder" })`Folder`,
   WorkflowSettingsChoices: msg({ context: "noun, page title for picking several values" })`Choices`,
+  WorkflowSettingsZone: msg("Time zone"),
   SettingsLegal: msg("Legal"),
   ConnectOnboarding: msg`Set up ${{ product: "T3 Connect" }}`,
   Connections: msg("Environments"),
@@ -985,6 +987,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     WorkflowSettingsChoices: createNativeStackScreen({
       screen: WorkflowSettingsChoicesRouteScreen,
+      options: settingsPage(),
+    }),
+    WorkflowSettingsZone: createNativeStackScreen({
+      screen: WorkflowSettingsZoneRouteScreen,
       options: settingsPage(),
     }),
     ThreadBackgroundWork: createNativeStackScreen({

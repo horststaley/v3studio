@@ -1,0 +1,82 @@
+[
+  {
+    "name": "picked-projects",
+    "press": ["control:Workflows", "control:Workflow settings", "control:Settings for"],
+    "shows": "control:Set up a project"
+  },
+  {
+    "name": "picked-zones",
+    "press": [
+      "control:Workflows",
+      "control:Workflow settings",
+      "control:More settings",
+      "control:Time zone"
+    ],
+    "shows": "This device"
+  },
+  {
+    "name": "picked-zone",
+    "press": [
+      "control:Workflows",
+      "control:Workflow settings",
+      "control:More settings",
+      "control:Time zone",
+      "control:Africa/Abidjan"
+    ],
+    "shows": "control:Time zone, Africa/Abidjan"
+  },
+  {
+    "name": "picked-times",
+    "press": [
+      "control:Workflows",
+      "control:Workflow settings",
+      "control:Project dispatcher",
+      "control:Daily digest",
+      "control:Add a time"
+    ],
+    "shows": "control:Remove"
+  },
+  {
+    "name": "picked-number",
+    "press": [
+      "control:Workflows",
+      "control:Workflow settings",
+      "control:More settings",
+      "control:Looks before it gives up"
+    ],
+    "shows": "240, about 8 hours"
+  },
+  {
+    "name": "picked-custom",
+    "press": [
+      "control:Workflows",
+      "control:Workflow settings",
+      "control:More settings",
+      "control:Looks before it gives up",
+      "control:Custom…"
+    ],
+    "shows": "From 1 to 1000"
+  },
+  {
+    "name": "picked-scrolled",
+    "press": [
+      "control:Workflows",
+      "control:Workflow settings",
+      "control:More settings",
+      "control:Looks before it gives up",
+      "control:120, about 4 hours"
+    ],
+    "shows": "control:Settings for Garden"
+  },
+  {
+    "name": "picked-site",
+    "press": [
+      "control:Workflows",
+      "control:Workflow settings",
+      "control:Project dispatcher",
+      "control:More settings",
+      "control:Add a site"
+    ],
+    "shows": "Its name alone"
+  }
+]

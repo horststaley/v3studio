@@ -123,6 +123,8 @@ export function SelectRow(props: {
 export function PickerRow(props: {
   readonly label: string;
   readonly value: string;
+  /** Where the row itself doesn't say both what it is and its value. */
+  readonly accessibilityLabel?: string;
   readonly onPress: () => void;
   readonly disabled?: boolean;
   readonly borderTop?: boolean;
@@ -131,7 +133,9 @@ export function PickerRow(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt`${{ label: props.label }}, ${{ value: props.value }}`}
+      accessibilityLabel={
+        props.accessibilityLabel ?? gt`${{ label: props.label }}, ${{ value: props.value }}`
+      }
       accessibilityState={{ disabled: props.disabled }}
       disabled={props.disabled}
       onPress={props.onPress}

@@ -264,6 +264,68 @@ it("a declaration is checked as the file loads, so a mistake names the field", (
   assert.throws(() => declare("no spaces", { title: "Loop" }), "Name settings with letters");
 });
 
+it("how a text or a number is picked reaches the app, and the value stays what it was", () => {
+  const fields = {
+    zone: { kind: "text", title: "Zone", pick: "zone", default: "Europe/Paris" },
+    times: {
+      kind: "text",
+      title: "Times",
+      pick: "times",
+      help: "With a space between them.",
+      pickHelp: "More than one a day.",
+      default: "08:30 18:00",
+    },
+    sites: { kind: "text", title: "Sites", pick: "sites", pattern: "^[a-z.]+$", optional: true },
+    wait: { kind: "span", title: "Wait", default: "2 minutes" },
+    looks: { kind: "number", title: "Looks", picks: [15, 60], takes: "wait", min: 1, default: 60 },
+  } as const;
+  const made = declare("loop", { title: "Loop", shared: fields });
+  const [zone, times, sites, , looks] = made.declaration.shared;
+  // A zone under the name it has now, which Node's own list doesn't give.
+  for (const name of ["America/Los_Angeles", "Asia/Kolkata", "Europe/Kyiv", "UTC"]) {
+    assert.include(zone?.zones ?? [], name);
+  }
+  assert.notInclude(zone?.zones ?? [], "Asia/Calcutta");
+  for (const name of zone?.zones ?? []) {
+    assert.doesNotThrow(() => new Intl.DateTimeFormat("en", { timeZone: name }), name);
+  }
+  assert.deepStrictEqual(
+    [times?.pick, times?.help, times?.pickHelp, times?.zones],
+    ["times", "With a space between them.", "More than one a day.", undefined],
+  );
+  assert.deepStrictEqual([sites?.pick, sites?.pattern], ["sites", "^[a-z.]+$"]);
+  assert.deepStrictEqual([looks?.picks, looks?.takes], [[15, 60], "wait"]);
+  assert.deepStrictEqual(made.handle.now().shared, {
+    zone: "Europe/Paris",
+    times: "08:30 18:00",
+    wait: "2 minutes",
+    looks: 60,
+  });
+});
+
+it("a field that can't be picked as it says stops the file loading", () => {
+  const wrong = (field: Readonly<Record<string, unknown>>, says: string) =>
+    assert.throws(
+      () =>
+        declare("loop", {
+          title: "Loop",
+          shared: { a: { title: "A", ...field } },
+        } as unknown as SettingsInput),
+      says,
+    );
+  const text = "only a text field that isn't `found` takes `pick`";
+  wrong({ kind: "number", pick: "time" }, text);
+  wrong({ kind: "text", found: true, optional: true, pick: "sites" }, text);
+  wrong({ kind: "text", pick: "colour" }, "pick is one of zone, time, times, sites");
+  wrong({ kind: "text", pick: "time", pattern: "a" }, "only `sites` take a `pattern`");
+  wrong({ kind: "text", pick: "sites", pattern: "(" }, "pattern is a regular expression");
+  wrong({ kind: "text", picks: [1] }, "only a number field takes `picks` and `takes`");
+  wrong({ kind: "number", picks: 5 }, "picks are a list of numbers");
+  wrong({ kind: "number", max: 20, picks: [5, 50] }, "picks: A is at most 20.");
+  wrong({ kind: "number", takes: "gone" }, "`takes` names a span field beside it");
+  wrong({ kind: "text", pickHelp: "Pick one." }, "takes `pickHelp`");
+});
+
 it("a seed that breaks a rule stops the file loading, saying what is wrong where", () => {
   assert.throws(() => declare("loop", loop(seeded(0))), "app: Review rounds is at least 1.");
   const made = declare("loop", loop(seeded()));

@@ -12,6 +12,7 @@ import {
   type WorkflowSettingsField,
   type WorkflowSettingsFieldKind,
   type WorkflowSettingsOutside,
+  type WorkflowSettingsPick,
   type WorkflowSettingsProblem,
   type WorkflowSettingsSource,
   type WorkflowSettingsValues,
@@ -37,6 +38,19 @@ export interface FieldInput {
   readonly zone?: string;
   /** For a text: `outside` gives each entry's `choices` for it, so the app offers those to pick. */
   readonly found?: boolean;
+  /**
+   * For a text that people pick rather than type: a time `zone`, a `time` of day, several `times`,
+   * or `sites`. It is stored as text all the same, and the declaration's `check` still checks it.
+   */
+  readonly pick?: WorkflowSettingsPick;
+  /** What the app says in place of `help` where the value is picked: nothing of how to type it. */
+  readonly pickHelp?: string;
+  /** For `sites`: what one looks like, as a regular expression, so the app refuses others at once. */
+  readonly pattern?: string;
+  /** For a number: common values, which the app offers before "Custom". */
+  readonly picks?: ReadonlyArray<number>;
+  /** For a number of times: the span beside it that each one takes. */
+  readonly takes?: string;
   /**
    * For choices: each is a folder of the entry's repository and what is picked for it, as
    * `{ folder, id, name }`, and this names the latter. The declaration's `choices` lists both.
@@ -248,6 +262,11 @@ const FIELD_OPTIONS = [
   "when",
   "zone",
   "found",
+  "pick",
+  "pickHelp",
+  "pattern",
+  "picks",
+  "takes",
   "folders",
   "foldersBy",
   "default",
@@ -278,6 +297,37 @@ const KINDS: ReadonlyArray<WorkflowSettingsFieldKind> = [
   "text",
   "long-text",
 ];
+const PICKS: ReadonlyArray<WorkflowSettingsPick> = ["zone", "time", "times", "sites"];
+/** Zones Node lists under the name they had before, each with the name it has now. */
+const RENAMED_ZONES: Readonly<Record<string, string>> = {
+  "Africa/Asmera": "Africa/Asmara",
+  "America/Buenos_Aires": "America/Argentina/Buenos_Aires",
+  "America/Catamarca": "America/Argentina/Catamarca",
+  "America/Coral_Harbour": "America/Atikokan",
+  "America/Cordoba": "America/Argentina/Cordoba",
+  "America/Godthab": "America/Nuuk",
+  "America/Indianapolis": "America/Indiana/Indianapolis",
+  "America/Jujuy": "America/Argentina/Jujuy",
+  "America/Louisville": "America/Kentucky/Louisville",
+  "America/Mendoza": "America/Argentina/Mendoza",
+  "Asia/Calcutta": "Asia/Kolkata",
+  "Asia/Katmandu": "Asia/Kathmandu",
+  "Asia/Rangoon": "Asia/Yangon",
+  "Asia/Saigon": "Asia/Ho_Chi_Minh",
+  "Atlantic/Faeroe": "Atlantic/Faroe",
+  "Europe/Kiev": "Europe/Kyiv",
+  "Pacific/Enderbury": "Pacific/Kanton",
+  "Pacific/Ponape": "Pacific/Pohnpei",
+  "Pacific/Truk": "Pacific/Chuuk",
+};
+/** The time zones to pick from. Sent to the apps, as a phone's JavaScript can't list them. */
+const zoneNames = () =>
+  [
+    ...new Set([
+      ...Intl.supportedValuesOf("timeZone").map((zone) => RENAMED_ZONES[zone] ?? zone),
+      "UTC",
+    ]),
+  ].toSorted();
 const DEFAULT_SPANS = [
   "5 minutes",
   "15 minutes",
@@ -536,7 +586,16 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
   ) {
     throw new Error(`${at} lists its \`options\` or names where they come \`from\`.`);
   }
-  for (const text of ["help", "group", "project", "empty", "zone"] as const) {
+  for (const text of [
+    "help",
+    "pickHelp",
+    "group",
+    "project",
+    "empty",
+    "zone",
+    "pattern",
+    "takes",
+  ] as const) {
     if (input[text] !== undefined && typeof input[text] !== "string") {
       throw new Error(`${at}'s ${text} is text.`);
     }
@@ -562,6 +621,31 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
   }
   if (input.found === true && input.kind !== "text") {
     throw new Error(`${at}: only a text field takes \`found\`.`);
+  }
+  if (input.pick !== undefined) {
+    if (input.kind !== "text" || input.found === true) {
+      throw new Error(`${at}: only a text field that isn't \`found\` takes \`pick\`.`);
+    }
+    if (!PICKS.includes(input.pick)) {
+      throw new Error(`${at}: pick is one of ${PICKS.join(", ")}.`);
+    }
+  }
+  if (input.pattern !== undefined) {
+    if (input.pick !== "sites") throw new Error(`${at}: only \`sites\` take a \`pattern\`.`);
+    try {
+      RegExp(input.pattern);
+    } catch {
+      throw new Error(`${at}'s pattern is a regular expression, as text.`);
+    }
+  }
+  if (input.kind !== "number" && (input.picks !== undefined || input.takes !== undefined)) {
+    throw new Error(`${at}: only a number field takes \`picks\` and \`takes\`.`);
+  }
+  if (input.picks !== undefined && !Array.isArray(input.picks)) {
+    throw new Error(`${at}'s picks are a list of numbers.`);
+  }
+  if (input.pickHelp !== undefined && input.pick === undefined && input.picks === undefined) {
+    throw new Error(`${at}: only a field with \`pick\` or \`picks\` takes \`pickHelp\`.`);
   }
   if (input.empty !== undefined && input.optional !== true) {
     throw new Error(`${at}: only an optional field says what empty means.`);
@@ -606,6 +690,12 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
     ...(input.when === undefined ? {} : { when: [...input.when] }),
     ...(input.zone === undefined ? {} : { zone: input.zone }),
     ...(input.found === true ? { found: true } : {}),
+    ...(input.pick === undefined ? {} : { pick: input.pick }),
+    ...(input.pick === "zone" ? { zones: zoneNames() } : {}),
+    ...(input.pickHelp === undefined ? {} : { pickHelp: input.pickHelp }),
+    ...(input.pattern === undefined ? {} : { pattern: input.pattern }),
+    ...(input.picks === undefined ? {} : { picks: [...input.picks] }),
+    ...(input.takes === undefined ? {} : { takes: input.takes }),
     ...(input.folders === undefined ? {} : { folders: input.folders.trim() }),
     ...(input.foldersBy === undefined ? {} : { foldersBy: [...input.foldersBy] }),
     optional: input.optional === true,
@@ -623,6 +713,10 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
   for (const span of field.spans ?? []) {
     const bad = valueProblem(field, span);
     if (bad !== undefined) throw new Error(`${at}'s spans: ${bad}`);
+  }
+  for (const each of field.picks ?? []) {
+    const bad = valueProblem(field, each);
+    if (bad !== undefined) throw new Error(`${at}'s picks: ${bad}`);
   }
   if (input.default !== undefined) {
     const wrong = valueProblem(field, input.default);
@@ -663,6 +757,12 @@ const fieldsOf = (where: string, fields: SettingsInput["fields"]) => {
       throw new Error(
         `${where} field "${field.key}": \`zone\` names a text field beside it that holds a time zone.`,
       );
+    }
+    if (
+      field.takes !== undefined &&
+      made.find((other) => other.key === field.takes)?.kind !== "span"
+    ) {
+      throw new Error(`${where} field "${field.key}": \`takes\` names a span field beside it.`);
     }
     if (field.from === undefined || field.from === "projects") continue;
     const project = made.find((other) => other.key === field.project);

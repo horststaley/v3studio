@@ -129,6 +129,7 @@ import {
   settingsNames,
   shownFields,
   startsOpen,
+  takesOf,
   SPAN_UNITS,
   savedFirst,
   type SpanUnit,
@@ -146,9 +147,12 @@ import {
   type WorkflowSettingsJson as Json,
   zoneText,
 } from "@t3tools/client-runtime/workflow-settings";
+import { helpOf, pickOf } from "@t3tools/client-runtime/workflow-settings-picks";
 import { type BriefEdit, WorkflowSettingsBriefPage } from "./WorkflowSettingsBriefPage";
 import { type FolderAsks, FoldersControl } from "./WorkflowSettingsFolders";
+import { WorkflowSettingsFrame } from "./WorkflowSettingsFrame";
 import { WorkflowSettingsMore } from "./WorkflowSettingsMore";
+import { PickedNumber, PickedSites, PickedTimes, PickedZone } from "./WorkflowSettingsPicked";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 
 const NONE = "\u0000none";
@@ -479,25 +483,6 @@ function GroupEditor({
   };
   // A project of the loop needs more than its settings, so its setup makes the entry.
   const setsUp = declaration.name === PROJECT_SETTINGS;
-  const addButton =
-    declaration.entryNoun === undefined ? null : (
-      <Button
-        size="sm"
-        variant="ghost"
-        className="w-full justify-start"
-        disabled={!setsUp && (!canSave || busy)}
-        onClick={() => (setsUp ? onSetUpProject() : setAdding(true))}
-      >
-        <PlusIcon />
-        {setsUp ? (
-          <T>Set up a project</T>
-        ) : (
-          <T>
-            Add <Var>{declaration.entryNoun}</Var>
-          </T>
-        )}
-      </Button>
-    );
   const removeEntry = (name: string) => {
     setDraft((current) => ({
       ...current,
@@ -623,6 +608,11 @@ function GroupEditor({
                 value={value}
                 project={projectOf(one)}
                 found={foundFor(group, at, field, draft)}
+                takes={takesOf(
+                  field,
+                  at === null ? declaration.shared : declaration.fields,
+                  valuesAt(at),
+                )}
                 asks={
                   at === null
                     ? undefined
@@ -646,209 +636,163 @@ function GroupEditor({
   const moreSections = sectionsOf(placed.more);
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-3 py-4 sm:px-6 sm:py-6">
-      <div className="mb-4 space-y-1 px-1">
-        <h2 className="text-lg font-semibold">{declaration.title}</h2>
-        {declaration.description ? (
-          <p className="text-sm text-muted-foreground">{declaration.description}</p>
-        ) : null}
-      </div>
-      <div className="flex flex-col gap-4 md:grid md:grid-cols-[13rem_minmax(0,1fr)] md:items-start md:gap-6">
-        <nav aria-label={gt`Settings to show`} className="md:sticky md:top-4">
-          {/* Narrow, the entries are a picker above the form; wide, a list beside it. */}
-          <div className="md:hidden">
-            {picked === null ? null : (
-              <Select value={picked} onValueChange={(value) => onPickEntry(value)}>
-                <SelectTrigger size="sm" aria-label={gt`Settings to show`}>
-                  <SelectValue>{called.entry(picked)}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {names.map((name) => (
-                    <SelectItem key={name} value={name}>
-                      {called.entry(name)}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            )}
-          </div>
-          {addButton === null ? null : <div className="mt-1 md:hidden">{addButton}</div>}
-          <ul className="hidden space-y-0.5 md:block">
-            {names.map((name) => (
-              <li key={name}>
-                <button
-                  type="button"
-                  aria-current={picked === name ? "page" : undefined}
-                  onClick={() => onPickEntry(name)}
-                  className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent aria-[current=page]:bg-accent aria-[current=page]:font-medium"
-                >
-                  <span className="truncate">{called.entry(name)}</span>
-                  {waiting.has(name) ? (
-                    <Badge variant="outline">
-                      <T context="a workflow project that waits for the server's files">Waiting</T>
-                    </Badge>
-                  ) : draft.entries[name]?.on === false ? (
-                    <Badge variant="outline">
-                      <T context="a workflow project turned off">Off</T>
-                    </Badge>
-                  ) : null}
-                </button>
-              </li>
-            ))}
-            {addButton === null ? null : <li>{addButton}</li>}
-          </ul>
-          {adding && declaration.entryNoun !== undefined ? (
-            <AddEntryDialog
-              noun={declaration.entryNoun}
-              names={names}
-              called={called}
-              onAdd={addEntry}
-              onClose={() => setAdding(false)}
-            />
-          ) : null}
-        </nav>
-
-        <div className="min-w-0 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 px-1">
-            <div className="flex min-w-0 items-center gap-3">
-              <h3 className="truncate text-base font-semibold">
-                {picked === null ? declaration.title : called.entry(picked)}
-              </h3>
-              {picked === null || shownEntry === undefined ? null : (
-                <label className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <Switch
-                    checked={shownEntry.on}
-                    disabled={!canSave || busy || (shownWaiting && !shownEntry.on)}
-                    onCheckedChange={(on) => setEntry(picked, (current) => ({ ...current, on }))}
-                    aria-label={gt`Starts runs`}
-                  />
-                  {shownEntry.on ? (
-                    <T context="a workflow project that starts runs">On</T>
-                  ) : (
-                    <T context="a workflow project turned off">Off</T>
-                  )}
-                </label>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              {removable ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={!canSave || busy}
-                  onClick={() => removeEntry(picked)}
-                >
-                  <Trash2Icon />
-                  <T context="take a workflow project out of the settings">Remove</T>
-                </Button>
-              ) : null}
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={changed === 0 || busy}
-                onClick={() => {
-                  setDraft(group.values);
-                  setProblems([]);
-                  setDiscards((count) => count + 1);
-                }}
-              >
-                <T>Discard</T>
-              </Button>
-              <Button
-                size="sm"
-                disabled={changed === 0 || busy || !canSave}
-                onClick={() => void saveNow()}
-              >
-                {gt`${plural(
-                  { changed },
-                  {
-                    "=0": "Save",
-                    one: part`Save ${{ changed }} change`,
-                    other: part`Save ${{ changed }} changes`,
-                  },
-                )}`}
-              </Button>
-            </div>
-          </div>
-          {group.runsUnderWay === 0 && changed === 0 ? null : (
-            <p className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
-              {group.runsUnderWay > 0 ? (
-                <T>
-                  Runs under way (<Var>{group.runsUnderWay}</Var>) keep the settings they started
-                  with. A change applies to runs that start after you save.
-                </T>
+    <WorkflowSettingsFrame
+      title={declaration.title}
+      description={declaration.description}
+      entries={names.map((name) => ({
+        name,
+        title: called.entry(name),
+        state: waiting.has(name) ? "waiting" : draft.entries[name]?.on === false ? "off" : null,
+      }))}
+      picked={picked}
+      noun={declaration.entryNoun}
+      setsUp={setsUp}
+      canAdd={setsUp || (canSave && !busy)}
+      onPick={onPickEntry}
+      onAdd={() => (setsUp ? onSetUpProject() : setAdding(true))}
+    >
+      {adding && declaration.entryNoun !== undefined ? (
+        <AddEntryDialog
+          noun={declaration.entryNoun}
+          names={names}
+          called={called}
+          onAdd={addEntry}
+          onClose={() => setAdding(false)}
+        />
+      ) : null}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+        <div className="flex min-w-0 items-center gap-3">
+          <h3 className="truncate text-base font-semibold">
+            {picked === null ? declaration.title : called.entry(picked)}
+          </h3>
+          {picked === null || shownEntry === undefined ? null : (
+            <label className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Switch
+                checked={shownEntry.on}
+                disabled={!canSave || busy || (shownWaiting && !shownEntry.on)}
+                onCheckedChange={(on) => setEntry(picked, (current) => ({ ...current, on }))}
+                aria-label={gt`Starts runs`}
+              />
+              {shownEntry.on ? (
+                <T context="a workflow project that starts runs">On</T>
               ) : (
-                <T>
-                  A change applies to runs that start after you save. Runs keep what they started
-                  with.
-                </T>
+                <T context="a workflow project turned off">Off</T>
               )}
-            </p>
+            </label>
           )}
-          {shownWaiting && group.waiting !== undefined ? (
-            <p className="px-1 text-sm text-muted-foreground">
-              <T>
-                It stays off until the server has it on its list. Its read-only settings come from
-                there too.
-              </T>
-            </p>
-          ) : shownEntry !== undefined && !shownEntry.on ? (
-            <p className="px-1 text-sm text-muted-foreground">
-              <T>Turned off: no new runs start for it. Its settings are kept.</T>
-            </p>
+        </div>
+        <div className="flex items-center gap-2">
+          {removable ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={!canSave || busy}
+              onClick={() => removeEntry(picked)}
+            >
+              <Trash2Icon />
+              <T context="take a workflow project out of the settings">Remove</T>
+            </Button>
           ) : null}
-          {problemsAt(problems, picked, null).map((problem) => (
-            <p
-              key={problem.message}
-              className="px-1 text-sm text-destructive-foreground"
-              role="alert"
-            >
-              {problem.message}
-            </p>
-          ))}
-          {problemsAt(problems, null, null)
-            .filter(() => picked !== null)
-            .map((problem) => (
-              <p
-                key={problem.message}
-                className="px-1 text-sm text-destructive-foreground"
-                role="alert"
-              >
-                {problem.message}
-              </p>
-            ))}
-
-          {picked === null || group.outside === undefined ? null : (
-            <BeforeItRuns outside={group.outside} entry={picked} saved={savedEntry !== undefined} />
-          )}
-          {sections(placed.first)}
-          {placed.more.length === 0 ? null : (
-            <WorkflowSettingsMore
-              open={moreOpen}
-              onOpenChange={onMore}
-              groups={moreSections.map(({ title }) => title)}
-              notes={folded.notes}
-              others={folded.others}
-              sharedTitle={gt`Shared by all`}
-              zoneOf={zoneOf}
-              names={called}
-            >
-              {sections(placed.more)}
-            </WorkflowSettingsMore>
-          )}
-          {group.outside === undefined ? null : <Outside outside={group.outside} entry={picked} />}
-
-          <History
-            environmentId={environmentId}
-            group={group}
-            // The saved ones: an edit not saved yet renames nothing that was.
-            called={settingsNames(group, group.values.entries, titleOf)}
-            onUndo={(version) => void undoNow(version)}
-            busy={busy || !canSave}
-          />
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={changed === 0 || busy}
+            onClick={() => {
+              setDraft(group.values);
+              setProblems([]);
+              setDiscards((count) => count + 1);
+            }}
+          >
+            <T>Discard</T>
+          </Button>
+          <Button
+            size="sm"
+            disabled={changed === 0 || busy || !canSave}
+            onClick={() => void saveNow()}
+          >
+            {gt`${plural(
+              { changed },
+              {
+                "=0": "Save",
+                one: part`Save ${{ changed }} change`,
+                other: part`Save ${{ changed }} changes`,
+              },
+            )}`}
+          </Button>
         </div>
       </div>
-    </div>
+      {group.runsUnderWay === 0 && changed === 0 ? null : (
+        <p className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+          {group.runsUnderWay > 0 ? (
+            <T>
+              Runs under way (<Var>{group.runsUnderWay}</Var>) keep the settings they started with.
+              A change applies to runs that start after you save.
+            </T>
+          ) : (
+            <T>
+              A change applies to runs that start after you save. Runs keep what they started with.
+            </T>
+          )}
+        </p>
+      )}
+      {shownWaiting && group.waiting !== undefined ? (
+        <p className="px-1 text-sm text-muted-foreground">
+          <T>
+            It stays off until the server has it on its list. Its read-only settings come from there
+            too.
+          </T>
+        </p>
+      ) : shownEntry !== undefined && !shownEntry.on ? (
+        <p className="px-1 text-sm text-muted-foreground">
+          <T>Turned off: no new runs start for it. Its settings are kept.</T>
+        </p>
+      ) : null}
+      {problemsAt(problems, picked, null).map((problem) => (
+        <p key={problem.message} className="px-1 text-sm text-destructive-foreground" role="alert">
+          {problem.message}
+        </p>
+      ))}
+      {problemsAt(problems, null, null)
+        .filter(() => picked !== null)
+        .map((problem) => (
+          <p
+            key={problem.message}
+            className="px-1 text-sm text-destructive-foreground"
+            role="alert"
+          >
+            {problem.message}
+          </p>
+        ))}
+
+      {picked === null || group.outside === undefined ? null : (
+        <BeforeItRuns outside={group.outside} entry={picked} saved={savedEntry !== undefined} />
+      )}
+      {sections(placed.first)}
+      {placed.more.length === 0 ? null : (
+        <WorkflowSettingsMore
+          open={moreOpen}
+          onOpenChange={onMore}
+          groups={moreSections.map(({ title }) => title)}
+          notes={folded.notes}
+          others={folded.others}
+          sharedTitle={gt`Shared by all`}
+          zoneOf={zoneOf}
+          names={called}
+        >
+          {sections(placed.more)}
+        </WorkflowSettingsMore>
+      )}
+      {group.outside === undefined ? null : <Outside outside={group.outside} entry={picked} />}
+
+      <History
+        environmentId={environmentId}
+        group={group}
+        // The saved ones: an edit not saved yet renames nothing that was.
+        called={settingsNames(group, group.values.entries, titleOf)}
+        onUndo={(version) => void undoNow(version)}
+        busy={busy || !canSave}
+      />
+    </WorkflowSettingsFrame>
   );
 }
 
@@ -1181,6 +1125,7 @@ export function FieldRow({
 }) {
   const changed = !sameValue(value, saved);
   const shownDefault = field.default === undefined ? null : valueText(field, field.default);
+  const help = helpOf(field);
   return (
     <div className="flex flex-col gap-2 px-3 py-3 sm:px-4 md:flex-row md:items-start md:justify-between md:gap-6">
       <div className="min-w-0 flex-1 space-y-0.5">
@@ -1198,7 +1143,7 @@ export function FieldRow({
             </Badge>
           ) : null}
         </div>
-        {field.help ? <p className="text-xs text-muted-foreground">{field.help}</p> : null}
+        {help ? <p className="text-xs text-muted-foreground">{help}</p> : null}
         {field.confirm ? <ReadOnlyNote /> : null}
         {sameValue(value, field.default) ? null : shownDefault !== null ? (
           <p className="text-xs text-muted-foreground">
@@ -1231,6 +1176,7 @@ export function FieldControl({
   value,
   project,
   found,
+  takes,
   asks,
   asksPictures = true,
   disabled,
@@ -1242,6 +1188,8 @@ export function FieldControl({
   readonly project: ProjectId | null;
   /** What the server found it can be, for a field that says it does. */
   readonly found?: ReadonlyArray<WorkflowSettingsFound> | undefined;
+  /** For a number of times: the span that each one takes. */
+  readonly takes?: Json | undefined;
   /** For a field of folders: whose they are. */
   readonly asks?: FolderAsks | undefined;
   /** Whether a reviewer's switch for pictures shows. */
@@ -1251,6 +1199,7 @@ export function FieldControl({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const own = { field, value, disabled, onChange };
   switch (field.kind) {
     case "switch":
       return (
@@ -1262,6 +1211,7 @@ export function FieldControl({
         />
       );
     case "number":
+      if (field.picks !== undefined) return <PickedNumber {...own} takes={takes} />;
       return (
         <NumberField
           size="sm"
@@ -1422,6 +1372,17 @@ export function FieldControl({
             onChange={onChange}
           />
         );
+      }
+      switch (pickOf(field)) {
+        case "zone":
+          return <PickedZone {...own} />;
+        case "time":
+          return <PickedTimes {...own} several={false} />;
+        case "times":
+          return <PickedTimes {...own} several />;
+        case "sites":
+          return <PickedSites {...own} />;
+        case null:
       }
       return (
         <Input
