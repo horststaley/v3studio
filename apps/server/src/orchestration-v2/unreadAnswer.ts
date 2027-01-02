@@ -24,6 +24,7 @@ import { isUnreadSteer } from "./NotificationMailbox.ts";
 import {
   isBackgroundWakeRunForShell,
   isQuietRunForShell,
+  type ProjectionRecords,
   type ProjectionStoreV2Shape,
 } from "./ProjectionStore.ts";
 
@@ -32,6 +33,8 @@ const START_LENGTH = 240;
 const READ_LENGTH = 2_000;
 /** How far back a run that no one asked for looks for the message it carries on. */
 const WAKES_READ = 50;
+/** And through how many runs, each carried on by the next. */
+const CARRIED_ON_READ = 20;
 /** A chat left unread for long counts no further than this. */
 const EARLIER_KEPT = 99;
 
@@ -70,6 +73,10 @@ const isWake = (message: OrchestrationV2ConversationMessage) =>
   message.notification !== undefined ||
   message.delegatedCompletion !== undefined ||
   idleCompactionOf(message) !== undefined;
+
+/** What the owner answered on a card in the chat, kept as a message: no ask of its own. */
+const isReply = ({ id }: OrchestrationV2ConversationMessage) =>
+  id.startsWith("approval-feedback:") || id.startsWith("async-answer:");
 
 /** Steered into a run that ended before the agent read it: it gets a run of its own. */
 const isUnread = (
@@ -117,8 +124,25 @@ const workOf = Effect.fn("orchestrationV2.noteAnswer.work")(function* (
   });
 });
 
-/** The owner's message that a run started by the server carries on, or null when it is another's. */
-const askBefore = Effect.fn("orchestrationV2.noteAnswer.ask")(function* (
+const RUN_RECORDS = ["runs", "messages", "turnItems"] as const;
+type RunRecords = Pick<ProjectionRecords<(typeof RUN_RECORDS)[number]>, "messages" | "turnItems">;
+
+/** What the owner wrote that the agent was given, or what it was only told to carry on with. */
+const lastAsk = ({ messages, turnItems }: RunRecords) =>
+  messages.findLast(
+    (message) => isOwnersMessage(message) && !isReply(message) && !isUnread(turnItems, message),
+  );
+
+/** The run that `run`, started by `sent`, carries on, where the server kept it. */
+const carriedOnRun = (run: OrchestrationV2Run, sent: OrchestrationV2ConversationMessage) =>
+  run.usageLimitContinuationOfRunId ??
+  run.restartContinuationOfRunId ??
+  run.manualContinuationOfRunId ??
+  sent.delegatedCompletion?.parentRunId ??
+  sent.notification?.sourceRunId;
+
+/** The owner's message before a run that only carries on, or null when the last was another's. */
+const askBefore = Effect.fn("orchestrationV2.noteAnswer.askBefore")(function* (
   store: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
   run: OrchestrationV2Run,
 ) {
@@ -132,24 +156,67 @@ const askBefore = Effect.fn("orchestrationV2.noteAnswer.ask")(function* (
       turnItemStatuses: ["pending"],
     },
   );
-  const given = messages.filter((message) => !isWake(message) && !isUnread(turnItems, message));
+  const given = messages.filter(
+    (message) => !isWake(message) && !isReply(message) && !isUnread(turnItems, message),
+  );
   const { runs } = yield* store.getThreadRecords(run.threadId, ["runs"], {
     runIds: given.flatMap(({ runId }) => runId ?? []),
   });
   // One that still waits, or came after, is no part of what this run was told.
-  const begun = new Set(
+  const begun = new Map(
     runs
       .filter(({ ordinal, startedAt }) => startedAt !== null && ordinal <= run.ordinal)
-      .map(({ id }) => id),
+      .map((each) => [each.id, each]),
   );
-  const ask = given.findLast(({ runId }) => runId !== null && begun.has(runId));
+  const ask = given.findLast(({ id, runId }) => {
+    const its = runId === null ? undefined : begun.get(runId);
+    // The server's own "Continue where you left off." after a usage limit.
+    const resumes = its?.usageLimitContinuationOfRunId !== undefined && its.userMessageId === id;
+    return its !== undefined && !resumes;
+  });
   return ask !== undefined && isOwnersMessage(ask) ? ask : null;
+});
+
+/** The owner's message that a run answers, its own or the one it carries on; null when it is another's. */
+const askOf = Effect.fn("orchestrationV2.noteAnswer.askOf")(function* (
+  store: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
+  answering: OrchestrationV2Run,
+  given: RunRecords,
+) {
+  let run = answering;
+  let records = given;
+  for (let step = 0; step < CARRIED_ON_READ; step++) {
+    const ask = lastAsk(records);
+    if (ask !== undefined) return ask;
+    const sent = records.messages.find((message) => message.id === run.userMessageId);
+    if (sent === undefined) return null;
+    const sourceId = carriedOnRun(run, sent);
+    const source =
+      sourceId === undefined
+        ? undefined
+        : yield* store.getThreadRecords(run.threadId, RUN_RECORDS, {
+            runIds: [sourceId],
+            messageRunIds: [sourceId],
+            turnItemRunIds: [sourceId],
+            turnItemTypes: ["user_message"],
+            turnItemStatuses: ["pending"],
+          });
+    const before = source?.runs.find(({ id }) => id === sourceId);
+    if (source === undefined || before === undefined) {
+      return isWake(sent) || isReply(sent) || sourceId !== undefined
+        ? yield* askBefore(store, run)
+        : null;
+    }
+    run = before;
+    records = source;
+  }
+  return yield* askBefore(store, run);
 });
 
 /**
  * The thread with the answer of a run that just ended, or null when the run leaves nothing new to
- * read. Reads that run and the work still out; for a run the server started also the last few messages
- * sent, to see whose ask it carries on.
+ * read. Reads that run and the work still out; for a run the server started also those
+ * it carries on, or the last few messages sent, to see whose ask it was.
  */
 export const noteAnswer = Effect.fn("orchestrationV2.noteAnswer")(function* (
   store: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
@@ -160,20 +227,16 @@ export const noteAnswer = Effect.fn("orchestrationV2.noteAnswer")(function* (
   // Put away by the owner since the run ended; see `thread.settle`.
   if (thread.settledOverride === "settled" && thread.unreadAnswer === null) return null;
   const dispatches = thread.workflowRun !== undefined;
-  const { runs, messages, turnItems } = yield* store.getThreadRecords(
-    thread.id,
-    ["runs", "messages", "turnItems"],
-    {
-      runIds: [runId],
-      messageRunIds: [runId],
-      turnItemRunIds: [runId],
-      // Only a dispatcher's run can end with no news, which its tools tell.
-      turnItemTypes: dispatches
-        ? ["user_message", "assistant_message", "dynamic_tool"]
-        : ["user_message", "assistant_message"],
-      turnItemStatuses: ["pending", "completed"],
-    },
-  );
+  const { runs, messages, turnItems } = yield* store.getThreadRecords(thread.id, RUN_RECORDS, {
+    runIds: [runId],
+    messageRunIds: [runId],
+    turnItemRunIds: [runId],
+    // Only a dispatcher's run can end with no news, which its tools tell.
+    turnItemTypes: dispatches
+      ? ["user_message", "assistant_message", "dynamic_tool"]
+      : ["user_message", "assistant_message"],
+    turnItemStatuses: ["pending", "completed"],
+  });
   const run = runs.find((candidate) => candidate.id === runId);
   if (run?.status !== "completed" || run.completedAt === null) return null;
   const done = turnItems.filter((item) => item.status === "completed");
@@ -181,24 +244,23 @@ export const noteAnswer = Effect.fn("orchestrationV2.noteAnswer")(function* (
   const text = answer === undefined ? "" : answerStart(answer.text);
   if (answer === undefined || text === "") return null;
 
-  let ask: OrchestrationV2ConversationMessage | null =
-    messages.findLast((message) => isOwnersMessage(message) && !isUnread(turnItems, message)) ??
-    null;
+  let ask: OrchestrationV2ConversationMessage | null;
   let interim = false;
   if (dispatches) {
     if (isQuietRunForShell(run, { messages, turnItems: done, thread })) return null;
+    ask = lastAsk({ messages, turnItems }) ?? null;
   } else {
+    // What the owner told it on a card is an ask only when nothing else is.
+    ask =
+      (yield* askOf(store, run, { messages, turnItems })) ??
+      messages.findLast((message) => isOwnersMessage(message) && isReply(message)) ??
+      null;
+    if (ask === null) return null;
     const work = yield* workOf(store, thread, run);
-    if (ask === null) {
-      const sent = messages.find((message) => message.id === run.userMessageId);
-      if (sent === undefined || !isWake(sent)) return null;
-      // A monitor wakes the agent once a line: what it says then is no answer until the monitor ends.
-      const latestRunBackgroundWake = isBackgroundWakeRunForShell(run, { messages });
-      if (monitorHoldsWakeCompletion({ latestRunBackgroundWake, pendingBackgroundTasks: work }))
-        return null;
-      ask = yield* askBefore(store, run);
-      if (ask === null) return null;
-    }
+    // A monitor wakes the agent once a line: what it says then is no answer until the monitor ends.
+    const latestRunBackgroundWake = isBackgroundWakeRunForShell(run, { messages });
+    if (monitorHoldsWakeCompletion({ latestRunBackgroundWake, pendingBackgroundTasks: work }))
+      return null;
     interim = backgroundWorkHoldsCompletion(work);
   }
 

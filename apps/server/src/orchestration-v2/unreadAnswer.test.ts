@@ -106,12 +106,14 @@ interface Turn {
     string | (Partial<Extract<OrchestrationV2TurnItem, { type: "assistant_message" }>> & object)
   >;
   readonly status?: OrchestrationV2Run["status"];
+  /** The run that the server carries on with this one. */
+  readonly resumes?: Pick<OrchestrationV2Run, "usageLimitContinuationOfRunId">;
 }
 
 /** Turn `n` of the chat, sent and ended in its minute. */
 const run = Effect.fn(function* (
   n: number,
-  { sent, steered, steerUnread, said, status }: Turn = {},
+  { sent, steered, steerUnread, said, status, resumes }: Turn = {},
 ) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const runId = RunId.make(`run-${n}`);
@@ -130,7 +132,7 @@ const run = Effect.fn(function* (
       providerInstanceId: instanceId,
       modelSelection,
       providerThreadId: null,
-      userMessageId: messageId,
+      userMessageId: sent?.id ?? messageId,
       rootNodeId: null,
       activeAttemptId: null,
       status: status ?? "completed",
@@ -139,6 +141,7 @@ const run = Effect.fn(function* (
       completedAt: status === "running" || status === "queued" ? null : completedAt,
       checkpointId: null,
       contextHandoffId: null,
+      ...resumes,
     },
   });
   const write = (message: Partial<OrchestrationV2ConversationMessage>) => {
@@ -463,6 +466,69 @@ describe("the answer the owner hasn't read", () => {
       expect(yield* unread).toMatchObject({ text: "Two agents look at it.", count: 2 });
       yield* turn(4, { sent: wake("completed"), said: ["Both found it."] });
       expect(yield* unread).toMatchObject({ text: "Both found it.", count: 2 });
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("is what the agent says once it goes on by itself after a usage limit", () =>
+    Effect.gen(function* () {
+      yield* createThread();
+      const server = { createdBy: "agent", creationSource: "server" } as const;
+      const asked = (n: number) =>
+        IdAllocator.derive.userTurnItem({ messageId: MessageId.make(`sent-${n}`) });
+      yield* turn(1, { status: "failed" });
+      const resumes = (n: number) => ({ usageLimitContinuationOfRunId: RunId.make(`run-${n}`) });
+      yield* turn(2, { sent: server, resumes: resumes(1), status: "failed" });
+      yield* turn(3, { sent: server, resumes: resumes(2) });
+      expect(yield* unread).toMatchObject({ text: "Answer 3", askItemId: asked(1) });
+      // What it had going by itself ends later: nothing says which run that was for.
+      yield* turn(4, { sent: wake("completed") });
+      expect(yield* unread).toMatchObject({ text: "Answer 4", askItemId: asked(1) });
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("is to the run whose tasks ended, whoever wrote since", () =>
+    Effect.gen(function* () {
+      yield* createThread();
+      yield* turn(1);
+      const scheduled = { scheduledTaskId: ScheduledTaskId.make("task-1") };
+      yield* turn(2, { sent: scheduled });
+      const tasksOf = (n: number) =>
+        ({
+          createdBy: "agent",
+          creationSource: "server",
+          delegatedCompletion: { parentRunId: RunId.make(`run-${n}`), generation: 1, taskIds: [] },
+        }) as const;
+      yield* turn(3, { sent: tasksOf(2) });
+      expect(yield* unread).toMatchObject({ text: "Answer 1", count: 1 });
+      yield* turn(4, { sent: tasksOf(1) });
+      expect(yield* unread).toMatchObject({
+        text: "Answer 4",
+        askItemId: IdAllocator.derive.userTurnItem({ messageId: MessageId.make("sent-1") }),
+      });
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("names the ask, not what the owner wrote on a card since", () =>
+    Effect.gen(function* () {
+      yield* createThread();
+      const askOf = (id: string) =>
+        IdAllocator.derive.userTurnItem({ messageId: MessageId.make(id) });
+      const reply = (n: number) => ({ id: MessageId.make(`approval-feedback:${n}`) });
+      yield* turn(1, { steered: reply(1) });
+      expect(yield* unread).toMatchObject({ text: "Answer 1", askItemId: askOf("sent-1") });
+      // A question that outlived its turn: the answer starts another.
+      const late = MessageId.make("async-answer:2");
+      yield* turn(2, { sent: { id: late } });
+      expect(yield* unread).toMatchObject({ text: "Answer 2", askItemId: askOf("sent-1") });
+      // Another's turn, in which the owner wrote nothing else.
+      yield* turn(3, {
+        sent: { scheduledTaskId: ScheduledTaskId.make("task-1") },
+        steered: reply(3),
+      });
+      expect(yield* unread).toMatchObject({
+        text: "Answer 3",
+        askItemId: askOf("approval-feedback:3"),
+      });
     }).pipe(Effect.provide(layer)),
   );
 
