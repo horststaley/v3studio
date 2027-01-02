@@ -592,6 +592,13 @@ class LoopChecksTests(unittest.TestCase):
         service.step()
         self.assertEqual(self.posted(), [(A, "success", self.NEEDLESS)])
 
+    def test_runs_what_has_the_label_while_it_cannot_tell_whether_a_run_is_needed(self):
+        self.answers_all(A)
+        (self.world / "unsure").touch()
+        self.ran()
+        self.assertEqual(self.lines("started"), [A])
+        self.assertEqual(self.posted()[-1], (A, "success", "Passed in 1 min"))
+
     def test_a_status_from_a_run_by_hand_is_left_alone(self):
         self.answers_all()
         for state in "pending", "success", "failure":

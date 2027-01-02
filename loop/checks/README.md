@@ -138,7 +138,8 @@ card, and its briefs tell the builder about the label. A walk of some hours need
 | `private`    | The files in `{out}` that never leave the machine, as patterns in which `*` stands for anything, folders too. Optional |
 | `lock`       | The file the tool locks while it runs, so that a run started by hand or by loopd isn't taken for a slow one. Optional  |
 
-A `skip` command that ends any other way is tried again at the next look. Until then the commit has no status.
+A `skip` command that ends any other way is tried again at the next look. Until then a commit without the label has no
+status, and one with it is run.
 
 The checks run one at a time, those of all repositories together, the longest waiting first. Whether the machine has room
 is the command's to say, by an exit status in `later`, as `x86sim.sh` does with 4. A second check, such as one for frame
