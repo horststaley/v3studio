@@ -38,7 +38,8 @@ project's dispatcher look at what it found ("Each night", in the [loop's guide](
   message sent while the night's run is still going joins that run, and V3 Studio goes on with it as the night's: it
   stops it after 3 hours, and reports what it found. For an account with conversations each message counts as another
   run, but V3 Studio can't always tell: once that one has taken several hundred steps, Aristotle's CLI no longer says
-  when it was asked for, and V3 Studio takes it for the night's.
+  when it was asked for, and V3 Studio takes it for the night's. And a message that comes in the seconds in which V3
+  Studio stops the night's run is stopped with it.
 - **No night starts a review while an earlier one is still going.** It is red, and the next one covers its code. To review
   sooner, wait for V3 Studio's report or cancel the run on Aristotle, and then start the workflow by hand.
 - **It is red for more than one reason.** Exit code 1: Aristotle refuted a property, or stopped with a question. Code 8:

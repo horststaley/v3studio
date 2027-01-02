@@ -905,6 +905,8 @@ interface Past {
   readonly task?: FakeProject["task"];
   /** How many hours ago its run on Aristotle began; just now by default. */
   readonly began?: number;
+  /** Someone starts another run there as the night's properties are listed. */
+  readonly next?: true;
   /** When GitHub made it; just now by default. */
   readonly made?: number;
   /** From the workflow file before nights went on from any that reviewed. */
@@ -982,6 +984,7 @@ const studio = async () => {
           created: hoursAgo(now, past.began ?? 0),
           ...(past.works === undefined ? {} : { endsAtLookup: lookups + past.works + 1 }),
           ...(past.waits === undefined ? {} : { startsAtLookup: lookups + past.waits + 1 }),
+          ...(past.next === undefined ? {} : { nextAtList: hoursAgo(now, 0) }),
           task,
           properties: found,
         });
@@ -1396,6 +1399,27 @@ describe("reading Aristotle's nights", () => {
               ]);
               expect(read.title).toBe("example: a night's run on Aristotle can't be stopped");
               expect(new Set(s.cancels())).toEqual(new Set(["p-2-0-run"]));
+            }),
+          );
+        }),
+      )
+      .finally(s.close);
+  });
+
+  it("tells no fault of a project where another run began while it was read", async () => {
+    const s = await studio();
+    await s.w
+      .run(
+        Effect.gen(function* () {
+          yield* begun(s);
+          yield* s.w.serve(
+            Effect.gen(function* () {
+              yield* s.night(1, { how: 1, found: PUSH, began: 1, next: true });
+              const [read] = ends(yield* s.w.nights);
+              expect(read).toContain("not checked, as someone has written or started another run");
+              expect(read).not.toContain("refuted");
+              yield* s.w.watch;
+              expect(told(s)).toEqual([]);
             }),
           );
         }),

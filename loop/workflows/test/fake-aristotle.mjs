@@ -597,6 +597,10 @@ if (command === "properties") {
     process.exit(6);
   }
   const project = state.projects.find((each) => each.id === args[1]);
+  if (project.nextAtList !== undefined) {
+    project.task = { ...project.task, created_at: project.nextAtList };
+    write(state);
+  }
   // A declaration has its status as a number, and no `outcome`, which only `show` gives.
   const declarations = (project.properties ?? []).map(({ outcome, states, at, ...held }) =>
     project.ended === undefined

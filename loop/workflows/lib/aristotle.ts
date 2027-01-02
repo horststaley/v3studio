@@ -1148,7 +1148,8 @@ const BILLED = {
 /** What the run in the project named `name` came to, which something else started. It only reads. */
 export const endedNamed = (config: AristotleConfig, name: string) =>
   attempt(async (signal): Promise<Elsewhere> => {
-    const exit = await exec(config, ["show", "--json", "--", name], LOOK_MS, signal);
+    const show = () => exec(config, ["show", "--json", "--", name], LOOK_MS, signal);
+    const exit = await show();
     if (exit.code === 2) return { state: "several" };
     if (exit.code === 4 && NO_PROJECT.test(exit.stderr)) return { state: "none" };
     const reply = json(exit);
@@ -1185,6 +1186,12 @@ export const endedNamed = (config: AristotleConfig, name: string) =>
     if (!whole && cutBy === null) return { state: "short", why: null, url };
     const listed = await declarationsOf(config, project, CALL_MS, signal);
     if (listed === null) return unread("Aristotle didn't list its properties");
+    // Those are the project's, of whichever run: one that began since the look may have some among them.
+    const after = await show();
+    if (after.code !== 0) {
+      return unread(said(after) || `Aristotle's CLI exited ${after.code ?? "early"}`);
+    }
+    if (madeAfter(json(after)) > FIRST_MS) return { state: "continued" };
     const properties = listed
       .filter(
         (each) =>
@@ -1251,7 +1258,8 @@ export type Stopped =
 /**
  * Stops the run the project named `name` was made for, if that is its latest and it is still at work:
  * "over" if it ended before. Call it for one just seen at work: one cancelled since counts as stopped
- * here, as by this step before a restart.
+ * here, as by this step before a restart. The CLI cancels whatever a conversation project is at, so one
+ * begun there between the look and the cancel is stopped in its place.
  */
 export const stopNamed = (config: AristotleConfig, name: string) =>
   attempt(async (signal): Promise<Stopped> => {
