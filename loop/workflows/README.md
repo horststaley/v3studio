@@ -1216,7 +1216,7 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
   look at pictures, and is read only with them. `check` names a check of `loop/checks` that answers
   every pull request and takes pictures, such as `{ "name": "iPhone check", "guide":
   "docs/operations/09_iphone-pictures.md" }`: `guide` is the file in the repository that the builder's
-  brief points to. Give such a project enough looks for a walk of some hours. Without `pictures`, no change needs pictures. The builder's and reviewers' briefs name the
+  brief points to. Give such a project enough looks for the check's longest wait and run (`loop/checks/README.md`). Without `pictures`, no change needs pictures. The builder's and reviewers' briefs name the
   screens, and say to take and look at pictures.
 - `environment` runs the project's agents on a linked machine. Work sent back always starts
   a new builder thread on the PR's branch. The cleanup can't reach that machine, so the run

@@ -117,8 +117,10 @@ pull request has to carry the label. With a `skip` command, only one that needs 
 **A check that takes pictures.** Name it in the project's `pictures.check` (`loop/workflows/README.md`), as the iPhone
 check is. The run then waits for its answer on every pull request, and sends the builder back if the label is missing.
 It brings the pictures that the page's `files/differs.txt` names, from `files/differs/`, to the reviewers and the merge
-card, and its briefs tell the builder about the label. Give the project 360 looks, which are 12 hours: a walk takes up
-to an hour when all goes well, but with its waits and a second try it may take the 11 hours that the example allows it.
+card, and its briefs tell the builder about the label. The run stops when its looks at the checks run out, so give the
+project more of them than `wait_hours` and `minutes` take together. For the iPhone check's example that is 17 hours, 6
+of waiting for a build or for room and 11 of walking: 540 looks, 2 minutes apart, are 18. A walk takes up to an hour
+when all goes well. One that has to wait for other pull requests' walks first takes longer than the two settings say.
 
 ## Settings
 
