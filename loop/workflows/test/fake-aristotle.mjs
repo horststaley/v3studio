@@ -473,6 +473,21 @@ if (command === "tasks") {
   });
   process.exit(0);
 }
+if (command === "cancel") {
+  // By the run's own id, never another's. A refusal leaves it at work.
+  const project = state.projects.find((each) => `${each.id}-run` === args.at(-1));
+  if (project === undefined || (state.refusesCancels ?? 0) > 0) {
+    state.refusesCancels = (state.refusesCancels ?? 1) - 1;
+    write(state);
+    process.stderr.write("Error: the server didn't take it\n");
+    process.exit(3);
+  }
+  project.ended = "CANCELED";
+  delete project.endsAtLookup;
+  write(state);
+  print({ agent_task_id: args.at(-1), status: "CANCELED" });
+  process.exit(0);
+}
 if (command === "show" && args[1] === "--json" && args[2] === "--") {
   // Rate limited, with nothing on stdout.
   if (state.lookupLimited === true) process.exit(6);
@@ -496,10 +511,11 @@ if (command === "show" && args[1] === "--json" && args[2] === "--") {
     // Started elsewhere, as GitHub's nightly jobs do.
     print({
       project_id: project.id,
-      project: { project_id: project.id },
+      project: { project_id: project.id, name: project.name, created_at: project.created },
       task: {
-        agent_task_id: project.id,
+        agent_task_id: `${project.id}-run`,
         status: state.lookups < (project.endsAtLookup ?? 0) ? "IN_PROGRESS" : project.ended,
+        created_at: project.created,
         ...project.task,
       },
       web_url: page(project.id),

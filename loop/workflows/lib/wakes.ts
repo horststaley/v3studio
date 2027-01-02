@@ -132,8 +132,16 @@ export const WakeEvent = Schema.Struct({
       first: Schema.Number,
       /** Whether Aristotle didn't check what it refuted, as its run was cut short. */
       unsure: Schema.Boolean,
+      /** Whether they are faults of earlier nights that the dispatcher hasn't settled. */
+      again: Schema.optional(Schema.Boolean),
+      /** What the night left unchecked, where it is incomplete. */
+      rest: Schema.optional(Schema.String),
       faults: Schema.Array(
         Schema.Struct({
+          /** The number the dispatcher settles it by; absent from one queued before they had one. */
+          id: Schema.optional(Schema.Number),
+          /** What it was settled as, where it was before this night found it again. */
+          was: Schema.optional(Schema.String),
           name: Schema.String,
           at: Schema.NullOr(Schema.String),
           states: Schema.String,
@@ -634,25 +642,33 @@ const reported = (lines: ReadonlyArray<string>) =>
     ? ""
     : ` Its report, as the project's own program wrote it: ${lines.map(quote).join(", ")}.`;
 
-const nightly = ({ faults, all, first, unsure }: NonNullable<WakeEvent["night"]>) =>
+const nightly = (
+  { faults, all, first, unsure, rest, again }: NonNullable<WakeEvent["night"]>,
+  title: string,
+) =>
   [
-    ` refuted ${all === 1 ? "a property" : `${all} properties`} of the code on the base branch that you weren't told of.`,
+    again === true
+      ? `The nightly reviews of ${quote(title)} found ${all === 1 ? "a fault" : `${all} faults`} that you haven't settled.`
+      : `The nightly review ${quote(title)} refuted ${all === 1 ? "a property" : `${all} properties`} of the code on the base branch that you weren't told of.`,
     unsure
-      ? ` It was cut short before Aristotle checked ${all === 1 ? "it, so it" : "them, so each"} is only a claim, which may be wrong.`
+      ? again === true
+        ? " Aristotle didn't check all of them, so any may be only a claim, which may be wrong."
+        : ` It was cut short before Aristotle checked ${all === 1 ? "it, so it" : "them, so each"} is only a claim, which may be wrong.`
       : "",
+    rest === undefined ? "" : ` The night is incomplete: ${quote(rest)}.`,
     faults.length === all
       ? ""
       : faults.length === 1
-        ? ` Here is number ${first}.`
-        : ` Here are ${first} to ${first + faults.length - 1}.`,
+        ? ` Here is the last of them.`
+        : ` Here are ${first} to ${first + faults.length - 1} of them.`,
     ...faults.map(
-      ({ name, at, states, why, before, near }, index) =>
-        ` (${first + index}) ${quote(name)}${at === null ? "" : `, at ${quote(at)}`}${states === "" ? "" : `, says: ${quote(states)}`}.${why === "" ? "" : ` It doesn't hold: ${quote(why)}.`}${before.length === 0 ? "" : ` Found in that ${near === "file" ? "file before, maybe in another function" : "function before"}: ${before.map(quote).join(", ")}.`}`,
+      ({ id, name, at, states, why, before, near, was }) =>
+        ` ${id === undefined ? "A fault" : `Fault ${id}`}: ${quote(name)}${at === null || at === "" ? "" : `, at ${quote(at)}`}${states === "" ? "" : `, says: ${quote(states)}`}.${why === "" ? "" : ` It doesn't hold: ${quote(why)}.`}${was === undefined ? "" : ` You settled it before as ${quote(was)}.`}${before.length === 0 ? "" : ` Found in that ${near === "file" ? "file before, maybe in another function" : "function before"}: ${before.map(quote).join(", ")}.`}`,
     ),
   ].join("");
 /** What the dispatcher does about a night's faults: once in a message, however many events tell them. */
 const NIGHTLY =
-  "What to do about what a nightly review refuted: until a night passes, each one reviews the same code again and words what it finds anew, so first look at the project's open tickets and your own open proposals: where one covers a fault, or it is one found before in other words, propose nothing for it. Then read the code, and judge by it whether each is real; the run's steps say more of the first few. Several often have one cause: propose one ticket for each cause that is real, not one for each property. The card only the owner sees, but a ticket and its pull request may be public: in the ticket say what is wrong and where, and that it is a fault Aristotle's nightly review found, but not how to set it off, and put there no link to Aristotle, no id of its projects and no account's name. Once its run is going, send its builder how to set the fault off as a message, which stays here.";
+  "What to do about what a nightly review refuted: no later night reviews that code again unless it changes, so each fault is kept until you settle it, and told to you again every three days. First look at the project's open tickets and your own open proposals: where one covers a fault, or it is one found before in other words, propose nothing for it. Then read the code, and judge by it whether each is real; the run's steps say more of the first few. Several often have one cause: propose one ticket for each cause that is real, not one for each property. The card only the owner sees, but a ticket and its pull request may be public: in the ticket say what is wrong and where, and that it is a fault Aristotle's nightly review found, but not how to set it off, and put there no link to Aristotle, no id of its projects and no account's name. Once its run is going, send its builder how to set the fault off as a message, which stays here. Settle each fault by its number with `t3_dispatch` settle: as ticket once the ticket for it is filed, or one that is there covers it; as turned down when the owner says no to your proposal; as no fault when the code shows that it is none. A proposal the owner hasn't answered settles nothing.";
 
 const WROTE: Record<Waiting["from"]["kind"], string> = {
   thread: "The agent of another thread",
@@ -689,9 +705,7 @@ const line = (event: WakeEvent) => {
     case "reviewed":
       return event.reviews === undefined ? "" : `${run}${found(event.reviews)}${link}`;
     case "night":
-      return event.night === undefined
-        ? ""
-        : `The nightly review ${quote(event.title)}${nightly(event.night)}${link}`;
+      return event.night === undefined ? "" : `${nightly(event.night, event.title)}${link}`;
     case "message":
       return event.message === undefined ? "" : wrote(event.message);
     case "report":

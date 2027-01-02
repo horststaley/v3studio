@@ -42,6 +42,8 @@ describe("a dispatcher's run, in words", () => {
     expect(why("night", { night: { all: 1, first: 1, unsure: false, faults: [fault] } })).toBe(
       "Aristotle's nightly review found something",
     );
+    const again = { all: 1, first: 1, unsure: false, again: true, faults: [fault] };
+    expect(why("night", { night: again })).toBe("Faults of Aristotle's nights aren't settled");
     expect(why("edited")).toBe("GEN-249 was edited without your Yes");
     expect(why("again")).toBe("GEN-249 is reviewed once more: you changed its ticket");
     expect(why("unsettled", { detail: "Go on?" })).toBe("GEN-249's review isn't settling");

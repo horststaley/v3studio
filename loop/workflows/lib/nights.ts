@@ -1,27 +1,27 @@
-// Aristotle's nightly reviews, which GitHub runs on the base branch: a look every quarter of an hour
-// for a night that ended or never came, and one run for each, which reads how its job ended and what
-// Aristotle found, and tells the project's dispatcher of faults it wasn't told of. Nothing here starts
-// a night, or anything on Aristotle.
+// Aristotle's nightly reviews, which GitHub runs: a look every quarter of an hour for a night that ended
+// or never came, and one run for each, which reads what it found and tells the project's dispatcher. A
+// fault is told again until that settles it. Nothing here starts a night, or anything on Aristotle; a
+// night's own run that still goes on there after HOURS_MOST is stopped.
 import * as aristotle from "./aristotle.ts";
 import * as github from "./github.ts";
 import * as keys from "./keys.ts";
 import {
   Came,
   cameOf,
-  clears,
   compared,
-  compares,
   type Fault,
   faultPoint,
+  HOURS_MOST,
   inFolder,
-  isOlder,
   isUnsure,
   isWhole,
   Known,
   lookedAt,
   nightText,
+  openAt,
   partText,
   shortWhy,
+  toldOf,
   tryOf,
   Watch,
   whereText,
@@ -48,15 +48,25 @@ const { workflow, step, sleep, title, stop, skip, start, store, every } = T3;
 export const NIGHT = "loop-night";
 
 /**
- * How long a read waits before it tries again, how often it does, and how often nights are looked for.
- * `going` and `goings` are the same for a run Aristotle still has at work, as one the job's cancel
- * didn't reach: 6 hours, so that it is read before the next night.
+ * How long a read waits before it tries again, and how often nights are looked for. No later night
+ * finds what one left unread, so a read goes on for about a day: each wait is twice the one before, up
+ * to `going`.
  */
 export const TIMES = {
   again: 2 * 60_000,
+  /**
+   * How often GitHub is asked for a night with its log, each wait twice the one before, and then without
+   * it, each `going` apart: for a day, as no one stops a run of a night that can't be read.
+   */
   tries: 5,
+  bare: 96,
+  /** How often Aristotle is asked again when it doesn't answer. */
+  unread: 100,
+  /** The wait while the night's run is at work, and how often: as long as it may, and a day to stop it in. */
   going: 15 * 60_000,
-  goings: 24,
+  goings: (HOURS_MOST + 24) * 4,
+  /** How long that run may go on. */
+  most: HOURS_MOST * 3_600_000,
   look: 15 * 60_000,
 };
 
@@ -91,7 +101,7 @@ const Night = Schema.Struct({
 const OnGitHub = Schema.Struct({
   /** Whether it is one of the base branch's own, started as a night is. */
   ours: Schema.Boolean,
-  /** Whether it checked all that changed since the last night that passed. */
+  /** Whether the next night goes on from it. */
   whole: Schema.Boolean,
   head: CommitId,
   createdAt: Schema.String,
@@ -108,7 +118,15 @@ const Looked = Schema.Union([
     why: Schema.String,
     /** Whether its run is still at work, rather than unread. */
     going: Schema.Boolean,
+    /** With `going`: how long it may still go on, in milliseconds; none once it has to be stopped. */
+    rest: Schema.optional(Schema.Number),
   }),
+]);
+
+/** What came of stopping a night's run. */
+const Stopping = Schema.Union([
+  Schema.Struct({ state: Schema.Literals(["stopped", "over"]) }),
+  Schema.Struct({ state: Schema.Literal("refused"), why: Schema.String }),
 ]);
 
 const dated = (at: string | number) =>
@@ -156,37 +174,36 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
     night: typeof OnGitHub.Type,
     ended: Ended & { readonly state: "finished" | "short" },
     at: { readonly run: number; readonly attempt: number },
+    /** Whether V3 Studio stopped its run. */
+    stopped: boolean,
   ) {
     const name = projectName(night.repository, at.run, at.attempt);
     const found = yield* aristotle.endedNamed(config, name);
     if (found.state === "unread") {
-      return { state: "again", why: found.why, going: found.going } as const;
+      const { why, going } = found;
+      // From when its job began, where Aristotle doesn't say when it did.
+      const since = found.since ?? Date.parse(night.startedAt);
+      const rest = Math.max(0, since + times.most - (yield* Effect.sync(Date.now)));
+      return { state: "again", why, going, ...(going ? { rest } : {}) } as const;
     }
     if ("url" in found && found.url !== null) yield* T3.link(found.url, "The run on Aristotle");
-    // Its run may have ended all the same, as when only its results didn't come through to the job:
-    // then what it refuted or asks counts.
-    const tells =
-      found.state === "ended" &&
-      (found.asks || found.properties.some(({ outcome }) => outcome === "refuted"));
-    if (ended.state === "short" && !tells) {
-      return { state: "unfinished", why: shortWhy(found, ended.code) } as const;
-    }
     const places =
       "properties" in found
         ? found.properties.flatMap(({ outcome, file }) =>
             outcome === "refuted" && file !== null ? [file] : [],
           )
         : [];
+    const left = "unchecked" in found ? (found.unchecked?.files.length ?? 0) : 0;
     const textsOf = (paths: ReadonlyArray<string>) =>
       Effect.map(
         github.filesAt(p.github, p.repo, night.head, paths),
         ({ read }) => new Map(read.map(({ path, content }) => [path, content])),
       );
-    if (places.length === 0) return cameOf(ended, found, () => undefined, ".");
+    if (places.length + left === 0) return cameOf(ended, found, () => undefined, ".", stopped);
     const file = `.github/workflows/${FILE}`;
     const folder = folderIn((yield* textsOf([file])).get(file) ?? "");
     const texts = yield* textsOf([...new Set(places.map((one) => inFolder(folder, one)))]);
-    return cameOf(ended, found, (path) => texts.get(path), folder);
+    return cameOf(ended, found, (path) => texts.get(path), folder, stopped);
   });
 
   const oneNight = workflow(
@@ -235,7 +252,7 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
           createdAt: got.createdAt,
           startedAt: got.startedAt,
           repository: got.repository,
-          ends: endsOf(got.jobs),
+          ends: endsOf(got.jobs, isWholeNight(got.title)),
         };
       });
       const label = (unread: string) => ({
@@ -262,7 +279,7 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
               "jobs/bare",
               {
                 returns: OnGitHub,
-                retry: { times: 0 },
+                retry: { times: times.bare, schedule: Schedule.spaced(times.going) },
                 label: label("GitHub didn't show the night"),
               },
               reading(true),
@@ -272,12 +289,17 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
       }
       const night = read.value;
       if (!night.ours) return yield* skip(`That run isn't a night of ${p.base}`);
-      yield* title(`${name}: Aristotle's night of ${dated(night.createdAt)}`);
+      const nightTitle = `${name}: Aristotle's night of ${dated(night.createdAt)}`;
+      yield* title(nightTitle);
 
       const check = Effect.fn("nights.check")(function* (part: Part) {
         const ended = night.ends[part];
         if (ended.state !== "finished" && ended.state !== "short") return ended;
+        const short = ended.state === "short" ? ended : undefined;
         let [unread, going] = [0, 0];
+        let stopped = false;
+        /** Why its run couldn't be stopped, as last said. */
+        let refused: string | undefined;
         for (let nth = 1; ; nth++) {
           const looked = yield* step.try(
             nth === 1 ? part : `${part}/${nth}`,
@@ -299,7 +321,7 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
                 bookkeeping: (got) => got.outcome === "failed" || got.value.state === "again",
               },
             },
-            look(p, config, night, ended, at),
+            look(p, config, night, ended, at, stopped),
           );
           const why =
             looked.outcome === "failed"
@@ -308,18 +330,66 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
                 ? looked.value.why
                 : undefined;
           if (looked.outcome === "done" && looked.value.state !== "again") return looked.value;
-          const works =
-            looked.outcome === "done" && looked.value.state === "again" && looked.value.going;
-          if (works ? ++going > times.goings : ++unread > times.tries) {
+          const again =
+            looked.outcome === "done" && looked.value.state === "again" ? looked.value : undefined;
+          const works = again?.going === true;
+          if (works ? ++going > times.goings : ++unread > times.unread) {
             return {
               state: "unfinished",
-              why:
-                ended.state === "short"
-                  ? `${shortWhy(undefined, ended.code)}. V3 Studio couldn't read its run on Aristotle: ${why}`
-                  : `V3 Studio couldn't read it: ${why}`,
+              why: [
+                ...(short === undefined ? [] : [shortWhy(undefined, short)]),
+                works && refused !== undefined
+                  ? `V3 Studio couldn't stop its run on Aristotle, which may still use credits: ${refused}`
+                  : `V3 Studio couldn't read ${short === undefined ? "it" : "its run on Aristotle"}: ${why}`,
+              ].join(". "),
+              ...(ended.passes === true ? { passes: true } : {}),
             } as const;
           }
-          yield* sleep(`${part}/${nth}/wait`, works ? times.going : times.again, {
+          const late = again?.rest === 0;
+          if (late) {
+            const stopping = yield* step.try(
+              `${part}/${nth}/stop`,
+              {
+                returns: Stopping,
+                retry: { times: 0 },
+                label: {
+                  title: `Stopping its run on Aristotle, which has gone on for ${HOURS_MOST} hours`,
+                  outcome: (got) =>
+                    got.outcome === "failed"
+                      ? `Its run on Aristotle couldn't be stopped: ${got.reason}`
+                      : got.value.state === "refused"
+                        ? `Its run on Aristotle couldn't be stopped: ${got.value.why}`
+                        : got.value.state === "stopped"
+                          ? `Stopped its run on Aristotle, which had gone on for ${HOURS_MOST} hours`
+                          : "Its run on Aristotle had just ended",
+                },
+              },
+              aristotle.stopNamed(config, projectName(night.repository, at.run, at.attempt)),
+            );
+            const before = refused;
+            refused =
+              stopping.outcome === "failed"
+                ? stopping.reason
+                : stopping.value.state === "refused"
+                  ? stopping.value.why
+                  : undefined;
+            stopped ||= stopping.outcome === "done" && stopping.value.state === "stopped";
+            if (refused !== undefined && before === undefined) {
+              yield* title(`${name}: a night's run on Aristotle can't be stopped`);
+            } else if (refused === undefined && before !== undefined) {
+              yield* title(nightTitle);
+            }
+          }
+          const backoff = Math.min(times.again * 2 ** Math.min(unread - 1, 10), times.going);
+          // One that was just stopped ends within moments, and one that goes on is stopped on time.
+          const wait = !works
+            ? backoff
+            : !late
+              ? Math.min(again.rest ?? times.going, times.going)
+              : refused === undefined
+                ? times.again
+                : times.going;
+          yield* sleep(`${part}/${nth}/wait`, wait, {
             label: {
               title: works
                 ? "Waiting for its run on Aristotle to end"
@@ -340,12 +410,10 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
             points: Schema.Array(Schema.String),
             /** How many of them the dispatcher was told of. */
             told: Schema.Number,
-            /** How many no dispatcher was told of yet: a later night that finds them tells it. */
+            /** How many no dispatcher was told of yet: it is told once there is one. */
             left: Schema.Number,
             /** Whether the project had a dispatcher to tell. */
             on: Schema.Boolean,
-            /** Whether a newer night was compared before this one. */
-            late: Schema.Boolean,
           }),
           label: {
             title: "Comparing with the faults of earlier nights",
@@ -368,27 +436,15 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
           const on = yield* dispatcherOn(loop, name, p.project);
           const known = store.entry(keys.nightFaults(name), Known);
           const faults = came.changed.state === "checked" ? came.changed.faults : [];
-          const own = { made: Date.parse(night.createdAt), started: Date.parse(night.startedAt) };
-          const none = { count: 0, fresh: 0, points: [], told: 0, left: 0, on, late: false };
+          if (faults.length === 0) {
+            return { count: 0, fresh: 0, points: [], told: 0, left: 0, on };
+          }
+          const now = yield* Effect.sync(Date.now);
+          const unsure = isUnsure(came);
           const done = yield* store.transaction(
             Effect.gen(function* () {
-              const before = Option.getOrElse(yield* known.get, () => ({
-                newest: { made: 0, started: 0 },
-                faults: {},
-              }));
-              if (isOlder(own, before.newest)) {
-                const points = listed(faults);
-                return { ...none, count: faults.length, points, late: true };
-              }
-              // One from a chosen commit says nothing of the code before that commit.
-              const newest = night.whole && compares(came) ? own : before.newest;
-              // A night that passed reviewed all since the last that did: what it found before is fixed.
-              const kept = night.whole && clears(came) ? {} : before.faults;
-              if (faults.length === 0) {
-                yield* known.set({ newest, faults: kept });
-                return none;
-              }
-              const { next, keys: found, fresh, untold } = compared(kept, faults, run.id);
+              const before = Option.getOrElse(yield* known.get, (): Known => ({ faults: {} }));
+              const { next, keys: found, fresh, untold } = compared(before, faults, run.id, unsure);
               let reached = false;
               for (let at = 0; on && at < untold.length; at += TOLD_AT_ONCE) {
                 const { queued, waits } = yield* queue(name, p.project, {
@@ -402,8 +458,12 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
                   night: {
                     first: at + 1,
                     all: untold.length,
-                    unsure: isUnsure(came),
+                    unsure,
+                    // Said once, with the first of them.
+                    ...(isWhole(came) || at > 0 ? {} : { rest: partText("changed", came.changed) }),
                     faults: untold.slice(at, at + TOLD_AT_ONCE).map((fault) => ({
+                      id: fault.id,
+                      ...(fault.was === undefined ? {} : { was: fault.was }),
                       name: nameless(fault.name),
                       at: whereText(fault),
                       states: nameless(fault.states),
@@ -416,22 +476,20 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
                 reached = queued || waits;
               }
               const marked = reached
-                ? Object.fromEntries(
-                    Object.entries(next).map(([key, one]) => [
-                      key,
-                      untold.some((fault) => fault.key === key) ? { ...one, told: run.id } : one,
-                    ]),
+                ? toldOf(
+                    next,
+                    untold.map(({ key }) => key),
+                    { told: run.id, toldAt: now },
                   )
                 : next;
-              yield* known.set({ newest, faults: marked });
+              yield* known.set(marked);
               return {
                 count: faults.length,
                 fresh,
                 points: listed(faults),
-                told: found.filter((key) => marked[key]?.told === run.id).length,
+                told: found.filter((key) => marked.faults[key]?.told === run.id).length,
                 left: reached ? 0 : untold.length,
                 on,
-                late: false,
               };
             }),
           );
@@ -440,11 +498,61 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
           return done;
         }),
       );
-      const text = nightText(came, told.count, told.fresh, told.late);
+      const text = nightText(came, told.count, told.fresh);
       // Ended so, lists and the digest show it as one that isn't done, never as a clean night.
       return isWhole(came) ? text : yield* stop(text);
     }),
   );
+
+  /** Tells the dispatcher again of the faults it hasn't settled, as a message can be lost. */
+  const remind = Effect.fn("nights.remind")(function* (name: string, project: string) {
+    if (!(yield* dispatcherOn(loop, name, project))) return;
+    const known = store.entry(keys.nightFaults(name), Known);
+    const now = yield* Effect.sync(Date.now);
+    const id = `night-faults/${now}`;
+    const reached = yield* store.transaction(
+      Effect.gen(function* () {
+        const { known: all, due } = openAt(
+          Option.getOrElse(yield* known.get, (): Known => ({ faults: {} })),
+          now,
+        );
+        let reached = false;
+        for (let at = 0; at < due.length; at += TOLD_AT_ONCE) {
+          const { waits } = yield* queue(name, project, {
+            id: `${id}/${at}`,
+            kind: "night",
+            runId: null,
+            title: name,
+            detail: null,
+            status: null,
+            pauses: 0,
+            night: {
+              first: at + 1,
+              all: due.length,
+              unsure: due.some(([, { unsure }]) => unsure === true),
+              again: true,
+              faults: due.slice(at, at + TOLD_AT_ONCE).map(([, fault]) => ({
+                id: fault.id,
+                name: nameless(fault.name),
+                at: fault.at ?? fault.place.replace(/#.*$/, ""),
+                states: nameless(fault.states ?? ""),
+                why: nameless(fault.why ?? ""),
+                before: [],
+                near: "function" as const,
+              })),
+            },
+          });
+          reached = waits;
+        }
+        if (reached) {
+          const told = due.map(([key]) => key);
+          yield* known.set(toldOf(all, told, { told: id, toldAt: now }));
+        }
+        return reached;
+      }),
+    );
+    if (reached) yield* wake(name, project, id);
+  });
 
   const any = (() => {
     try {
@@ -521,6 +629,8 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
               yield* begin({ missing: last, why, as }, `missing/${waits}`);
               count++;
             }
+            // Not while a night is read, which may find some of them itself.
+            if (ended === undefined && reading.length === 0) yield* remind(name, project);
             // Kept last: a look cut off before it starts the same nights, which are the same runs.
             yield* watched.set(next);
           }

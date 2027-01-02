@@ -7,6 +7,7 @@ import { branchesOf } from "./decide.ts";
 import { inPlace, Replaces, unanswered } from "./dispatcherCards.ts";
 import { dispatcherClose } from "./dispatcherClose.ts";
 import { dispatcherExperiments } from "./dispatcherExperiments.ts";
+import { dispatcherFaults } from "./dispatcherFaults.ts";
 import { dispatcherProofs } from "./dispatcherProofs.ts";
 import { dispatcherQuestions } from "./dispatcherQuestions.ts";
 import * as github from "./github.ts";
@@ -272,6 +273,7 @@ export const dispatcherActions = (loop: Loop, ticket: TicketWorkflow) => {
 
   dispatcherQuestions(loop, acting, ownTicket);
   dispatcherProofs(acting);
+  dispatcherFaults({ acting, ownTicket, off: OFF });
   dispatcherExperiments(loop, acting, actingNow, OFF);
   dispatcherClose(loop, {
     actingNow,

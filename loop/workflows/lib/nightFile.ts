@@ -5,20 +5,34 @@
 export const FILE = "aristotle-nightly.yml";
 /** What may start a night: GitHub's clock, or a person. Never a pull request. */
 export const STARTS: ReadonlyArray<string> = ["schedule", "workflow_dispatch"];
-/** The run's title where its pass counts for all code before it: not one from a chosen commit. */
+/** The run's title where the next night goes on from it: not one from a chosen commit. */
 const TITLE = "Aristotle nightly";
 
 /** A night's checks, in the order they run. */
 export const PARTS = ["changed"] as const;
 export type Part = (typeof PARTS)[number];
-/** Each one's job on GitHub, its step that finds what to check, and the one that checks it. */
-const JOBS: Readonly<
-  Record<Part, { readonly name: string; readonly finds: string; readonly checks: string }>
-> = {
+interface Steps {
+  /** The job's own name. */
+  readonly name: string;
+  /** The step that finds what to check, by each name it has had: a repository's file can be an older one. */
+  readonly finds: ReadonlyArray<string>;
+  /** The one that ends the night while an earlier one is still going. */
+  readonly waits: string;
+  readonly checks: string;
+  /** The one from which later nights know that this one reviewed. */
+  readonly counts: string;
+}
+/** Each one's job on GitHub, and its steps. */
+const JOBS: Readonly<Record<Part, Steps>> = {
   changed: {
     name: "review",
-    finds: "Find what changed since the last night that passed",
+    finds: [
+      "Find what changed since the last night that reviewed",
+      "Find what changed since the last night that passed",
+    ],
+    waits: "Check that no earlier night is still going on Aristotle",
     checks: "Review the changed code",
+    counts: "Count this night as reviewed",
   },
 };
 
@@ -28,16 +42,24 @@ export const projectName = (repository: string, run: number, attempt: number) =>
 
 /** How one check ended, by what GitHub shows of its job. */
 export const Ended = Schema.Union([
-  /** It had nothing to check, as nothing changed since a night that passed. */
+  /** It had nothing to check: no commit since the last night, which passed, or none with code to review. */
   Schema.Struct({ state: Schema.Literal("nothing") }),
   /** Nothing ran, as nothing changed since a night that failed. */
   Schema.Struct({ state: Schema.Literal("stands") }),
   Schema.Struct({ state: Schema.Literal("unfinished"), why: Schema.String }),
   /**
-   * It failed, with an exit code after which Aristotle may hold more, as why it did or what it refuted
-   * by then; null where its log can't be read.
+   * It ended without a result, in a way after which Aristotle may hold more, as why it did or what came
+   * of its run since: with an exit code, null where its log can't be read, or broken off on GitHub.
    */
-  Schema.Struct({ state: Schema.Literal("short"), code: Schema.NullOr(Schema.Number) }),
+  Schema.Struct({
+    state: Schema.Literal("short"),
+    code: Schema.NullOr(Schema.Number),
+    /** What that alone says of why. */
+    why: Schema.optional(Schema.String),
+    /** Whether it left its run going on Aristotle. */
+    left: Schema.optional(Schema.Boolean),
+    passes: Schema.optional(Schema.Boolean),
+  }),
   Schema.Struct({
     state: Schema.Literal("finished"),
     /** Whether it refuted nothing and had no question. */
@@ -46,6 +68,8 @@ export const Ended = Schema.Union([
     counted: Schema.NullOr(
       Schema.Struct({ all: Schema.Number, refuted: Schema.Number, errors: Schema.Number }),
     ),
+    /** Whether later nights pass over its code, whatever it left undone. */
+    passes: Schema.optional(Schema.Boolean),
   }),
 ]);
 export type Ended = typeof Ended.Type;
@@ -57,8 +81,16 @@ const EXITS: Readonly<Record<number, string>> = {
   5: "its Aristotle key is missing or was refused",
   7: "GitHub's job lost track of its run on Aristotle",
 };
-/** What it exits with once its time budget is used up, having cancelled its run on Aristotle. */
+/** Those of them after which Aristotle has no run of it. */
+const STARTED_NONE: ReadonlyArray<number> = [2, 5];
+/**
+ * What it exits with once its time is up. An older file's job has cancelled its run on Aristotle then;
+ * any other leaves it going, and says so.
+ */
 export const OUT_OF_TIME = 8;
+const LEFT = /^##\[error\]The review is still going on Aristotle/m;
+/** What a green one says that started no run, as no code to review had changed. An older file's doesn't. */
+const EMPTY = /^##\[notice\]There was no code to review/m;
 /** Why a job that ended otherwise didn't finish, by what GitHub calls it. */
 const ENDS: Readonly<Record<string, string>> = {
   cancelled: "its job was stopped on GitHub",
@@ -81,46 +113,63 @@ const countedIn = (log: string) => {
     : { all: Number(found[1]), refuted: Number(found[2]), errors: Number(found[3]) };
 };
 
-const endOf = (part: Part, jobs: ReadonlyArray<Job>): Ended => {
-  const { name, finds, checks } = JOBS[part];
+const endOf = (part: Part, jobs: ReadonlyArray<Job>, whole: boolean): Ended => {
+  const { name, finds, waits, checks, counts } = JOBS[part];
   const job = jobs.find((one) => one.name === name);
   const unfinished = (why: string) => ({ state: "unfinished", why }) as const;
-  if (job === undefined) return unfinished("GitHub shows no job for it");
+  // Nothing shows that no review began, and its run may be going on.
+  const lost = (why: string) => ({ state: "short", code: null, why }) as const;
+  if (job === undefined) return lost("GitHub shows no job for it");
   const log = job.log ?? "";
   const counted = countedIn(log);
-  const ended = (step: string) => job.steps.find((one) => one.name === step)?.conclusion;
+  const ended = (...names: ReadonlyArray<string>) =>
+    job.steps.find((one) => names.includes(one.name))?.conclusion;
+  const passes = whole && ended(counts) === "success" ? { passes: true } : {};
   if (job.conclusion === "success") {
     // GitHub names a step that was left out. Without it, this isn't the file the names here are from.
-    return ended(checks) === "success"
-      ? { state: "finished", passed: true, counted }
-      : ended(checks) === "skipped"
-        ? { state: "nothing" }
+    return ended(checks) === "skipped" || (ended(checks) === "success" && EMPTY.test(log))
+      ? { state: "nothing" }
+      : ended(checks) === "success"
+        ? { state: "finished", passed: true, counted, ...passes }
         : unfinished("its job passed without the step that reviews the code");
   }
   const other = ENDS[job.conclusion ?? ""];
-  if (other !== undefined) return unfinished(other);
-  if (ended(finds) === "failure") {
+  if (other !== undefined) {
+    return job.conclusion === "skipped" || ended(checks) === "skipped"
+      ? unfinished(other)
+      : { ...lost(other), ...passes };
+  }
+  // Its own words for why, which GitHub marks so as it shows them, and its script doesn't.
+  const said = [...log.matchAll(/^##\[error\](?!Process completed)(.{1,200})/gm)].at(-1)?.[1];
+  const because = said === undefined ? "" : `: “${said.replace(/\.$/, "")}”`;
+  if (ended(waits) === "failure") return unfinished(`it started no review${because}`);
+  if (ended(...finds) === "failure") {
     // With the run's address: GitHub prints the step's script too, which has the words.
     if (/No new commits since https?:\S+ failed/.test(log)) return { state: "stands" };
-    // Its own words for why, which GitHub marks so as it shows them, and its script doesn't.
-    const said = [...log.matchAll(/^##\[error\](?!Process completed)(.{1,200})/gm)].at(-1)?.[1];
-    return unfinished(
-      `its job couldn't tell what had changed${said === undefined ? "" : `: “${said.replace(/\.$/, "")}”`}`,
-    );
+    return unfinished(`its job couldn't tell what had changed${because}`);
   }
   // Only the check's own exit code says anything of it: a download that failed exits with 1 too.
-  if (ended(checks) !== "failure") return unfinished("its job failed before the check began");
+  if (ended(checks) === "skipped") return unfinished("its job failed before the check began");
+  // As when GitHub lost the machine: it then names no end for the steps.
+  if (ended(checks) !== "failure") return { ...lost("its job broke off on GitHub"), ...passes };
   // GitHub's own line, the last of a step that failed.
   const code = Number([...log.matchAll(/Process completed with exit code (\d+)/g)].at(-1)?.[1]);
-  if (code === 1) return { state: "finished", passed: false, counted };
-  if (Number.isNaN(code)) return { state: "short", code: null };
+  if (code === 1) return { state: "finished", passed: false, counted, ...passes };
+  if (Number.isNaN(code)) return { state: "short", code: null, ...passes };
   const why = EXITS[code];
-  return why === undefined ? { state: "short", code } : unfinished(why);
+  if (why !== undefined && STARTED_NONE.includes(code)) return unfinished(why);
+  return {
+    state: "short",
+    code,
+    ...(why === undefined ? {} : { why }),
+    ...(code === OUT_OF_TIME && LEFT.test(log) ? { left: true } : {}),
+    ...passes,
+  };
 };
 
-/** How each of a night's checks ended. */
-export const endsOf = (jobs: ReadonlyArray<Job>): Readonly<Record<Part, Ended>> => ({
-  changed: endOf("changed", jobs),
+/** How each of a night's checks ended; `whole` if the next night goes on from it. */
+export const endsOf = (jobs: ReadonlyArray<Job>, whole = true): Readonly<Record<Part, Ended>> => ({
+  changed: endOf("changed", jobs, whole),
 });
 
 /** The folder a nightly file sends, which Aristotle's paths start from; "." is the whole repository. */
@@ -130,5 +179,5 @@ export const folderIn = (file: string) => {
   return given.replace(/^(?:\.\/+)+/, "").replace(/\/+$/, "") || ".";
 };
 
-/** Whether a run so titled says something of all code since the last night that passed. */
+/** Whether the next night goes on from a run so titled. */
 export const isWholeNight = (title: string) => title === TITLE;

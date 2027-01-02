@@ -50,6 +50,9 @@ const whyOf = (line: string): string | undefined => {
   if (line.startsWith("The nightly review ")) {
     return "Aristotle's nightly review found something";
   }
+  if (line.startsWith("The nightly reviews ")) {
+    return "Faults of Aristotle's nights aren't settled";
+  }
   const run = RUN.exec(line);
   if (run === null) return undefined;
   const title = unquoted(run[1] ?? "");
