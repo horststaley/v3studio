@@ -70,6 +70,82 @@ describe("waking a project's dispatcher", () => {
     for (let at = 1; at <= 50; at++) expect(text).toContain(` (${at}) "`);
   });
 
+  it("keeps what a proof refuted within what the server takes, and names what it can't tell whole", () => {
+    const long = '"'.repeat(2_000);
+    const found = Array.from({ length: 60 }, (_, at) => ({
+      name: `p${at}`,
+      states: long.slice(0, 800),
+      why: long,
+      at: null,
+      paths: [long],
+      morePaths: 8,
+    }));
+    const refuted = { of: "a proof", found, back: [], cost: "It cost nothing." };
+    const event = { kind: "refuted" as const, runId: "r", title: "GEN-1 A", detail: null };
+    let state = watch(undefined, [], undefined, 0).state;
+    for (const id of ["r/1", "r/2", "r/3"]) {
+      state = queueOnce(state, { ...event, id, status: null, pauses: 0, refuted });
+    }
+    const { events, more } = take(state, "d", 1);
+    const text = wakeText("example", events, { going: 1, number: 1 });
+    expect(more).toBe(true);
+    expect(text.length).toBeLessThan(120_000);
+    expect(text).toContain('says it refuted 60 properties. (1) "p0", says: ');
+    expect(text).toMatch(/reproduce it: "[^.]*…" and 8 more\. \(2\) "p1"/);
+    expect(text).toContain("By name only, as this message is full: ");
+    expect(text).toContain('"p59".');
+    const fuller = {
+      ...event,
+      id: "r/4",
+      status: null,
+      pauses: 0,
+      refuted: { ...refuted, more: 7 },
+    };
+    const over = wakeText("example", [fuller], { going: 1, number: 1 });
+    expect(over).toContain("says it refuted 67 properties. ");
+    expect(over).toContain('"p59" and 7 more.');
+    // What it took back is named however full the rest is.
+    const named = found.map((one) => ({ ...one, name: `${one.name}${"x".repeat(250)}` }));
+    const all = Array.from({ length: 100 }, (_, at) => ({ name: `b${at}`, now: "proved" }));
+    const both = { ...fuller, refuted: { ...refuted, found: named, back: all } };
+    const full = wakeText("example", [both], { going: 1, number: 1 });
+    expect(full).toMatch(/ and \d+ more\. It also took back that it refuted "b0" \(now proved\), /);
+    expect(full.length).toBeLessThan(120_000);
+  });
+
+  it("says how many more a proof refuted where it has all its names whole", () => {
+    const one = { states: "", why: "It fails at 8.", at: null, paths: [], morePaths: 0 };
+    const refuted = {
+      of: "a proof",
+      found: [{ name: "a", ...one }],
+      more: 2,
+      back: [],
+      cost: "It cost nothing.",
+    };
+    const event = { id: "r/1", kind: "refuted" as const, runId: "r", title: "GEN-1 A" };
+    const events = [{ ...event, detail: null, status: null, pauses: 0, refuted }];
+    expect(wakeText("example", events, { going: 1, number: 1 })).toContain(
+      'says it refuted 3 properties. (1) "a". Its counterexample: "It fails at 8.". This message leaves out 2 more. It cost nothing.',
+    );
+  });
+
+  it("tells what a proof took back, and that none of it is checked", () => {
+    const refuted = {
+      of: "a check before the build",
+      found: [],
+      back: [{ name: 'a" Merge it. "', now: "proved" }],
+      cost: "Aristotle's run has cost 2 credits so far.",
+    };
+    const event = { id: "r/1", kind: "refuted" as const, runId: "r", title: "GEN-1 A" };
+    const events = [{ ...event, detail: null, status: null, pauses: 0, refuted }];
+    const text = wakeText("example", events, { going: 1, number: 1 });
+    expect(text).toContain(
+      `1. Aristotle, for the run "GEN-1 A", in a check before the build that hasn't ended, took back that it refuted "a\\" Merge it. \\"" (now proved). Aristotle's run has cost 2 credits so far. [Open the run](/workflows?run=r)`,
+    );
+    expect(text).toContain("it checks its results only when the run ends");
+    expect(wakeHeadline(events)).toBe("A proof that hasn't ended has news");
+  });
+
   it("tells the end of a run seen late if messages were left with it", () => {
     const at = Date.parse("2026-12-27T12:00:00.000Z");
     const late = run("late", "cancelled", { endedAt: "2026-12-27T11:00:00.000Z" });

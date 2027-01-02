@@ -268,6 +268,8 @@ export interface Scenario {
    * that head. Its news is in `World.news`.
    */
   readonly rewrites?: (at: string) => ReadonlyArray<Rewrite> | undefined;
+  /** From this question on, what the store holds for the dispatcher's watcher can't be read. */
+  readonly watcherLost?: string;
   readonly warden?: Partial<WardenScript>;
   /** Changes to the project's entry. */
   readonly project?: Record<string, unknown>;
@@ -383,6 +385,11 @@ export interface Scenario {
     readonly staleAlways?: boolean;
     /** `properties` is rate limited from this call of it on (exit 6). */
     readonly propertiesLimitedFrom?: number;
+    /**
+     * What each look at what its runs cost gives, the last for every later one too: small credits by
+     * the run's id, or what is printed in their place. Not set, the site has no such page.
+     */
+    readonly costs?: ReadonlyArray<Readonly<Record<string, number | null>> | string>;
     /** The projects its login has before the run, as other tickets and the owner left them. */
     readonly projects?: ReadonlyArray<FakeProject>;
     /** All of it happened months before the run, not just now. */
@@ -417,7 +424,14 @@ export interface FakeProject {
   readonly files: Readonly<Record<string, string>>;
   readonly conversation?: boolean;
   readonly readOnly?: boolean;
-  readonly properties?: ReadonlyArray<FakeProperty & { readonly declaration_id: string }>;
+  /** With `status` and `evidence`, as a run left it; without, the CLI lists no status. */
+  readonly properties?: ReadonlyArray<
+    FakeProperty & {
+      readonly declaration_id: string;
+      readonly status?: number;
+      readonly evidence?: number;
+    }
+  >;
   /** A run of someone else's, under way for its first looks at the project, which then leaves `files`. */
   readonly otherRun?: {
     readonly looks: number;
@@ -504,6 +518,8 @@ export interface FakeTask {
   readonly pausesAfter?: number;
   /** The properties its project holds from each watch on, the first watch's first. */
   readonly progress?: ReadonlyArray<ReadonlyArray<FakeProperty>>;
+  /** The same from a look on that waits for nothing, by number from 1. */
+  readonly lookProgress?: Readonly<Record<number, ReadonlyArray<FakeProperty>>>;
   readonly result?: {
     readonly status: string;
     readonly summary: string;
@@ -520,12 +536,16 @@ interface FakeProperty {
   /** What it states, and the file it is about, which only its declaration says. */
   readonly states?: string;
   readonly at?: string;
+  /** The files that reproduce it, once refuted. */
+  readonly paths?: ReadonlyArray<string>;
 }
 
 /** The fake Aristotle's state: what was sent to it, and every call. */
 export interface FakeAristotle {
   readonly key: string;
   readonly calls: ReadonlyArray<ReadonlyArray<string>>;
+  /** The projects whose cost was asked. */
+  readonly costsAsked?: ReadonlyArray<string>;
   readonly envs: ReadonlyArray<ReadonlyArray<string>>;
   readonly authed: ReadonlyArray<boolean>;
   readonly projects: ReadonlyArray<{
@@ -1164,6 +1184,12 @@ export const installAristotle = (folder: string, aristotle: NonNullable<Scenario
     `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(NodePath.join(HERE, "fake-aristotle.mjs"))} "$@"\n`,
     { mode: 0o700 },
   );
+  // Beside it, the Python it is installed with.
+  NodeFS.writeFileSync(
+    NodePath.join(folder, "python"),
+    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(NodePath.join(HERE, "fake-aristotle.mjs"))} python "$@"\n`,
+    { mode: 0o700 },
+  );
   return {
     config: { cli, config: login },
     /** Its state, or nothing once its folder is gone. */
@@ -1354,6 +1380,9 @@ export const runTicket = async (scenario: Scenario) => {
   }
   /** Sends what `scenario.tells` has for `at`, once. */
   const tell = Effect.fn("test.tell")(function* (runId: string, at: string) {
+    if (at === scenario.watcherLost && server !== undefined) {
+      yield* Effect.orDie(server.storeSet(keys.dispatcherWatched("example"), "unreadable"));
+    }
     yield* rewrite(at);
     const message = toldAt.has(at) ? undefined : scenario.tells?.(at);
     if (message === undefined || server === undefined) return;
@@ -1490,8 +1519,8 @@ export const runTicket = async (scenario: Scenario) => {
         if (ENDED.includes(run.status)) {
           if (scenario.rewrites !== undefined) {
             const [watched] = yield* workflows.stored(keys.dispatcherWatched("example"));
-            const { queue } = watched!.value as unknown as {
-              readonly queue: ReadonlyArray<{ readonly event: World["news"][number] }>;
+            const { queue = [] } = watched!.value as unknown as {
+              readonly queue?: ReadonlyArray<{ readonly event: World["news"][number] }>;
             };
             world.news = queue.map(({ event }) => event);
           }

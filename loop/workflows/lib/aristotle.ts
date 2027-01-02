@@ -1,7 +1,7 @@
-// Aristotle, the proof checker, through its own CLI, whose JSON and exit codes are documented;
-// it documents no HTTP API. The CLI reads the loop's key from its login folder itself and runs
-// with an environment built from nothing, so the key never reaches an argument, a step's result or
-// an error. Used only inside steps.
+// Aristotle, the proof checker, through its own CLI, whose JSON and exit codes are documented, but for
+// a run's cost (`costSoFar`), which the Python installed with the CLI asks for. Both read the loop's
+// key from the login folder themselves and run with an environment built from nothing, so the key
+// never reaches an argument, a step's result or an error. Used only inside steps.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -9,6 +9,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
+import { spelled } from "./briefs.ts";
 import { scrub, sendable, startOf } from "./proof.ts";
 
 export interface AristotleConfig {
@@ -37,10 +38,26 @@ export interface Property {
   readonly why: string;
 }
 
+/** What Aristotle says of a property it refuted while its run goes on, each text cut. */
+export interface Refutation {
+  /** What the property states. */
+  readonly states: string;
+  /** The counterexample: what shows that it doesn't hold. */
+  readonly why: string;
+  /** Where in the code it is, as `src/a.c:12`, if Aristotle says. */
+  readonly at: string | null;
+  /** The first files in its project that reproduce it, and how many more do. */
+  readonly paths: ReadonlyArray<string>;
+  readonly morePaths: number;
+}
+
 /** One property as it stands while a run goes on. */
 export interface Standing {
   readonly id: string;
   readonly mark: string;
+  readonly name: string;
+  /** Only of a refuted one. */
+  readonly refutation?: Refutation;
   readonly outcome: Property["outcome"];
   /** When it last changed, as an ISO time; null when the CLI doesn't say. */
   readonly updated: string | null;
@@ -139,6 +156,8 @@ const WORKING = new Set(["QUEUED", "IN_PROGRESS"]);
 const CALL_MS = 15 * 60_000;
 // A look at how far a run is: the run goes on without one that takes longer.
 const LOOK_MS = 60_000;
+// A look at what a run has cost, which a proof's questions wait behind.
+const COST_MS = 20_000;
 // A look at whether a project has a proof's files, which come one request each.
 const HOLDS_MS = 5 * 60_000;
 const OUTPUT_MAX = 16 * 1024 * 1024;
@@ -179,20 +198,21 @@ const cut = (text: string, max: number) =>
   text.length <= max ? text : `${startOf(text, max - 1)}…`;
 
 /**
- * Runs the CLI with `args`, never through a shell, with only what it needs: its login folder, a
- * PATH, a language. After `ms` it gets SIGTERM, on which a wait prints where it stood: this sends
- * it, as Node's own timeout would throw that output away. SIGKILL follows if it doesn't end.
+ * Runs the CLI, or `command`, with `args`, never through a shell, with only what it needs: its login
+ * folder, a PATH, a language. After `ms` it gets SIGTERM, on which a wait prints where it stood: this
+ * sends it, as Node's own timeout would throw that output away. SIGKILL follows if it doesn't end.
  */
 const exec = (
   config: AristotleConfig,
   args: ReadonlyArray<string>,
   ms: number,
   signal?: AbortSignal,
+  command = config.cli,
 ) =>
   new Promise<Exit>((resolve, reject) => {
     let hard: ReturnType<typeof setTimeout> | undefined;
     const child = NodeChildProcess.execFile(
-      config.cli,
+      command,
       args,
       {
         env: {
@@ -685,22 +705,109 @@ export const propertiesOf = (config: AristotleConfig, project: string) =>
     async (signal) => (await declarationsOf(config, project, CALL_MS, signal))?.map(marked) ?? null,
   );
 
+// The most of each of a refutation's texts, so that one fits two points of a step, as `inPoints` in
+// `proof.ts` splits them.
+const REFUTED_MAX = { name: 160, states: 800, why: 1500, path: 200, paths: 5 } as const;
+/** Aristotle's words without secrets, what wouldn't show spelled out, and only then cut. */
+const words = (given: string, max: number) => cut(spelled(scrub(given)), max);
+const refutationOf = (declaration: unknown): Refutation => {
+  const file = text(field(declaration, "source_file"));
+  const line = field(declaration, "source_line");
+  const listed = field(declaration, "artifact_paths");
+  const paths = (Array.isArray(listed) ? listed : []).filter(
+    (path): path is string => typeof path === "string" && path !== "",
+  );
+  return {
+    states: words(text(field(declaration, "description")), REFUTED_MAX.states),
+    why: words(text(field(declaration, "evidence_message")), REFUTED_MAX.why),
+    at:
+      file === ""
+        ? null
+        : words(`${file}${typeof line === "number" ? `:${line}` : ""}`, REFUTED_MAX.path),
+    paths: paths.slice(0, REFUTED_MAX.paths).map((path) => words(path, REFUTED_MAX.path)),
+    morePaths: Math.max(0, paths.length - REFUTED_MAX.paths),
+  };
+};
+
 /** How the project's properties stand while a run goes on; null when Aristotle doesn't answer. */
 export const standing = (config: AristotleConfig, project: string) =>
   attempt(async (signal): Promise<ReadonlyArray<Standing> | null> => {
     const listed = await declarationsOf(config, project, LOOK_MS, signal);
     return (
       listed
-        ?.filter((each) => field(each, "status") !== REMOVED)
+        ?.filter(
+          (each) =>
+            field(each, "status") !== REMOVED && field(each, "declaration_type") !== DEFINITION,
+        )
         .map((each) => {
           const updated = Date.parse(text(field(each, "last_updated")));
+          const outcome = STATUSES[Number(field(each, "status"))] ?? "unknown";
           return {
             ...marked(each),
-            outcome: STATUSES[Number(field(each, "status"))] ?? "unknown",
+            name: words(text(field(each, "name")), REFUTED_MAX.name),
+            ...(outcome === "refuted" ? { refutation: refutationOf(each) } : {}),
+            outcome,
             updated: Number.isFinite(updated) ? new Date(updated).toISOString() : null,
           };
         }) ?? null
     );
+  }).pipe(Effect.orElseSucceed(() => null));
+
+/**
+ * What a run has cost so far, in small credits, 10,000 to one the site shows: its own, or where that
+ * can't be told from the other runs' there, the whole project's.
+ */
+export interface Cost {
+  readonly credits: number;
+  readonly of: "run" | "project";
+}
+
+// No command of the CLI gives the cost, so this asks with the CLI's own client, which signs in as
+// the CLI does. The path isn't documented: an update can take it away, and the cost is then unknown.
+const COST = `
+import asyncio, sys
+from urllib.parse import quote
+from aristotlelib.api_request import AristotleRequestClient
+
+async def main():
+    async with AristotleRequestClient() as client:
+        runs = await client.get(f"/billing/usage/projects/{quote(sys.argv[1], safe='')}/runs")
+        print(runs.text)
+
+asyncio.run(main())
+`;
+
+/**
+ * What `task` has cost so far, or its project where it isn't `alone` there; null when that can't be
+ * read, never 0. It runs the Python the CLI is installed with, which is beside it.
+ */
+export const costSoFar = (
+  config: AristotleConfig,
+  project: string,
+  task: string | null,
+  alone: boolean,
+) =>
+  attempt(async (signal): Promise<Cost | null> => {
+    const python = NodePath.join(NodePath.dirname(await NodeFSP.realpath(config.cli)), "python");
+    const exit = await exec(config, ["-I", "-c", COST, project], COST_MS, signal, python);
+    const runs = field(json(exit), "runs");
+    if (exit.code !== 0 || !Array.isArray(runs) || runs.length === 0) return null;
+    const costs = runs.map((run) => {
+      const credits = field(run, "credits");
+      return {
+        id: text(field(run, "run_id")),
+        credits: typeof credits === "number" ? credits : NaN,
+      };
+    });
+    if (!costs.every(({ credits }) => Number.isSafeInteger(credits) && credits >= 0)) return null;
+    const named = costs.filter(({ id }) => id !== "" && id === task);
+    // A conversation project's task keeps the project's id from run to run, so after its first run
+    // that id doesn't tell this run's cost from those before.
+    const told = named.length === 1 && (alone || task !== project);
+    const own = told ? named[0] : alone && costs.length === 1 ? costs[0] : undefined;
+    return own === undefined
+      ? { credits: costs.reduce((sum, { credits }) => sum + credits, 0), of: "project" }
+      : { credits: own.credits, of: "run" };
   }).pipe(Effect.orElseSucceed(() => null));
 
 /** The ids of the properties `events` added or moved. */

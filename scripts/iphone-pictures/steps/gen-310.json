@@ -1,0 +1,21 @@
+[
+  {
+    "name": "proof-going",
+    "press": ["control:Workflows", "DEMO-33: Turn the compost on time"],
+    "shows": "Aristotle: 1 refuted, 2 proved, 1 still open, 148 credits so far"
+  },
+  {
+    "name": "proof-refuted",
+    "press": [
+      "control:Workflows",
+      "DEMO-33: Turn the compost on time",
+      "Aristotle: 1 refuted, 2 proved"
+    ],
+    "shows": "Two turns of the same heap are at least six hours apart"
+  },
+  {
+    "name": "proof-late-cost",
+    "press": ["control:Workflows", "Aristotle hasn't finished DEMO-32"],
+    "shows": "has cost 412 credits so far"
+  }
+]

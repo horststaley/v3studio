@@ -83,6 +83,83 @@ describe("Aristotle's CLI, as the client reads it", () => {
     }),
   );
 
+  it.live("cuts what it says of a refuted property once all that hides in it is spelled out", () =>
+    Effect.gen(function* () {
+      const hidden = "\u202e".repeat(5_000);
+      const run = yield* started([
+        {
+          ...proved,
+          hold: true,
+          progress: [
+            [
+              {
+                name: `p${hidden}`,
+                outcome: "refuted",
+                states: hidden,
+                evidence_message: hidden,
+                at: `src/${hidden}.c`,
+                paths: Array.from({ length: 9 }, () => hidden),
+              },
+            ],
+          ],
+        },
+      ]);
+      yield* aristotle.watch(run.config, run.project, run.task, 1000);
+      const [only] = (yield* aristotle.standing(run.config, run.project))!;
+      const { states, why, at, paths, morePaths } = only!.refutation!;
+      expect([only!.name, states, why, at!].map(({ length }) => length)).toEqual([
+        160, 800, 1_500, 200,
+      ]);
+      expect(paths.map(({ length }) => length)).toEqual([200, 200, 200, 200, 200]);
+      expect(morePaths).toBe(4);
+      expect(JSON.stringify(only)).not.toContain("\u202e");
+      expect(why).toMatch(/^<U\+202E><U\+202E>.*…$/);
+    }),
+  );
+
+  it.live.each([
+    ["the site has no such page", undefined, null],
+    ["it lists no run yet", {}, null],
+    ["it gives no number", { "t-1": null }, null],
+    ["it gives one below nothing", { "t-1": -1 }, null],
+    ["another run there has no number", { "t-1": 20_000, other: null }, null],
+    ["it answers something else", "<html>Sign in</html>", null],
+    ["it has the run's own", { other: 50_000, "t-1": 0 }, { credits: 0, of: "run" }],
+    ["one run alone is there, by another id", { one: 20_000 }, { credits: 20_000, of: "run" }],
+    [
+      "several are, by other ids",
+      { one: 12_340_000, two: 10_000 },
+      { credits: 12_350_000, of: "project" },
+    ],
+  ] as const)("reads what a run has cost when %s", ([, cost, read]) =>
+    Effect.gen(function* () {
+      const costs = cost === undefined ? {} : { costs: [cost] };
+      const run = yield* started([{ ...proved, hold: true }], costs);
+      const { config, project, task } = run;
+      expect(yield* aristotle.costSoFar(config, project, task, true)).toEqual(read);
+      // In a project that had runs before, one alone by another id may be one of those.
+      if (cost !== undefined && typeof cost !== "string" && "one" in cost) {
+        expect((yield* aristotle.costSoFar(config, project, task, false))?.of).toBe("project");
+      }
+      // Of this project alone, and by no call of the CLI that could start anything.
+      expect(new Set(run.read()?.costsAsked)).toEqual(new Set([project]));
+    }),
+  );
+
+  it.live("says a conversation project's cost is the project's once it had runs before", () =>
+    Effect.gen(function* () {
+      const row = { run_id: "p-1", credits: 20_000 };
+      const costs = [{ "p-1": 20_000 }, { "p-1": 20_000 }, JSON.stringify({ runs: [row, row] })];
+      const run = yield* started([{ ...proved, hold: true }], { conversation: "new", costs });
+      expect([run.project, run.task]).toEqual(["p-1", "p-1"]);
+      const read = (alone: boolean) =>
+        aristotle.costSoFar(run.config, run.project, run.task, alone);
+      expect(yield* read(true)).toEqual({ credits: 20_000, of: "run" });
+      expect(yield* read(false)).toEqual({ credits: 20_000, of: "project" });
+      expect(yield* read(true)).toEqual({ credits: 40_000, of: "project" });
+    }),
+  );
+
   const HALF = { name: "q", outcome: "in_progress" };
   const asks = (of: object) => ({ questions: [{ id: "q-1", content: "Why?", ...of }] });
   const stopped = (of: object) => ({ endsAsking: 0, ...asks(of) });

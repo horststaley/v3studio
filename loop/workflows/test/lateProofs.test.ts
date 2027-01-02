@@ -300,10 +300,11 @@ describe("the card that asks whether to wait on for a proof", () => {
     onlyLooked(ended.world);
   });
 
-  it("says how far the proof is, when that last changed, and that it can jump", async () => {
+  it("says how far the proof is, when that last changed, its cost, and that it can jump", async () => {
     const ended = await runTicket(
       scenario({
         task: long(),
+        aristotle: { costs: [{ "t-1": 9_810_000 }] },
         answer: (name) => (LATE.test(name) ? WITHOUT : undefined),
       }),
     );
@@ -318,7 +319,7 @@ describe("the card that asks whether to wait on for a proof", () => {
     expect(late.title).toMatch(/^Aristotle hasn't finished \S+'s proof in 1 second\. Wait on\?$/);
     expect(late.data.body.split("\n\n")).toEqual([
       expect.stringMatching(
-        /^On [A-Z][a-z]{2} \d+ at \d+:\d\d [AP]M \S+: 1 proved, 0 refuted and 2 still open\. The numbers last changed on [A-Z][a-z]{2} \d+ at \d+:\d\d [AP]M \S+\.$/,
+        /^On [A-Z][a-z]{2} \d+ at \d+:\d\d [AP]M \S+: 1 proved, 0 refuted and 2 still open\. The numbers last changed on [A-Z][a-z]{2} \d+ at \d+:\d\d [AP]M \S+\. Aristotle's run has cost 981 credits so far\.$/,
       ),
       "The numbers can stand still for hours and then jump.",
       "This card goes away once the proof finishes, pauses or asks something.",
@@ -336,7 +337,9 @@ describe("the card that asks whether to wait on for a proof", () => {
     const late = ended.world.answered.find(({ name }) => LATE.test(name))!.request as {
       readonly data: { readonly body: string };
     };
-    expect(late.data.body).toMatch(/^How far it is couldn't be read\.\n\n/);
+    expect(late.data.body).toMatch(
+      /^How far it is and what it has cost so far couldn't be read\.\n\n/,
+    );
   });
 });
 
@@ -396,8 +399,8 @@ describe("a restart while that card is open", () => {
       ],
       [
         "cards.ts",
-        "        body: [\n          asked.far ??",
-        '        body: "", was: [\n          asked.far ??',
+        "        body: [\n          asked.far,",
+        '        body: "", was: [\n          asked.far,',
       ],
       ...edits,
     ] as const) {

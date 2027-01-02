@@ -128,7 +128,7 @@ export const giveChat = (dbPath: string) =>
     }),
   ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
 
-/** Starts the dispatcher, what goes on in the background for it, and two tickets under way. */
+/** Starts the dispatcher, what goes on in the background for it, and three tickets under way. */
 export const startWork = Effect.fn("startWork")(function* (
   start: (
     workflow: string,
@@ -156,7 +156,7 @@ export const startWork = Effect.fn("startWork")(function* (
     ([minutes, text]) => start("demo-wake-up", { minutes, text }, `wake-up-${minutes}`),
     { concurrency: 4 },
   );
-  for (const kind of ["build", "review"]) {
+  for (const kind of ["proving", "build", "review"]) {
     yield* start("demo-ticket", { kind, project: garden }, kind);
   }
 });

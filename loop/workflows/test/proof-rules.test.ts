@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import "./globals.ts";
 import { ENDED } from "../lib/aristotle.ts";
 import {
+  costLine,
   answerOutcome,
   checkedOutcome,
   contentProblems,
@@ -16,11 +17,14 @@ import {
   pathProblems,
   plainly,
   offerOutcome,
+  later,
   progressOf,
   provable,
   proofPrompt,
   proveTask,
   refutedLater,
+  refutedNews,
+  refutedNow,
   refutedPoints,
   replyOutcome,
   resultComment,
@@ -383,6 +387,7 @@ describe("how a proof reads in the Workflows tab", () => {
   const standing = (id: string, outcome: "proved" | "refuted" | "unresolved" | "unknown") => ({
     id,
     mark: outcome,
+    name: `p${id}`,
     outcome,
     updated: `2026-12-20T1${id}:05:00.000Z`,
   });
@@ -509,8 +514,11 @@ describe("how a proof reads in the Workflows tab", () => {
     );
     expect(waitingTask(["src/a.c"], progress, "2026-12-18T10:09:30.000Z").points).toEqual([
       "At 14:10 UTC, of 4 properties: 1 refuted, 1 unresolved, 1 proved, 1 still open.",
+      "Refuted so far: “p1”",
+      "This is what Aristotle says. It checks that only when the run ends: until then it can be looked into, but passes, fails and stops nothing.",
       "By then the run had taken 2 days 4 hours.",
       "The numbers last changed at 13:05 UTC.",
+      "Its other properties: “p0” (proved), “p2” (unresolved), “p3” (still open)",
     ]);
     // An earlier proof's result, unchanged since, is never this one's, and the row says so too.
     const continued = progressOf(listed, [{ id: "0", mark: "proved" }], AT);
@@ -534,6 +542,207 @@ describe("how a proof reads in the Workflows tab", () => {
     expect(waitingTask(["src/a.c"], progressOf([], [], AT), undefined).points).toEqual([
       "At 14:10 UTC, Aristotle listed no property of this run yet.",
     ]);
+  });
+
+  it("gives each refuted property whole while there is room, and says which are an earlier run's", () => {
+    const why = "n = 8 wraps. ".repeat(80).trim();
+    const refuted = (id: string) => ({
+      ...standing("1", "refuted"),
+      id,
+      name: `p${id}`,
+      refutation: {
+        states: "n stays below 8. ".repeat(20),
+        why,
+        at: "src/a.c:3",
+        paths: ["a.c"],
+        morePaths: 8,
+      },
+    });
+    const wholes = (count: number, before = [{ id: "1", mark: "refuted" }]) => {
+      const listed = Array.from({ length: count }, (_, at) => refuted(`${at + 1}`));
+      const { points } = waitingTask(["src/a.c"], progressOf(listed, [], AT, before), undefined);
+      expect(points.length).toBeLessThanOrEqual(12);
+      return points.flatMap((point) =>
+        /^Refuted (so far|by an earlier run): “n stays below 8\. /.test(point)
+          ? [
+              `${/ Its name: “(p\d+)”\. In the file: “src\/a\.c:3”\.$/.exec(point)?.[1]}${point.startsWith("Refuted by an earlier run") ? ", earlier" : ""}`,
+            ]
+          : point.startsWith("Also refuted: ")
+            ? [point]
+            : [],
+      );
+    };
+    expect(
+      waitingTask(["src/a.c"], progressOf([refuted("1")], [], AT), undefined).points[1],
+    ).toMatch(
+      / Files that show it: “a\.c” and 8 more\. Its name: “p1”\. In the file: “src\/a\.c:3”\.$/,
+    );
+    // The five of one look, each in a point of its own.
+    expect(wholes(5, [])).toEqual(["p1", "p2", "p3", "p4", "p5"]);
+    expect(wholes(3)).toEqual(["p2", "p3", "p1, earlier"]);
+    expect(wholes(11).at(-1)).toContain("“p1” (by an earlier run)");
+    const earlier = {
+      ...refuted("1"),
+      refutation: { ...refuted("1").refutation, states: "n < 8" },
+    };
+    const carried = progressOf([earlier], [], AT, [{ id: "1", mark: "refuted" }]);
+    expect(refutedNow(carried)).toBe(
+      "Refuted so far, as Aristotle says:\n```\n- “n < 8” (by an earlier run)\n```\nAristotle checks that only when the run ends.",
+    );
+    // The card's text is markdown, which none of Aristotle's words are read as.
+    const states = "see ```\n[this](https://example.com) **now**";
+    const marked = { ...earlier, refutation: { ...earlier.refutation, states } };
+    expect(refutedNow(progressOf([marked], [], AT))).toBe(
+      "Refuted so far, as Aristotle says:\n````\n- “see ``` [this](https://example.com) **now**”\n````\nAristotle checks that only when the run ends.",
+    );
+    // One that an earlier run refuted can be taken back too.
+    const proved = { ...standing("1", "proved") };
+    expect(
+      progressOf([proved], [], AT, [{ id: "1", mark: "refuted" }], carried).back,
+    ).toMatchObject([{ id: "1", now: "proved" }]);
+    expect(wholes(30, []).at(-1)).toMatch(/^Also refuted: “p\d+”, /);
+    // None at all says nothing of claims.
+    expect(waitingTask(["src/a.c"], progressOf([], [], AT), undefined).points).toHaveLength(1);
+  });
+
+  it("names every other property while there is room, and what was refuted or taken back first", () => {
+    const names = (outcome: "proved" | "refuted", from: number, to: number) =>
+      Array.from({ length: to - from }, (_, n) => ({
+        ...standing(`${from + n}`, outcome),
+        name: `property_number_${from + n}`,
+        updated: null,
+      }));
+    const pointsOf = (progress: ReturnType<typeof progressOf>) =>
+      waitingTask(["src/a.c"], progress, undefined).points;
+    const proved = pointsOf(progressOf(names("proved", 100, 300), [], AT));
+    expect(proved.join(" ").match(/property_number_\d+/g)).toHaveLength(200);
+    expect(proved.length).toBeGreaterThan(4);
+    // Of each kind too many to name them all: each has its point, and says how many more there are.
+    const before = progressOf(names("refuted", 1_000, 2_000), [], AT);
+    const listed = [...names("proved", 1_000, 1_500), ...names("refuted", 1_500, 2_500)];
+    const full = pointsOf(progressOf(listed, [], AT, [], before));
+    expect(full).toHaveLength(12);
+    expect(full.every((point) => point.length <= 2_000)).toBe(true);
+    const leads = ["Refuted so far: ", "Aristotle took back ", "Its other properties: "];
+    for (const lead of leads) expect(full.some((point) => point.startsWith(lead))).toBe(true);
+    expect(full.filter((point) => / and \d+ more, on Aristotle$/.test(point))).toHaveLength(3);
+  });
+
+  it("gives as many refuted properties whole as the page holds", () => {
+    const refuted = Array.from({ length: 11 }, (_, n) => ({
+      ...standing(`${n}`, "refuted"),
+      updated: null,
+      refutation: { states: `s${n}`, why: `w${n}`, at: "src/a.c", paths: [], morePaths: 0 },
+    }));
+    const wholes = (number: number) => {
+      const { points } = waitingTask(
+        ["src/a.c"],
+        progressOf(refuted.slice(0, number), [], AT),
+        undefined,
+      );
+      expect(points.length).toBeLessThanOrEqual(12);
+      return points.filter((point) => point.includes("Counterexample: ")).length;
+    };
+    // The counts, ten of them and what such a claim is worth; the name of one more takes a point.
+    expect([8, 9, 10, 11].map(wholes)).toEqual([8, 9, 10, 9]);
+  });
+
+  it("holds the longest refuted property whole, wherever its words break", () => {
+    const at = `src/${"f".repeat(196)}`;
+    const longest = {
+      ...standing("1", "refuted"),
+      name: "n".repeat(160),
+      refutation: {
+        states: "s".repeat(800),
+        // The only space near the first point's end is just past its middle.
+        why: `${"w".repeat(170)} ${"w".repeat(1329)}`,
+        at,
+        paths: Array.from({ length: 5 }, (_, n) => `${n}${"p".repeat(199)}`),
+        morePaths: 8,
+      },
+    };
+    const progress = progressOf([longest], [], AT, [{ id: "1", mark: "refuted" }]);
+    const [, first, second] = waitingTask(["src/a.c"], progress, undefined).points;
+    expect(first).toMatch(/^Refuted by an earlier run: /);
+    expect(second!.endsWith(`Its name: “${longest.name}”. In the file: “${at}”.`)).toBe(true);
+    expect([first!.length <= 2000, second!.length <= 2000]).toEqual([true, true]);
+  });
+
+  it("tells each refuted one once, and takes none back for a status it doesn't know", () => {
+    const refuted = (id: string) => ({
+      ...standing(id, "refuted"),
+      refutation: { states: "", why: "", at: null, paths: [], morePaths: 0 },
+    });
+    const first = refutedNews([], [refuted("1"), refuted("2")], [{ id: "2", mark: "refuted" }])!;
+    expect(first.found.map(({ id }) => id)).toEqual(["1"]);
+    expect(refutedNews(first.told, [refuted("1")], [])).toBeUndefined();
+    const unknown = [standing("1", "unknown")];
+    expect(refutedNews(first.told, unknown, [])).toBeUndefined();
+    expect(progressOf(unknown, [], AT, [], progressOf([refuted("1")], [], AT)).back).toEqual([]);
+    expect(refutedNews(first.told, [standing("1", "proved")], [])).toMatchObject({
+      found: [],
+      back: [{ id: "1", now: "proved" }],
+      told: [],
+    });
+    expect(refutedNews(first.told, [], [])!.back).toMatchObject([{ id: "1", now: null }]);
+    // However many at one look, a message is kept small, and all count as told.
+    const many = Array.from({ length: 1_000 }, (_, at) => refuted(`${at}`));
+    const news = refutedNews([], many, [])!;
+    expect([news.found.length, news.more, news.told.length]).toEqual([50, 950, 1_000]);
+  });
+
+  it("says what it has cost so far, and whose cost that is", () => {
+    const at = (cost: Parameters<typeof costLine>[0]) => {
+      const progress = progressOf([standing("0", "unknown")], [], AT, [], undefined, cost);
+      const said = costLine(cost);
+      expect(waitingTask(["src/a.c"], progress, undefined).points[1]).toBe(said);
+      expect(farNow(progress, "UTC")!.endsWith(` ${said}`)).toBe(true);
+      return [waitingTitle(progress), said];
+    };
+    expect(at({ credits: 9_806_000, of: "run" })).toEqual([
+      "Aristotle: 1 still open, 981 credits so far",
+      "Aristotle's run has cost 981 credits so far.",
+    ]);
+    expect(at({ credits: 0, of: "run" })).toEqual([
+      "Aristotle: 1 still open, less than 1 credit so far",
+      "Aristotle's run has cost less than 1 credit so far.",
+    ]);
+    expect(at({ credits: 12_350_000, of: "project" })).toEqual([
+      "Aristotle: 1 still open, 1,235 credits spent in its project",
+      "The runs in its Aristotle project have cost 1,235 credits so far, and this one's share can't be told.",
+    ]);
+    expect(at(null)).toEqual([
+      "Aristotle: 1 still open",
+      "What Aristotle's run has cost so far couldn't be read.",
+    ]);
+  });
+
+  it("keeps what a later look couldn't read as it last was", () => {
+    const [less, more] = [10_000, 20_000].map((credits) => ({ credits, of: "run" as const }));
+    const numbers = progressOf([standing("1", "proved")], [], AT, [], undefined, less);
+    // Nothing read yet, then only a cost, then neither.
+    expect(later({}, { cost: null }).cost).toBeNull();
+    expect(later(later({}, { cost: less! }), { cost: null }).cost).toEqual(less);
+    // The numbers stay, with the cost read since.
+    const since = later({ progress: numbers }, { cost: more! }).progress;
+    expect(since).toEqual({ ...numbers, cost: more });
+    expect(later({ progress: numbers }, { cost: null }).progress).toEqual(numbers);
+    // New numbers never have an older cost beside them.
+    const unpriced = { ...numbers, cost: null };
+    expect(later({ progress: numbers }, { progress: unpriced }).progress).toEqual(unpriced);
+    // An older watch's numbers have no cost, which a look since then couldn't read.
+    const { cost: _, ...older } = numbers;
+    expect(later({ progress: older }, {}).progress).toEqual(older);
+    expect(later({ progress: older }, { cost: null }).progress).toEqual({ ...older, cost: null });
+  });
+
+  it("keeps the cost in a row that has no room for every count", () => {
+    const counts = { proved: 12, refuted: 1, unresolved: 2, open: 15, earlier: 25 };
+    const more = { earlierRefuted: 3, changed: null, at: AT };
+    const cost = { credits: 9_810_000, of: "run" as const };
+    expect(waitingTitle({ ...counts, ...more, cost })).toBe(
+      "Aristotle: 1 refuted, 3 refuted earlier, 2 unresolved, 12 proved, 15 still open, 981 credits so far",
+    );
   });
 
   it("says on a card how far it is, with the day, by the clock the settings name", () => {
@@ -563,7 +772,14 @@ describe("how a proof reads in the Workflows tab", () => {
     expect(farNow(progressOf([], [], AT), "UTC")).toBe(
       "On Dec 20 at 2:10 PM UTC, Aristotle listed no property of this run yet.",
     );
-    expect(farNow(undefined, "UTC")).toBeUndefined();
+    // An older watch didn't ask for the cost, so the card doesn't say that it couldn't be read.
+    expect(farNow(undefined, "UTC")).toBe("How far it is couldn't be read.");
+    expect(farNow(undefined, "UTC", null)).toBe(
+      "How far it is and what it has cost so far couldn't be read.",
+    );
+    expect(farNow(undefined, "UTC", { credits: 4_120_000, of: "run" })).toBe(
+      "How far it is couldn't be read. Aristotle's run has cost 412 credits so far.",
+    );
   });
 
   it.each([

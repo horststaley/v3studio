@@ -15,6 +15,9 @@ const EDITED = new RegExp(String.raw`^The ticket of the run ${QUOTED} was edited
 const AGAIN = new RegExp(
   String.raw`^The owner said to merge the pull request of the run ${QUOTED}, but`,
 );
+const REFUTED = new RegExp(
+  String.raw`^Aristotle, for the run ${QUOTED}, in [^"]*? that hasn't ended, (says it refuted|took back)`,
+);
 const ANSWERED = new RegExp(String.raw`^The owner answered your question ${QUOTED}`);
 // A run its workflow gave no title is titled its workflow and its key, which the loop makes.
 const UNTITLED = /^(\S+) loop\/\S+$/;
@@ -49,6 +52,13 @@ const whyOf = (line: string): string | undefined => {
   if (line.startsWith("Fewer runs are going (")) return "No ticket is left to start";
   if (line.startsWith("The nightly review ")) {
     return "Aristotle's nightly review found something";
+  }
+  const refuted = REFUTED.exec(line);
+  if (refuted !== null) {
+    const name = nameOf(unquoted(refuted[1] ?? ""));
+    return refuted[2] === "took back"
+      ? `Aristotle took back what it refuted in ${name}`
+      : `Aristotle refuted something in ${name}`;
   }
   const run = RUN.exec(line);
   if (run === null) return undefined;

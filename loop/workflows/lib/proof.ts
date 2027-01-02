@@ -1,9 +1,10 @@
 // What may go to Aristotle and how a proof reads: the files a proof can take, the text that is
 // never sent, the prompt, the PR's comment and the lines the run shows. Pure, for the proof steps.
-import type { Property, Result, Short, Standing, Stands } from "./aristotle.ts";
-import { quoted, spelled } from "./briefs.ts";
+import type { Cost, Property, Refutation, Result, Short, Standing, Stands } from "./aristotle.ts";
+import { quoted, spelled, written } from "./briefs.ts";
 import type {
   ProofChecked,
+  ProofFar,
   ProofMissing,
   ProofProgress,
   ProofReady,
@@ -835,28 +836,109 @@ export const startedOutcome =
             };
   };
 
+type Marks = ReadonlyArray<{ readonly id: string; readonly mark: string }>;
+
+/** Those of `listed` that are new since `than`, or read otherwise. */
+const changedFrom = (listed: ReadonlyArray<Standing>, than: Marks) => {
+  const marks = new Map(than.map((property) => [property.id, property.mark]));
+  return listed.filter(
+    (property) => property.id === "" || marks.get(property.id) !== property.mark,
+  );
+};
+
+/** What tells a property apart from look to look. */
+const idOf = ({ id, name }: { readonly id: string; readonly name: string }) => id || name;
+
+/** A property as it is known by from look to look. */
+interface Known {
+  readonly id: string;
+  readonly name: string;
+}
+
+/**
+ * Those of `known` that `listed` doesn't have as refuted any more, and how each reads now. One whose
+ * status this doesn't know may be refuted still.
+ */
+const takenBack = (known: ReadonlyArray<Known>, listed: ReadonlyArray<Standing>) => {
+  const now = new Map(listed.map((property) => [idOf(property), property.outcome]));
+  return known.flatMap(({ id, name }) => {
+    const outcome = now.get(id) ?? null;
+    return outcome === "refuted" || outcome === "unknown" ? [] : [{ id, name, now: outcome }];
+  });
+};
+
+/** The most refuted properties one message has: it is kept in the store until it is read. */
+const TOLD = 50;
+
+/**
+ * What a look at a run under way found that its dispatcher wasn't `told`: what it refuted since the
+ * project `stood` as it did before the run, `more` of them than it gives, and what it takes back;
+ * undefined for neither.
+ */
+export const refutedNews = (
+  told: ReadonlyArray<Known>,
+  listed: ReadonlyArray<Standing>,
+  stood: Marks,
+) => {
+  const known = new Set(told.map(({ id }) => id));
+  const found = changedFrom(listed, stood).flatMap((property) =>
+    property.refutation === undefined || known.has(idOf(property))
+      ? []
+      : [{ id: idOf(property), name: property.name, ...property.refutation }],
+  );
+  const back = takenBack(told, listed);
+  if (found.length + back.length === 0) return undefined;
+  const gone = new Set(back.map(({ id }) => id));
+  return {
+    found: found.slice(0, TOLD),
+    more: Math.max(0, found.length - TOLD),
+    back,
+    told: [
+      ...told.filter(({ id }) => !gone.has(id)),
+      ...found.map(({ id, name }) => ({ id, name })),
+    ],
+  };
+};
+
+/** How many refuted properties a look keeps whole: as many as fit beside the counts and the claim. */
+const WHOLE = POINTS - 2;
+
 /**
  * How far a proof is, from how its project's properties stand, as `since` splits a result. `before`
  * may leave out some that count as this proof's; `stood` has them all, so none it didn't change
- * gives the time of a change.
+ * gives the time of a change. `last` is how far it was at the look before.
  */
 export const progressOf = (
   listed: ReadonlyArray<Standing>,
-  before: ReadonlyArray<{ readonly id: string; readonly mark: string }>,
+  before: Marks,
   at: string,
   stood = before,
+  last?: ProofProgress,
+  cost?: Cost | null,
 ): ProofProgress => {
-  const changedFrom = (than: typeof before) => {
-    const marks = new Map(than.map((property) => [property.id, property.mark]));
-    return listed.filter(
-      (property) => property.id === "" || marks.get(property.id) !== property.mark,
-    );
-  };
-  const own = changedFrom(before);
+  const own = changedFrom(listed, before);
+  const changed = changedFrom(listed, stood);
   const standing = (of: ReadonlyArray<Standing>, outcome: Property["outcome"]) =>
     of.filter((property) => property.outcome === outcome).length;
   const stand = (outcome: Property["outcome"]) => standing(own, outcome);
   const [proved, refuted, unresolved] = [stand("proved"), stand("refuted"), stand("unresolved")];
+  const seen = (last?.refutations ?? []).filter(({ carried }) => carried === undefined);
+  const places = new Map(seen.map(({ id }, index) => [id, index]));
+  const order = (property: Standing) =>
+    changed.includes(property) ? (places.get(idOf(property)) ?? -1) : seen.length;
+  const timeOf = (updated: string | null) => (updated === null ? 0 : Date.parse(updated));
+  const refutations = own
+    .filter(({ outcome }) => outcome === "refuted")
+    // Those of one look by when Aristotle last changed them, which only sorts them.
+    .toSorted(
+      (one, other) => order(one) - order(other) || timeOf(other.updated) - timeOf(one.updated),
+    )
+    .map((property, index) => ({
+      id: idOf(property),
+      name: property.name,
+      ...(changed.includes(property) ? {} : { carried: true as const }),
+      ...(index < WHOLE && property.refutation !== undefined ? { says: property.refutation } : {}),
+    }));
   return {
     proved,
     refuted,
@@ -864,14 +946,52 @@ export const progressOf = (
     open: own.length - proved - refuted - unresolved,
     earlier: listed.length - own.length,
     earlierRefuted: standing(listed, "refuted") - refuted,
-    changed: changedFrom(stood).reduce<string | null>(
+    changed: changed.reduce<string | null>(
       (last, { updated }) =>
         updated !== null && (last === null || updated > last) ? updated : last,
       null,
     ),
     at,
+    refutations,
+    back: takenBack([...(last?.refutations ?? []), ...(last?.back ?? [])], listed),
+    others: own
+      .filter(({ outcome }) => outcome !== "refuted")
+      .map(({ name, outcome }) => ({ name, outcome })),
+    ...(cost === undefined ? {} : { cost }),
   };
 };
+
+/**
+ * How far a proof is after `look`, from how far it `had` come. Numbers the look couldn't read stay as
+ * they last were, with their time, beside the cost it read, or their own where it read none. With
+ * numbers of its own it says too where it couldn't read the cost, as an older one would seem to be
+ * of that time.
+ */
+export const later = (had: ProofFar, look: ProofFar): ProofFar => {
+  const progress = look.progress ?? had.progress;
+  if (look.cost === undefined) return { progress, cost: had.cost };
+  return {
+    cost: look.cost ?? had.cost ?? null,
+    progress: progress && { ...progress, cost: look.cost ?? progress.cost ?? null },
+  };
+};
+
+/** How many small credits Aristotle's site shows as one. */
+const SMALL = 10_000;
+const creditsOf = ({ credits }: Cost) => {
+  const whole = Math.round(credits / SMALL);
+  return credits < SMALL
+    ? "less than 1 credit"
+    : `${whole.toLocaleString("en-US")} ${whole === 1 ? "credit" : "credits"}`;
+};
+
+/** What a run has cost so far, in a sentence; null is a cost that couldn't be read. */
+export const costLine = (cost: Cost | null) =>
+  cost === null
+    ? "What Aristotle's run has cost so far couldn't be read."
+    : cost.of === "run"
+      ? `Aristotle's run has cost ${creditsOf(cost)} so far.`
+      : `The runs in its Aristotle project have cost ${creditsOf(cost)} so far, and this one's share can't be told.`;
 
 /** An ISO time as a person reads it, with its day when that isn't `beside`'s. */
 const clock = (iso: string, beside: string) => {
@@ -914,26 +1034,143 @@ const dayTime = (iso: string, zone: string | undefined) => {
   })}`;
 };
 
+/** Aristotle's words in quotes that nothing in them closes. */
+const inQuotes = (text: string) =>
+  `“${text
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[“”„‟]/g, '"')}”`;
+
+/** How a property stands, in a word or two; null for one that is no longer listed. */
+export const standingWord = (outcome: Property["outcome"] | null) =>
+  outcome === null
+    ? "no longer listed"
+    : outcome === "proved" || outcome === "refuted" || outcome === "unresolved"
+      ? outcome
+      : "still open";
+
+/** Quoted words as the end of a sentence, which their own full stop may be already. */
+const ended = (quotes: string) => (/[.!?…]”$/.test(quotes) ? quotes : `${quotes}.`);
+
+/** What is wrong comes first, as the apps show a point's first lines. */
+const refutedPoint = (
+  name: string,
+  { states, why, at, paths, morePaths }: Refutation,
+  carried: boolean,
+) =>
+  [
+    `${carried ? "Refuted by an earlier run" : "Refuted so far"}: ${ended(inQuotes(states === "" ? name : states))}`,
+    why === "" ? "No counterexample given." : `Counterexample: ${ended(inQuotes(why))}`,
+    ...(paths.length === 0
+      ? []
+      : [
+          `Files that show it: ${paths.map(inQuotes).join(", ")}${morePaths === 0 ? "" : ` and ${morePaths} more`}.`,
+        ]),
+    ...(states === "" ? [] : [`Its name: ${ended(inQuotes(name))}`]),
+    ...(at === null ? [] : [`In the file: ${ended(inQuotes(at))}`]),
+  ].join(" ");
+
+/** What tells one an earlier run refuted from this run's own, after its name. */
+const byWhom = (carried: true | undefined) => (carried ? " (by an earlier run)" : "");
+
+/**
+ * What a run under way refuted, in at most `room` points: each whole while it fits, the newest first,
+ * and the rest by name; then what it took back, and what such a claim is worth.
+ */
+const refutedSoFar = (progress: ProofProgress, room: number): ReadonlyArray<string> => {
+  const { refutations = [], back = [] } = progress;
+  const claim =
+    refutations.length === 0
+      ? []
+      : [
+          "This is what Aristotle says. It checks that only when the run ends: until then it can be looked into, but passes, fails and stops nothing.",
+        ];
+  const after = claim.length + (back.length === 0 ? 0 : 1);
+  const points: Array<string> = [];
+  let shown = 0;
+  for (const { name, says, carried } of refutations) {
+    if (says === undefined) break;
+    const next = inPoints(refutedPoint(name, says, carried === true), 2);
+    const rest = shown + 1 < refutations.length ? 1 : 0;
+    if (points.length + next.length + rest > room - after) break;
+    points.push(...next);
+    shown++;
+  }
+  const rest = refutations
+    .slice(shown)
+    .map(({ name, carried }) => `${inQuotes(name)}${byWhom(carried)}`);
+  const lead = shown === 0 ? "Refuted so far" : "Also refuted";
+  points.push(...named(lead, rest, room - after - points.length));
+  const taken = named(
+    "Aristotle took back that it refuted",
+    back.map(({ name, now }) => `${inQuotes(name)} (now ${standingWord(now)})`),
+    room - claim.length - points.length,
+  );
+  return [...points, ...taken, ...claim];
+};
+
 /**
  * How far a run under way was when the loop last looked, as the card that asks whether to wait on
- * says it: undefined where Aristotle gave no numbers.
+ * says it. `alone` is what a look gave of the cost without the numbers: null where it couldn't be
+ * read, and undefined where no look asked for it, of which nothing is said.
  */
-export const farNow = (progress: ProofProgress | undefined, zone: string | undefined) => {
-  if (progress === undefined) return undefined;
-  const { proved, refuted, unresolved, open, earlier, changed, at } = progress;
+export const farNow = (
+  progress: ProofProgress | undefined,
+  zone: string | undefined,
+  alone?: Cost | null,
+) => {
+  if (progress === undefined)
+    return alone === null
+      ? "How far it is and what it has cost so far couldn't be read."
+      : `How far it is couldn't be read.${alone === undefined ? "" : ` ${costLine(alone)}`}`;
+  const { proved, refuted, unresolved, open, earlier, changed, at, cost } = progress;
+  const costs = cost === undefined ? "" : ` ${costLine(cost)}`;
   // With its day: the card stays as it was asked, and can be read days later.
   const when = `O${dayTime(at, zone).slice(1)}`;
   return proved + refuted + unresolved + open === 0
-    ? `${when}, Aristotle listed no property of this run yet.`
-    : `${farAs(when, proved, refuted, unresolved + open, earlier)}${changed === null ? "" : ` The numbers last changed ${dayTime(changed, zone)}.`}`;
+    ? `${when}, Aristotle listed no property of this run yet.${costs}`
+    : `${farAs(when, proved, refuted, unresolved + open, earlier)}${changed === null ? "" : ` The numbers last changed ${dayTime(changed, zone)}.`}${costs}`;
 };
 
+/**
+ * What a run under way refuted, as that card names it: the newest first, by what it states, and as
+ * it is written, since a card's text is markdown.
+ */
+export const refutedNow = (progress: ProofProgress | undefined) => {
+  const { refutations = [] } = progress ?? {};
+  if (refutations.length === 0) return undefined;
+  const shown = refutations
+    .slice(0, 3)
+    .map(
+      ({ name, says, carried }) =>
+        `- ${inQuotes(clipped(says?.states || name, 200))}${byWhom(carried)}`,
+    );
+  const more = refutations.length - shown.length;
+  return [
+    "Refuted so far, as Aristotle says:",
+    written(shown.join("\n")),
+    `${more === 0 ? "" : `And ${more} more. `}Aristotle checks that only when the run ends.`,
+  ].join("\n");
+};
+
+/** The most of a step's title the server keeps. */
+const ROW = 120;
 /** The wait's row while it runs: how far the proof was when the run last looked. */
-export const waitingTitle = (progress: ProofProgress | undefined) => {
-  if (progress === undefined) return "Waiting for Aristotle";
-  const before = progress.earlierRefuted ?? 0;
-  const said = counted({ ...progress, before, unchecked: progress.earlier - before });
-  return said === "" ? "Waiting for Aristotle" : `Aristotle: ${said}`;
+export const waitingTitle = (progress: ProofProgress | undefined, alone?: Cost | null) => {
+  const before = progress?.earlierRefuted ?? 0;
+  const said =
+    progress === undefined
+      ? ""
+      : counted({ ...progress, before, unchecked: progress.earlier - before });
+  const cost = progress === undefined ? alone : progress.cost;
+  const costs =
+    cost === undefined || cost === null
+      ? ""
+      : `, ${creditsOf(cost)} ${cost.of === "run" ? "so far" : "spent in its project"}`;
+  // The cost stays where a row is full, and the last counts give way: the sheet has them all.
+  const counts = said.split(", ");
+  while (counts.length > 1 && `Aristotle: ${counts.join(", ")}${costs}`.length > ROW) counts.pop();
+  return `${said === "" ? "Waiting for Aristotle" : `Aristotle: ${counts.join(", ")}`}${costs}`;
 };
 
 /**
@@ -945,27 +1182,42 @@ export const waitingTask = (
   progress: ProofProgress | undefined,
   began: string | undefined,
   purpose: Purpose = "proof",
+  alone?: Cost | null,
 ) => {
   const text = `Wait for Aristotle's ${NOUN[purpose]} of ${filesLine(files)}`;
-  if (progress === undefined) return { text, points: ["No numbers from Aristotle yet."] };
-  const { proved, refuted, unresolved, open, earlier, earlierRefuted = 0, changed, at } = progress;
+  if (progress === undefined) {
+    const costs = alone === undefined ? [] : [costLine(alone)];
+    return { text, points: ["No numbers from Aristotle yet.", ...costs] };
+  }
+  const { proved, refuted, unresolved, open, earlier, earlierRefuted = 0 } = progress;
+  const { changed, at, cost, others = [] } = progress;
   const total = proved + refuted + unresolved + open;
   const ran = began === undefined ? NaN : Date.parse(at) - Date.parse(began);
-  return {
-    text,
-    points: [
-      total === 0
-        ? `At ${clock(at, at)}, Aristotle listed no property of this run yet.`
-        : `At ${clock(at, at)}, of ${count(total, "property", "properties")}: ${counted({ refuted, unresolved, proved, open })}.`,
-      ...(ran >= 0 ? [`By then the run had taken ${lasting(ran)}.`] : []),
-      ...(changed === null ? [] : [`The numbers last changed at ${clock(changed, at)}.`]),
-      ...(earlier === 0
-        ? []
-        : [
-            `Not counted: ${count(earlier, "other property", "other properties")} of the project, as an earlier run left ${earlier === 1 ? "it" : "them"}${earlierRefuted === 0 ? "" : `, ${earlierRefuted} refuted`}.`,
-          ]),
-    ],
-  };
+  const spent = [
+    ...(ran >= 0 ? [`By then the run had taken ${lasting(ran)}.`] : []),
+    ...(cost === undefined ? [] : [costLine(cost)]),
+  ].join(" ");
+  const numbers =
+    total === 0
+      ? `At ${clock(at, at)}, Aristotle listed no property of this run yet.`
+      : `At ${clock(at, at)}, of ${count(total, "property", "properties")}: ${counted({ refuted, unresolved, proved, open })}.`;
+  const facts = [
+    ...(spent === "" ? [] : [spent]),
+    ...(changed === null ? [] : [`The numbers last changed at ${clock(changed, at)}.`]),
+    ...(earlier === 0
+      ? []
+      : [
+          `Not counted: ${count(earlier, "other property", "other properties")} of the project, as an earlier run left ${earlier === 1 ? "it" : "them"}${earlierRefuted === 0 ? "" : `, ${earlierRefuted} refuted`}.`,
+        ]),
+  ];
+  const room = POINTS - 1 - facts.length;
+  const found = refutedSoFar(progress, others.length === 0 ? room : room - 1);
+  const rest = named(
+    "Its other properties",
+    others.map(({ name, outcome }) => `${inQuotes(name)} (${standingWord(outcome)})`),
+    room - found.length,
+  );
+  return { text, points: [numbers, ...found, ...facts, ...rest] };
 };
 
 export const watchOutcome = (watched: { readonly state: string }) =>
@@ -990,9 +1242,9 @@ const inPoints = (text: string, most: number): ReadonlyArray<string> => {
     const lead = points.length === 0 ? "" : "…";
     if (lead.length + rest.length <= POINT) return [...points, `${lead}${rest}`];
     if (points.length === most - 1) return [...points, `${lead}${clipped(rest, POINT - 1)}`];
-    // At the last space, unless that leaves the point near empty.
+    // At the last space, unless that leaves much of the point empty.
     const space = rest.lastIndexOf(" ", POINT - 1);
-    const point = startOf(rest, space > POINT / 2 ? space : POINT - 1);
+    const point = startOf(rest, space > POINT - 200 ? space : POINT - 1);
     points.push(`${lead}${point}`);
     rest = rest.slice(point.length).trimStart();
   }

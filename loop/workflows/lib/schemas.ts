@@ -1,4 +1,5 @@
 // What the ticket run's agents return and its steps journal.
+import { WakeEvent } from "./wakes.ts";
 
 /** A full commit id, as GitHub and the warden name a head. */
 export const CommitId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/));
@@ -220,11 +221,13 @@ export const ProofReply = Schema.Struct({
 });
 export type ProofReply = typeof ProofReply.Type;
 
+const Outcome = Schema.Literals(["proved", "refuted", "in_progress", "unresolved", "unknown"]);
+
 const Property = Schema.Struct({
   id: Schema.String,
   mark: Schema.String,
   name: Schema.String,
-  outcome: Schema.Literals(["proved", "refuted", "in_progress", "unresolved", "unknown"]),
+  outcome: Outcome,
   why: Schema.String,
 });
 
@@ -366,6 +369,12 @@ export const ProofMissing = Schema.NullOr(
   ]),
 );
 
+/** What a run had cost when it was looked at, in small credits: its own, or its whole project's. */
+const ProofCost = Schema.Struct({
+  credits: Schema.Number,
+  of: Schema.Literals(["run", "project"]),
+});
+
 /** How far a proof was when a watch looked: how many of its properties stood where. */
 export const ProofProgress = Schema.Struct({
   proved: Schema.Number,
@@ -380,6 +389,42 @@ export const ProofProgress = Schema.Struct({
   /** When one of this proof's last changed, and when it looked, as ISO times. */
   changed: Schema.NullOr(Schema.String),
   at: Schema.String,
+  /** What of this proof's is refuted, the newest first; absent, as the next three, from an older watch. */
+  refutations: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        name: Schema.String,
+        /** An earlier run refuted it, and this one hasn't changed that. */
+        carried: Schema.optional(Schema.Literal(true)),
+        /** What Aristotle says of it, for the first ones alone. */
+        says: Schema.optional(
+          Schema.Struct({
+            states: Schema.String,
+            why: Schema.String,
+            at: Schema.NullOr(Schema.String),
+            paths: Schema.Array(Schema.String),
+            morePaths: Schema.Number,
+          }),
+        ),
+      }),
+    ),
+  ),
+  /** What it refuted at an earlier look and no longer does, and how that reads now. */
+  back: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        name: Schema.String,
+        /** Null when Aristotle lists it no more. */
+        now: Schema.NullOr(Outcome),
+      }),
+    ),
+  ),
+  /** The rest of this proof's. */
+  others: Schema.optional(Schema.Array(Schema.Struct({ name: Schema.String, outcome: Outcome }))),
+  /** Null when it couldn't be read. An older watch has none: it didn't ask, so nothing is said of it. */
+  cost: Schema.optional(Schema.NullOr(ProofCost)),
 });
 export type ProofProgress = typeof ProofProgress.Type;
 
@@ -414,8 +459,14 @@ const watchedFor = {
   given: Schema.optional(Schema.Number),
   seen: Schema.optional(Schema.Literal(true)),
 };
-/** How far the proof was after a watch that didn't end it, when Aristotle said. */
-const progress = Schema.optional(ProofProgress);
+/** How far the proof was at a look that didn't find it ended. */
+const far = {
+  progress: Schema.optional(ProofProgress),
+  /** What it had cost, where the rest couldn't be read; null when neither could. */
+  cost: Schema.optional(Schema.NullOr(ProofCost)),
+};
+export const ProofFar = Schema.Struct(far);
+export type ProofFar = typeof ProofFar.Type;
 
 /** One watch of a proof: questions waiting, the run ended, or still going after so long. */
 export const ProofWatched = Schema.Union([
@@ -435,7 +486,7 @@ export const ProofWatched = Schema.Union([
      */
     looks: Schema.optional(Schema.Literals([true, "once"])),
     ...watchedFor,
-    progress,
+    ...far,
   }),
   Schema.Struct({ state: Schema.Literal("ended"), result: ProofResult, ...watchedFor }),
   /**
@@ -451,6 +502,7 @@ export const ProofWatched = Schema.Union([
     /** Aristotle gave no properties, so the result says nothing of them. */
     unread: Schema.optional(Schema.Literal(true)),
     ...watchedFor,
+    ...far,
   }),
   /** Not looked at: another ticket's run went into the project while this one was paused. */
   Schema.Struct({ state: Schema.Literal("overtaken") }),
@@ -458,7 +510,7 @@ export const ProofWatched = Schema.Union([
     state: Schema.Literal("running"),
     url: Schema.optional(Schema.String),
     ...watchedFor,
-    progress,
+    ...far,
   }),
 ]);
 
@@ -516,6 +568,19 @@ export const ProofRecord = Schema.Struct({
   /** What it found; `uncounted` is why that isn't taken as of this head. */
   result: Schema.optional(
     Schema.Struct({ ...ProofResult.fields, uncounted: Schema.optional(Schema.String) }),
+  ),
+  /** What it had cost, and when its run read that. */
+  cost: Schema.optional(Schema.Struct({ ...ProofCost.fields, at: Schema.String })),
+  /**
+   * What the dispatcher was told is refuted while it goes on, and how often it was told. `next` is a
+   * message not queued for it yet.
+   */
+  told: Schema.optional(
+    Schema.Struct({
+      times: Schema.Number,
+      refuted: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+      next: Schema.optional(WakeEvent),
+    }),
   ),
   /** When this last changed. */
   at: Schema.String,

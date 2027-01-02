@@ -8,7 +8,10 @@ import { verdictOutcome } from "./words.ts";
 
 const { store, signal } = T3;
 
-/** Queues `event` once for the dispatcher of project entry `name`: whether it did, and still waits. */
+/**
+ * Queues `event` once for the dispatcher of project entry `name`: whether it did, whether it still
+ * waits, and whether it was `told`, by this call or an earlier one.
+ */
 export const queue = Effect.fn("tellDispatcher.queue")(function* (
   name: string,
   projectId: string,
@@ -16,6 +19,7 @@ export const queue = Effect.fn("tellDispatcher.queue")(function* (
 ) {
   let queued = false;
   let waits = false;
+  let told = false;
   yield* store.entry(keys.dispatcherWatched(name), Watched).update((state) => {
     // Before the watcher's first look there is nowhere to queue it.
     if (Option.isNone(state) || state.value.project !== projectId) {
@@ -24,9 +28,10 @@ export const queue = Effect.fn("tellDispatcher.queue")(function* (
     const next = queueOnce(state.value, event);
     queued = next !== state.value;
     waits = next.queue.some((one) => one.event.id === event.id);
+    told = next.told.includes(event.id);
     return next;
   });
-  return { queued, waits };
+  return { queued, waits, told };
 });
 
 /** Wakes the dispatcher with what is queued for it: once for the event `id`, however often it is called. */
