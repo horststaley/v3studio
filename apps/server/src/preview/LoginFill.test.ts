@@ -368,18 +368,37 @@ describe("sign-in fill", () => {
         }
       }
     }
-    // A page that empties it every time takes none, and the repeat keeps none either.
-    const always = `oninput="const next = this.cloneNode(); next.value = ''; this.replaceWith(next)"`;
+    // A page that empties it every time, or keeps only a part, takes none in either field: the
+    // account would get another password than the stored one.
+    for (const change of [
+      "const next = this.cloneNode(); next.value = ''; this.replaceWith(next)",
+      "this.value = ''",
+      "this.value = this.value.slice(0, 4)",
+    ]) {
+      const on = `oninput="${change}"`;
+      for (const inputs of [
+        fresh("new", on) + fresh("again"),
+        fresh("new") + fresh("again", on),
+        fresh("new", on) + fresh("again", on),
+        fresh("new", on),
+      ]) {
+        await open(`${SITE}/changed-new`, `<form>${user}${inputs}</form>`);
+        expect(await fill(), inputs).toEqual({
+          outcome: "filled",
+          filled: ["username"],
+          refused: ["password"],
+        });
+        for (const name of inputs.includes("again") ? ["new", "again"] : ["new"]) {
+          expect(await value(`[name=${name}]`), inputs).toBe("");
+        }
+      }
+    }
+    // What a sign-in page does to the password in its field is the page taking it.
     await open(
-      `${SITE}/always-new`,
-      `<form>${user}${fresh("new", always)}${fresh("again")}</form>`,
+      `${SITE}/masks`,
+      `<form>${user}<input name="old" type="password" oninput="this.value = ''"></form>`,
     );
-    expect(await fill()).toEqual({
-      outcome: "filled",
-      filled: ["username"],
-      refused: ["password"],
-    });
-    for (const name of ["new", "again"]) expect(await value(`[name=${name}]`)).toBe("");
+    expect(await fill()).toEqual(both);
     // A sign-in page that swaps its field gets the password in the new one.
     await open(
       `${SITE}/swapped-sign-in`,

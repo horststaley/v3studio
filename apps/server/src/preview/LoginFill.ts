@@ -454,7 +454,9 @@ const FILL_LOGIN_SCRIPT = `function (expected, values, stored) {
   // either, so the page is read again after each, a few times at most.
   const setPassword = (value) => {
     const typed = [];
-    const holds = (input) => typed.includes(input) || input.value === value;
+    // A page for a new password that shortens or empties it would make an account with another
+    // password than the stored one. What a sign-in page does to the one typed is its taking it.
+    const holds = (input) => input.value === value || (!fields.signUp && typed.includes(input));
     let inBoth = false;
     for (let now = fields, turn = 0; turn < 5; turn += 1) {
       // A page that has gone on from signing up, or to it, asks for something else.
@@ -466,7 +468,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values, stored) {
         for (const input of live) if (!typed.includes(input)) marks.add(new WeakRef(input));
         return true;
       }
-      if (!setValue(next, value, next === now.password ? "password" : "repeat")) break;
+      if (typed.includes(next) || !setValue(next, value, next === now.password ? "password" : "repeat")) break;
       typed.push(next);
       inBoth = live.length === 2 && live.every(holds);
       candidates = recollect();
@@ -474,7 +476,8 @@ const FILL_LOGIN_SCRIPT = `function (expected, values, stored) {
     }
     if (typed.length === 0) return false;
     const { password, repeat } = choose();
-    clear([...new Set([...typed, password, repeat])].filter((input) => input && holds(input)));
+    const copies = [password, repeat].filter((input) => input && input.value === value);
+    clear([...new Set([...typed, ...copies])]);
     refusedNow = true;
     return false;
   };
