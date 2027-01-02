@@ -40,7 +40,7 @@ flock -n 9 || die "an update is at work"
 # An older checkout would note older unit files and install older commands. It may not know the version
 # that runs, so GitHub says which is older, as for an update. One GitHub doesn't know can't be compared.
 commit=$(as_server git -C "$repo" rev-parse HEAD </dev/null 2>/dev/null || true)
-if [[ -L $ROOT/current && -n $commit ]]; then
+if [[ -L $ROOT/current && -n $commit && $commit != "$(installed_commit)" ]]; then
   compared="compare/$(installed_commit)...$commit?per_page=1"
   code=$(github "$compared" --no-fail -o /dev/null -w '%{http_code}') || die "GitHub didn't answer; nothing changed"
   if [[ $code != 404 ]]; then
