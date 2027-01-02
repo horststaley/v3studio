@@ -165,6 +165,17 @@ export const approves = (head: string, verdict: Verdict) =>
   verdict.verdict === "approve" && verdict.head === head;
 
 /**
+ * What a verdict asks to change, and the points beside that, which hold nothing. One that asks for
+ * changes and names only small points asks for those.
+ */
+export const named = ({ verdict, findings, small = [] }: Verdict) =>
+  verdict === "approve"
+    ? { asks: [], small: [...findings, ...small] }
+    : findings.length === 0
+      ? { asks: small, small: [] }
+      : { asks: findings, small };
+
+/**
  * What a round's reviews of `head` add up to, with the PR as it is now. A head that moved while
  * they read is reviewed again, never merged on an older head's verdicts. A verdict on another
  * head than the one asked about approves nothing.
@@ -184,11 +195,43 @@ export const afterReviews = (
       return [{ reviewer, summary: `reviewed ${verdict.head}, not ${head}; review again` }];
     }
     if (verdict.verdict === "approve") return [];
-    return verdict.findings.length === 0
+    const { asks } = named(verdict);
+    return asks.length === 0
       ? [{ reviewer, summary: "asked for changes without naming any" }]
-      : verdict.findings.map((finding) => ({ ...finding, reviewer }));
+      : asks.map((finding) => ({ ...finding, reviewer }));
   });
   return { kind: "changes", findings };
+};
+
+/**
+ * Where a round on `head` stands: what to do next, from CI as just read and the verdicts so far.
+ * Only `passed` goes on to a proof, the merge question or the gate. A finding goes to the builder
+ * at once. A head that failed gets no review. One that failed a check while others still run gets
+ * its first, which is told so, and then no further one.
+ */
+export type RoundStands =
+  | "closed"
+  | "moved"
+  | "changes"
+  | "conflict"
+  | "failing"
+  | "review"
+  | "wait"
+  | "passed";
+
+export const roundStands = (
+  head: string,
+  ci: Ci,
+  verdicts: ReadonlyArray<{ readonly verdict: Verdict }>,
+  reviewers: number,
+): RoundStands => {
+  if (ci.state === "closed") return "closed";
+  if (ci.head !== head) return "moved";
+  if (verdicts.some(({ verdict }) => !approves(head, verdict))) return "changes";
+  if (ci.state === "conflict" || ci.state === "failing") return ci.state;
+  const all = verdicts.length >= reviewers;
+  if (verdicts.length === 0 || (!all && ci.failing.length === 0)) return "review";
+  return all && ci.state === "passing" ? "passed" : "wait";
 };
 
 /** The description the warden's `loop/gate` status has when it gated this PR in this run. */

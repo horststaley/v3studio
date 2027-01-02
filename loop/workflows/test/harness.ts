@@ -153,6 +153,8 @@ export class GitHubState {
   afterReady: ((number: number) => void) | undefined;
   /** A reason GitHub refuses every merge for, such as a branch rule; none when unset. */
   refuseMerge: string | undefined;
+  /** Whether a PR that conflicts still shows the checks it had before its base moved. */
+  keepsChecks = false;
   /** For so many more reads, a commit's checks are still running, and block its merge. */
   readonly running = new Map<string, number>();
   /** For so many more reads of a PR, GitHub hasn't worked out yet whether it conflicts. */
@@ -234,6 +236,10 @@ export interface Scenario {
   readonly agent: (turn: Turn, world: World) => unknown;
   /** Why a turn's agent dies, returning nothing, as its provider says; undefined where it doesn't. */
   readonly dies?: (turn: Turn) => string | undefined;
+  /** What a turn's agent takes its time over: it returns once this is settled. At once by default. */
+  readonly finishes?: (turn: Turn, world: World) => Promise<unknown> | undefined;
+  /** Told the run's steps every few milliseconds, so that a test can act at any point of the run. */
+  readonly sees?: (steps: ReadonlyArray<WorkflowStep>, world: World) => void;
   /** The worktree the server made for a turn's thread, once its agent ran; none by default. */
   readonly worktree?: (turn: Turn) => string | undefined;
   /**
@@ -298,10 +304,12 @@ export interface Scenario {
   /**
    * The server restarts onto the same file once `when` holds of the fake Aristotle, whatever the
    * run is doing. It's checked each time the fake's state changes. With `from`, it ran that
-   * workflow file until then, as before an update. The run of `beside` goes on over it too.
+   * workflow file until then, as before an update. The run of `beside` goes on over it too. With
+   * `at`, it restarts once that holds of the run's steps.
    */
   readonly restart?: {
-    readonly when: (fake: FakeAristotle, world: World) => boolean;
+    readonly when?: (fake: FakeAristotle, world: World) => boolean;
+    readonly at?: (steps: ReadonlyArray<WorkflowStep>, world: World) => boolean;
     readonly from?: string;
   };
   /**
@@ -587,6 +595,8 @@ export interface World {
   readonly aristotle: () => FakeAristotle | undefined;
   /** Changes the ticket, as a scenario's `rewrites` has it, once the gate allowed this head. */
   gated?: (head: string) => Promise<void>;
+  /** Whether the server of `Scenario.restart` has gone, so the one after it runs. */
+  restarted?: true;
   /** How the run of `Scenario.beside` ended. */
   second?: Ended;
   /** The run as it paused: at `upgrade.at`, before the restart, or beside another ticket's. */
@@ -833,13 +843,14 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
       );
       const running = state.running.get(commit) ?? 0;
       if (running > 0) state.running.set(commit, running - 1);
-      const runs = conflicted
-        ? []
-        : running > 0
-          ? [{ name: "Test", status: "in_progress", conclusion: null }]
-          : (state.checks.get(commit) ?? [
-              { name: "Test", status: "completed", conclusion: "success" },
-            ]);
+      const runs =
+        conflicted && !state.keepsChecks
+          ? []
+          : running > 0
+            ? [{ name: "Test", status: "in_progress", conclusion: null }]
+            : (state.checks.get(commit) ?? [
+                { name: "Test", status: "completed", conclusion: "success" },
+              ]);
       state.afterChecksRead?.(commit);
       return send(200, { total_count: runs.length, check_runs: runs });
     }
@@ -1074,7 +1085,7 @@ export const ENDED: ReadonlyArray<WorkflowRun["status"]> = [
   "paused",
 ];
 const QUESTION =
-  /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}(\/\d+)?|stuck\/\d+|unsettled\/\d+|unchanged\/\d+|refused\/\d+\/\d+|(proof\/\d+|spec)\/(ask(\/\d+)?|lost|absent(\/\d+)?|late\/\d+|paused\/\d+|owner\/\d+|look(\/\d+)?(\/again\/\d+)?\/late))$/;
+  /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}(\/\d+)?|stuck\/\d+|unsettled\/\d+|blocked\/\d+|unchanged\/\d+|refused\/\d+\/\d+|(proof\/\d+|spec)\/(ask(\/\d+)?|lost|absent(\/\d+)?|late\/\d+|paused\/\d+|owner\/\d+|look(\/\d+)?(\/again\/\d+)?\/late))$/;
 
 let lifetimes = 0;
 
@@ -1250,6 +1261,7 @@ export const runTicket = async (scenario: Scenario) => {
   const outputs = new Map<string, unknown>();
   const worktrees = new Map<string, string>();
   const deaths = new Map<string, string>();
+  const finishing = new Map<string, Promise<unknown> | undefined>();
   const agents = WorkflowAgents.of({
     start: Effect.fn("test.agents.start")(function* (input) {
       const threadId = input.thread ?? `thread-${input.key}`;
@@ -1273,12 +1285,14 @@ export const runTicket = async (scenario: Scenario) => {
         const death = scenario.dies?.(turn);
         if (death !== undefined) deaths.set(input.key, death);
         outputs.set(input.key, death === undefined ? scenario.agent(turn, world) : undefined);
+        finishing.set(input.key, scenario.finishes?.(turn, world));
         const worktree = scenario.worktree?.(turn);
         if (worktree !== undefined) worktrees.set(input.key, worktree);
       }
       return yield* Effect.succeed({ threadId, turnId: input.key });
     }),
     result: Effect.fn("test.agents.result")(function* (turn) {
+      yield* Effect.promise(async () => finishing.get(turn.turnId));
       const death = deaths.get(turn.turnId);
       if (death !== undefined) return { ending: "failed" as const, detail: death, reply: "" };
       const worktree = worktrees.get(turn.turnId);
@@ -1400,6 +1414,15 @@ export const runTicket = async (scenario: Scenario) => {
         ),
       );
     const askedOf = new Map<string, Set<string>>();
+    /** Waits until `when` holds of the run's steps. `watch` tells of none while they change fast. */
+    const stepsSeen = (
+      workflows: Workflows.Workflows["Service"],
+      runId: string,
+      when: (steps: ReadonlyArray<WorkflowStep>) => boolean,
+    ) =>
+      Effect.gen(function* () {
+        while (!when((yield* workflows.get(runId)).steps)) yield* Effect.sleep("10 millis");
+      }).pipe(Effect.ignore);
     /** Answers the run's questions until it ends, or, with `until`, until it waits there. */
     const drive = Effect.fn("test.drive")(function* (
       workflows: Workflows.Workflows["Service"],
@@ -1427,6 +1450,15 @@ export const runTicket = async (scenario: Scenario) => {
           ),
           Effect.ignore,
           Effect.forkScoped,
+        );
+      }
+      const { sees } = scenario;
+      if (sees !== undefined && ticket === undefined) {
+        yield* Effect.forkScoped(
+          stepsSeen(workflows, runId, (steps) => {
+            sees(steps, world);
+            return false;
+          }),
         );
       }
       for (;;) {
@@ -1568,7 +1600,12 @@ export const runTicket = async (scenario: Scenario) => {
                 }
                 const first = yield* Effect.raceFirst(
                   Effect.map(drive(workflows, started), (ended) => ended ?? null),
-                  Effect.as(until(restart.when), undefined),
+                  Effect.as(
+                    restart.at === undefined
+                      ? until(restart.when ?? (() => false))
+                      : stepsSeen(workflows, started, (steps) => restart.at!(steps, world)),
+                    undefined,
+                  ),
                 );
                 if (first !== undefined) {
                   return yield* Effect.die(
@@ -1607,6 +1644,7 @@ export const runTicket = async (scenario: Scenario) => {
                 yield* serve(upgrade.from),
               ),
             );
+    if (restart !== undefined) world.restarted = true;
     return yield* Effect.scoped(
       Effect.provide(
         Effect.gen(function* () {
