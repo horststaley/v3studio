@@ -16,6 +16,7 @@ export const ASKS = {
   merge: "Merge a pull request",
   stuck: "Reviews not settling",
   refused: "Not merged",
+  lastChecks: "Last checks missing",
   prove: "Prove part of a pull request",
   proofQuestion: "Answer Aristotle",
   proofLate: "Proof still running",
@@ -207,6 +208,7 @@ export const mergeWords = (asked: {
   readonly title: string;
   readonly why: string;
   readonly note?: string;
+  readonly lastChecks?: boolean;
 }) => {
   // Why there's no proof may name a file as an agent did.
   const why = spelled(asked.why);
@@ -217,7 +219,7 @@ export const mergeWords = (asked: {
   return {
     title,
     approves: [
-      "CI passed and every reviewer approved. Merges exactly this version.",
+      `${asked.lastChecks === true ? "CI and the last checks passed, and every reviewer approved." : "CI passed and every reviewer approved."} Merges exactly this version.`,
       asked.note ?? "",
       title === whole ? "" : why,
     ]
@@ -261,6 +263,8 @@ export const merge = (
     readonly change: WorkflowMergeChange;
     /** More on what was approved, which the title, cut short, could lose. */
     readonly note?: string;
+    /** Whether the project has last checks, which this version then passed. */
+    readonly lastChecks?: boolean;
     /** Pages to look at first, such as the proof's. */
     readonly links?: ReadonlyArray<{ readonly label: string; readonly url: string }>;
     readonly timeout: Duration.Input;
@@ -396,6 +400,33 @@ export const refused = (
       timeout: asked.timeout,
     }),
     (answer) => chosen(answer) === "Gate again",
+  );
+
+/** The last checks didn't come through in the project's wait. True to ask for them again. */
+export const lastChecks = (
+  name: string,
+  asked: {
+    readonly ticket: string;
+    readonly why: string;
+    /** What asking again does. */
+    readonly again: string;
+    readonly timeout: Duration.Input;
+  },
+  label?: AskLabel,
+) =>
+  Effect.map(
+    T3.ask(name, {
+      kind: "lastChecks",
+      ...(label === undefined ? {} : { label }),
+      title: cut(`${asked.ticket}'s last checks didn't come through. Ask for them again?`, 200),
+      choices: [
+        { value: "Ask again", description: asked.again },
+        { value: "Stop", description: "The run stops, and the PR stays open." },
+      ],
+      data: { body: asked.why },
+      timeout: asked.timeout,
+    }),
+    (answer) => chosen(answer) === "Ask again",
   );
 
 /** What a ticket's run goes on to after a proof, and after a check before the build. */

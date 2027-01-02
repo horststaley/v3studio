@@ -16,7 +16,7 @@ import { listProjects } from "./aristotle.ts";
 import { BLANKS } from "./briefs.ts";
 import { CHECK_NAME } from "./decide.ts";
 import { BRIEF_MOST, isZone, type Plan, timesIn, WEEKDAYS, WEEKLY_BRIEF } from "./reports.ts";
-import { branchHead, treeAt } from "./github.ts";
+import { branchHead, labelsAndChecks, treeAt } from "./github.ts";
 import { dispatcherThread, ticketRuns } from "./keys.ts";
 import { mergedHere, type ProjectRecord, type WardenRead, wardenView } from "./outside.ts";
 import { isCode } from "./proof.ts";
@@ -106,6 +106,11 @@ const Entry = Schema.Struct({
   merge_method: Schema.Literals(["merge", "squash", "rebase"]),
   timeouts: Schema.Struct({ dispatch: Span, build: Span, review: Span, question: Span }),
   ci: Schema.Struct({ poll: Span, polls: Positive }),
+  /**
+   * The costly checks that run once, on a version about to merge: the label that starts them on
+   * GitHub, and the one check that reports them. Unset, there are none.
+   */
+  last_checks: Schema.optional(Schema.Struct({ label: Schema.String, check: Schema.String })),
   /** The project's checkout and the folder its worktrees are made in, for cleanup. */
   checkout: Schema.optional(Schema.String),
   worktrees: Schema.optional(Schema.String),
@@ -209,6 +214,7 @@ const FileEntry = Schema.Struct({
   merge_method: Moved,
   timeouts: Moved,
   ci: Moved,
+  last_checks: Moved,
   prove: Moved,
   /**
    * The workflows whose runs the project's dispatcher may propose to the owner as experiments, by
@@ -435,6 +441,8 @@ interface Fields {
   readonly timeout_question: string;
   readonly ci_poll: string;
   readonly ci_polls: number;
+  readonly last_label?: string;
+  readonly last_check?: string;
   readonly merge_method: "merge" | "squash" | "rebase";
   readonly brief_dispatch: string;
   readonly brief_builder: string;
@@ -484,6 +492,12 @@ const plansOf = (fields: Fields): { readonly digest?: Plan; readonly weekly?: Pl
   };
 };
 
+/** The project's last checks, each part empty where its settings name none. */
+const lastOf = (fields: Fields) => ({
+  label: (fields.last_label ?? "").trim(),
+  check: (fields.last_check ?? "").trim(),
+});
+
 const brief = (folder: string | undefined, role: string) => {
   if (folder === undefined) return undefined;
   const file = NodePath.join(folder, `${role}.md`);
@@ -526,6 +540,8 @@ const fieldsOf = (entry: FileEntry): Record<string, unknown> => {
     timeout_question: inside(entry.timeouts, "question"),
     ci_poll: inside(entry.ci, "poll"),
     ci_polls: inside(entry.ci, "polls"),
+    last_label: inside(entry.last_checks, "label"),
+    last_check: inside(entry.last_checks, "check"),
     merge_method: entry.merge_method,
     brief_dispatch: brief(entry.briefs, "dispatch"),
     brief_builder: brief(entry.briefs, "builder"),
@@ -669,6 +685,19 @@ const problems = (
           message: "Write the time zone as its region and city, such as Europe/Paris, or UTC",
         });
       }
+      const { label, check } = lastOf(fields);
+      if (label !== "" && check === "") {
+        found.push({
+          field: "last_check",
+          message: "Pick the check that reports the last checks too, or set their label to None.",
+        });
+      }
+      if (check !== "" && label === "") {
+        found.push({
+          field: "last_label",
+          message: "Pick the label that starts the last checks too, or set their check to None.",
+        });
+      }
       if (fields.started === fields.done) {
         found.push({
           field: "started",
@@ -702,6 +731,31 @@ const decodeThreads = Schema.decodeUnknownOption(DispatcherThreads);
 /** How many earlier chats the page offers, so that a long list never holds up the rest of it. */
 const CHATS_OFFERED = 50;
 
+/** How long the page waits for GitHub's lists: what comes later is there the next time it opens. */
+const GITHUB_LISTS = "4 seconds";
+
+/** What the last checks can be picked from; nothing for a list that can't be read now. */
+const lastChoices = async (fields: WorkflowSettingsValues["shared"]) => {
+  const { repo, last_check: saved } = fields;
+  const machine = loadMachine();
+  if (machine === undefined || typeof repo !== "string" || repo === "") return {};
+  const listed = listedOnce(`labels and checks ${repo}`, () =>
+    Effect.runPromise(labelsAndChecks(machine.github, repo)),
+  ).catch(() => undefined);
+  const read = await Effect.runPromise(
+    Effect.promise(() => listed).pipe(
+      Effect.timeoutOption(GITHUB_LISTS),
+      Effect.map(Option.getOrUndefined),
+    ),
+  );
+  if (read === undefined) return {};
+  const found = (names: ReadonlyArray<string>) =>
+    names.map((name) => ({ value: name, label: name }));
+  // The newest pull requests may not have run it: that doesn't make the saved one wrong.
+  const kept = typeof saved === "string" && !read.checks.includes(saved) ? [saved] : [];
+  return { last_label: found(read.labels), last_check: found([...kept, ...read.checks]) };
+};
+
 /** What the server's records say of the entry `name`, for what the page asks and offers. */
 const recordOf = async (
   name: string,
@@ -727,6 +781,7 @@ const recordOf = async (
     })),
   );
   return {
+    github: await lastChoices(fields),
     merged: await reads.completed("loop-ticket", ticketRuns(name), (run) =>
       mergedHere(run, fields),
     ),
@@ -1067,6 +1122,26 @@ export const LOOP = {
       default: 60,
       ...CHECKS,
     },
+    last_label: {
+      kind: "text",
+      title: "Label for the last checks",
+      help: "For slow or costly checks that should run once, on the version about to merge. Once every reviewer approved and the other checks passed, this label goes on the pull request, and a workflow in the repository starts at it. With None, there are no last checks.",
+      optional: true,
+      found: true,
+      empty: "None",
+      project: "project",
+      ...CHECKS,
+    },
+    last_check: {
+      kind: "text",
+      title: "Check that reports the last checks",
+      help: "The one check on GitHub that says whether all of them passed. Nothing merges before it does. The list has the checks seen on the newest pull requests, so it must have run once.",
+      optional: true,
+      found: true,
+      empty: "None",
+      project: "project",
+      ...CHECKS,
+    },
     merge_method: {
       kind: "choice",
       title: "Merge method",
@@ -1369,6 +1444,7 @@ export const readProject = (loop: Loop, name: string) =>
       // The settings fill in the server's own where none is picked.
       const zoned = zone === SERVER_ZONE || !isZone(zone) ? {} : { zone };
       const reviewers = fields.reviewers ?? [];
+      const last = lastOf(fields);
       return {
         project: fields.project,
         ...(entry.environment === undefined ? {} : { environment: entry.environment }),
@@ -1395,6 +1471,8 @@ export const readProject = (loop: Loop, name: string) =>
           question: fields.timeout_question,
         },
         ci: { poll: fields.ci_poll, polls: fields.ci_polls },
+        // Left out where there are none, so a run's settings read as they did.
+        ...(last.label === "" || last.check === "" ? {} : { last_checks: last }),
         ...(entry.checkout === undefined ? {} : { checkout: entry.checkout }),
         ...(entry.worktrees === undefined ? {} : { worktrees: entry.worktrees }),
         ...(entry.pictures === undefined

@@ -134,6 +134,10 @@ export const Ci = Schema.Struct({
   waiting: Schema.optional(Schema.Array(Schema.String)),
   /** GitHub hasn't worked out yet whether the PR conflicts with its base. */
   unsure: Schema.optional(Schema.Literal(true)),
+  /** Where the check that reports the project's last checks stands. Absent for a project without them. */
+  last: Schema.optional(
+    Schema.Literals(["absent", "running", "passed", "failed", "skipped", "cancelled"]),
+  ),
   /** Last, as a long result is shown cut. Absent unless checks failed, and from an older read. */
   logs: Schema.optional(Schema.Array(JobLog)),
   /**

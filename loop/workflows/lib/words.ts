@@ -307,6 +307,61 @@ export const ciOutcome = (base: string) => (ci: Ci) =>
             ? "CI is still running"
             : { text: "CI is still running", points: [...ci.waiting] };
 
+/** What the run waits for once GitHub cancelled the last checks' jobs before they began. */
+export const LAST_CANCELLED =
+  "GitHub cancelled the last checks before they did anything: start them again there, with “Re-run failed jobs”";
+
+/** The project's last checks, which one row of a run's page holds. */
+export const LAST_CHECKS = { text: "Last checks", stopped: "Stopped at the last checks" } as const;
+
+/** What a look at a version that waits for its last checks came to. */
+export const lastChecksOutcome = (base: string) => (ci: Ci) =>
+  ci.last === "passed" && ci.state === "passing"
+    ? "The last checks passed"
+    : ci.last === "failed" && ci.state === "failing"
+      ? { text: "The last checks failed", points: ci.failing }
+      : ci.last === "cancelled" && ci.state === "pending"
+        ? LAST_CANCELLED
+        : ci.state === "passing" || ci.state === "pending"
+          ? "The last checks haven't passed yet"
+          : ciOutcome(base)(ci);
+
+/** The wait between two looks at them. */
+export const lastChecksWait = (ci: Ci) =>
+  ci.last === "cancelled" ? LAST_CANCELLED : "Waiting for the last checks";
+
+/** Why a version has no word of its last checks, `asked` naming them, and what asking again does. */
+export const lastChecksMissing = (
+  ci: Ci,
+  asked: { readonly label: string; readonly check: string },
+) => {
+  const check = `“${asked.check}”`;
+  const ends = "Nothing merges without them.";
+  const waits = "It waits as long again.";
+  if (ci.last === "cancelled") {
+    return {
+      why: `GitHub cancelled the last checks before they did anything, and nobody started them again. On GitHub, open the check ${check} of the pull request and press “Re-run failed jobs”. ${ends}`,
+      again: `Start them again on GitHub first. ${waits}`,
+    };
+  }
+  if (ci.last === "skipped") {
+    return {
+      why: `GitHub skipped the check ${check} on this version, and a skipped check doesn't count, even beside one that passed. The workflow in the repository has to report it under another name, or not at all, for any label but “${asked.label}”. ${ends}`,
+      again: `The label goes on again. ${waits}`,
+    };
+  }
+  if (ci.state === "pending") {
+    return {
+      why: `The checks of this version are still running after all the looks that the project's settings allow. ${ends}`,
+      again: waits,
+    };
+  }
+  return {
+    why: `The label “${asked.label}” is on the pull request, and the check ${check} never appeared on this version. See that a workflow in the repository starts at that label, and that its last job has that name. ${ends}`,
+    again: `The label comes off and goes on again. ${waits}`,
+  };
+};
+
 /** The tests as they run beside a review: what they came to, if they ended before it did. */
 export const testsOutcome = (read: {
   readonly outcome: string;

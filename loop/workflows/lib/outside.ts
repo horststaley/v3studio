@@ -31,6 +31,8 @@ export interface ProjectRecord {
   readonly merged: boolean;
   /** The dispatcher's earlier chats, newest first. */
   readonly chats: ReadonlyArray<WorkflowSettingsFound>;
+  /** What GitHub lists for a field, by its key; one it didn't give now isn't there. */
+  readonly github?: Readonly<Record<string, ReadonlyArray<WorkflowSettingsFound>>>;
 }
 
 const MergedRun = Schema.Struct({
@@ -206,7 +208,9 @@ export const wardenView = (input: {
         {
           items,
           checklist,
-          ...(record === undefined ? {} : { choices: { dispatcher_thread: record.chats } }),
+          ...(record === undefined
+            ? {}
+            : { choices: { ...record.github, dispatcher_thread: record.chats } }),
         },
       ];
     }),

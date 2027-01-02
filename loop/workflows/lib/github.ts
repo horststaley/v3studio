@@ -6,18 +6,23 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 
 import {
+  type ActionsJob,
+  ASKS_CHECK,
   type CheckRun,
   type CommitStatus,
   ciOf,
   failedJobs,
+  GATE_CONTEXT,
   gateStatusProblem,
   type GateStatus,
+  lastCheckOf,
+  neverBegan,
   prName,
 } from "./decide.ts";
 import { LOG_READ_BYTES, logEnd, logShare } from "./logs.ts";
 import type { Ci, Gate, JobLog, Landed, Pull } from "./schemas.ts";
 import { readSummary } from "./summary.ts";
-import { gateRefusal } from "./words.ts";
+import { gateRefusal, LAST_CANCELLED } from "./words.ts";
 
 export interface GitHubConfig {
   /** GitHub's REST API. Plain `http://` only to this machine, for tests. */
@@ -297,6 +302,8 @@ export const ciOn = Effect.fn("ciOn")(function* (
   also: {
     /** A check that answers every PR, so one that has no status yet is waited for. */
     readonly always?: string | undefined;
+    /** The check that reports the project's last checks, which it says more of. */
+    readonly last?: string | undefined;
     /** The logs of what failed so far, while other checks still run. */
     readonly logsSoFar?: boolean;
     /** A conflict on a head whose checks passed too, as when its base has moved since. */
@@ -310,7 +317,9 @@ export const ciOn = Effect.fn("ciOn")(function* (
       return { ci: { head: pull.head, state: "closed", failing: [] }, failed: [] };
     }
     const labels = json.labels?.map((label) => label.name) ?? [];
-    const at = await ciAt(call, pull.head, labels, also.always);
+    const at = await ciAt(call, pull.head, labels, also.always, also.last, (job) =>
+      runNeverBegan(config, repo, job),
+    );
     const begun =
       at.ci.state === "passing" || (also.conflicts === true && at.ci.state === "pending");
     const told = begun ? { ...at, ci: { ...at.ci, summary: readSummary(json.body ?? "") } } : at;
@@ -334,11 +343,40 @@ interface CiRead {
   readonly failed: ReturnType<typeof failedJobs>;
 }
 
+/**
+ * The jobs of `check`'s run that fault no one, by `neverBegan`. None where the run can't be read, as
+ * by an App without Actions: read: then what failed goes to the builder like any other.
+ */
+const runNeverBegan = async (
+  config: GitHubConfig,
+  repo: string,
+  check: number,
+): Promise<ReadonlyArray<number>> => {
+  try {
+    const token = await repoToken(config, repo, LOG_PERMISSIONS);
+    const get = (path: string) =>
+      ok(
+        (method, route) => send(config, `Bearer ${token}`, method, `/repos/${repo}${route}`),
+        path,
+      );
+    const { run_id } = (await get(`/actions/jobs/${check}`)) as { readonly run_id: number };
+    const listed = (await get(`/actions/runs/${run_id}/jobs?filter=latest&per_page=100`)) as {
+      readonly total_count: number;
+      readonly jobs: ReadonlyArray<ActionsJob>;
+    };
+    return listed.total_count > listed.jobs.length ? [] : neverBegan(check, listed.jobs);
+  } catch {
+    return [];
+  }
+};
+
 const ciAt = async (
   call: (method: string, path: string) => Promise<{ status: number; json: unknown }>,
   head: string,
   labels?: ReadonlyArray<string>,
   always?: string,
+  last?: string,
+  idleBeside: (job: number) => Promise<ReadonlyArray<number>> = async () => [],
 ): Promise<CiRead> => {
   // Read before the checks: a job that waits for another has no check yet, so a suite that isn't done
   // may still add some.
@@ -367,13 +405,33 @@ const ciAt = async (
       failed: [],
     };
   }
-  const ci = ciOf(head, runs.check_runs, combined.statuses, labels, always);
   const going = suites.check_suites.some(
     ({ app, status }) => app?.slug === "github-actions" && status !== "completed",
   );
+  const stands =
+    last === undefined ? undefined : lastCheckOf(last, runs.check_runs, combined.statuses);
+  const idle = new Set<number>();
+  if (stands === "failed" && !going) {
+    const reports = failedJobs(runs.check_runs, combined.statuses).filter(
+      ({ name }) => name === last,
+    );
+    const each = await Promise.all(
+      reports.map(async ({ job }) => (job === null ? [] : idleBeside(job))),
+    );
+    // One that failed for a reason of its own is the builder's, whatever became of another.
+    if (each.every((jobs) => jobs.length > 0)) each.flat().forEach((job) => idle.add(job));
+  }
+  const counted = runs.check_runs.filter(({ id }) => id === undefined || !idle.has(id));
+  const ci = ciOf(head, counted, combined.statuses, labels, always);
+  const waits = idle.size > 0 && ci.state !== "failing";
   return {
-    ci: going ? { ...ci, state: "pending" } : ci,
-    failed: failedJobs(runs.check_runs, combined.statuses),
+    ci: {
+      ...ci,
+      ...(going || waits ? { state: "pending" } : {}),
+      ...(waits ? { waiting: [...(ci.waiting ?? []), LAST_CANCELLED] } : {}),
+      ...(stands === undefined ? {} : { last: idle.size > 0 ? "cancelled" : stands }),
+    },
+    failed: failedJobs(counted, combined.statuses),
   };
 };
 
@@ -737,6 +795,77 @@ export const comment = (
     const path = `/issues/${number}/comments`;
     const answer = await call("POST", path, { body: `${body}\n\n${marker}` });
     if (answer.status !== 201) throw failed("POST", path, answer);
+  });
+
+/** The PR's head, its state and its labels now. */
+export const labelsOn = (config: GitHubConfig, repo: string, number: number) =>
+  withRepo(config, repo, async (call) => {
+    const json = await readPullWith(call, number);
+    return { ...pullOf(json), labels: json.labels?.map(({ name }) => name) ?? [] };
+  });
+
+/** Puts `label` on the PR; GitHub takes one that is on already without a word, or an event. */
+export const putLabelOn = (config: GitHubConfig, repo: string, number: number, label: string) =>
+  withRepo(config, repo, async (call) => {
+    const path = `/issues/${number}/labels`;
+    const answer = await call("POST", path, { labels: [label] });
+    if (answer.status !== 200) throw failed("POST", path, answer);
+  });
+
+/** Takes `label` off the PR; one that isn't on is no error. */
+export const takeLabelOff = (config: GitHubConfig, repo: string, number: number, label: string) =>
+  withRepo(config, repo, async (call) => {
+    const path = `/issues/${number}/labels/${encodeURIComponent(label)}`;
+    const answer = await call("DELETE", path);
+    if (answer.status !== 200 && answer.status !== 404) throw failed("DELETE", path, answer);
+  });
+
+/** How many pull requests, the last updated first, the checks seen on a repository are read from. */
+const SEEN_PULLS = 10;
+
+/**
+ * What the last checks of a project can be picked from: the repository's labels, less those that ask
+ * a machine for a check, and the names of the checks on its newest pull requests.
+ */
+export const labelsAndChecks = (config: GitHubConfig, repo: string) =>
+  withRepo(config, repo, async (call) => {
+    const names = (all: ReadonlyArray<string>) =>
+      [...new Set(all)].toSorted((a, b) => a.localeCompare(b));
+    const labelled = async () => {
+      const labels: Array<string> = [];
+      for (let page = 1; page <= 10; page++) {
+        const listed = (await ok(call, `/labels?per_page=100&page=${page}`)) as ReadonlyArray<{
+          readonly name: string;
+        }>;
+        labels.push(...listed.map(({ name }) => name));
+        if (listed.length < 100) break;
+      }
+      return names(labels.filter((name) => !name.startsWith(ASKS_CHECK)));
+    };
+    const checked = async () => {
+      const pulls = (await ok(
+        call,
+        `/pulls?state=all&sort=updated&direction=desc&per_page=${SEEN_PULLS}`,
+      )) as ReadonlyArray<PullJson>;
+      const seen = await Promise.all(
+        [...new Set(pulls.map(({ head }) => head.sha))].map(async (head) => {
+          const [runs, combined] = (await Promise.all([
+            ok(call, `/commits/${head}/check-runs?filter=latest&per_page=100`),
+            ok(call, `/commits/${head}/status?per_page=100`),
+          ])) as [
+            { readonly check_runs: ReadonlyArray<CheckRun> },
+            { readonly statuses: ReadonlyArray<CommitStatus> },
+          ];
+          return [
+            ...runs.check_runs.map(({ name }) => name),
+            ...combined.statuses.map(({ context }) => context),
+          ];
+        }),
+      );
+      return names(seen.flat().filter((name) => name !== GATE_CONTEXT));
+    };
+    const [labels, checks] = await Promise.all([labelled(), checked()]);
+    return { labels, checks };
   });
 
 /**

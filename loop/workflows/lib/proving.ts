@@ -57,10 +57,10 @@ const WATCH_BEFORE = "20 minutes";
  */
 const SHOWS = typeof T3.link === "function";
 /**
- * Whether the server's labels take `section`, which folds a proof into one row: a label is checked
- * as its step is made, and this one never runs. Without it a proof's steps are rows of their own.
+ * Whether the server's labels take `section`, which folds a part of a run into one row: a label is checked
+ * as its step is made, and this one never runs. Without it each of its steps is a row of its own.
  */
-const FOLDS = (() => {
+export const FOLDS = (() => {
   try {
     const label = { section: { text: "A proof", stopped: "It stopped" } };
     return Effect.isEffect(step("folds", { returns: Schema.Void, label }, Effect.void));

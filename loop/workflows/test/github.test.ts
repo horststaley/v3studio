@@ -2,7 +2,17 @@ import { describe, expect, it } from "@effect/vitest";
 
 import "./globals.ts";
 import { gateDescription } from "../lib/decide.ts";
-import { ciOn, comment, land, pullsFrom, withKnownLimits } from "../lib/github.ts";
+import {
+  ciOn,
+  comment,
+  labelsAndChecks,
+  labelsOn,
+  land,
+  pullsFrom,
+  putLabelOn,
+  takeLabelOff,
+  withKnownLimits,
+} from "../lib/github.ts";
 import { BRANCH, fakeGitHub, GATE_APP, REPO, sha } from "./harness.ts";
 
 const HEAD = sha("head");
@@ -116,6 +126,106 @@ describe("ciOn while checks run", () => {
       expect(yield* ciOn(github.config, REPO, 7, { logsSoFar: true })).toEqual({
         ...read,
         logs: [{ name: "Lint", end: expect.stringContaining("not formatted"), cut: false }],
+      });
+    }),
+  );
+});
+
+describe("the last checks", () => {
+  const app = { slug: "github-actions" };
+  const check = (id: number, name: string, conclusion: string) => ({
+    id,
+    name,
+    status: "completed",
+    conclusion,
+    app,
+  });
+  /** GitHub where the run of the last checks came to `jobs`, each with how many steps it began. */
+  const after = Effect.fn("after")(function* (
+    ...jobs: ReadonlyArray<readonly [name: string, conclusion: string, steps: number]>
+  ) {
+    const github = yield* gated();
+    github.state.jobs.push(
+      jobs.map(([, conclusion, steps], at) => ({
+        id: 21 + at,
+        conclusion,
+        steps: Array.from({ length: steps }, () => ({})),
+      })),
+    );
+    github.state.checks.set(
+      HEAD,
+      jobs.map(([name, conclusion], at) => check(21 + at, name, conclusion)),
+    );
+    return github;
+  });
+  const last = { last: "Last checks" };
+
+  it.live("cancelled before they began read as waiting, and blame no one", () =>
+    Effect.gen(function* () {
+      const github = yield* after(["Simulator", "cancelled", 0], ["Last checks", "failure", 2]);
+      expect(yield* ciOn(github.config, REPO, 7, last)).toMatchObject({
+        state: "pending",
+        failing: [],
+        last: "cancelled",
+        waiting: [expect.stringContaining("start them again there")],
+      });
+      expect((yield* ciOn(github.config, REPO, 7)).state).toBe("failing");
+    }),
+  );
+
+  it.live("cancelled beside a failure of another check leave the builder that one alone", () =>
+    Effect.gen(function* () {
+      const github = yield* after(["Simulator", "cancelled", 0], ["Last checks", "failure", 2]);
+      github.state.checks.get(HEAD)!.push(check(31, "Lint", "failure"));
+      expect(yield* ciOn(github.config, REPO, 7, last)).toMatchObject({
+        state: "failing",
+        failing: ["Lint: failure"],
+        last: "cancelled",
+      });
+    }),
+  );
+
+  it.live("that began, or whose jobs can't be read, fail like any other check", () =>
+    Effect.gen(function* () {
+      const failing = { state: "failing", last: "failed" };
+      const began = yield* after(["Simulator", "cancelled", 3], ["Last checks", "failure", 2]);
+      expect(yield* ciOn(began.config, REPO, 7, last)).toMatchObject(failing);
+      const unread = yield* after(["Simulator", "cancelled", 0], ["Last checks", "failure", 2]);
+      unread.state.readsActions = false;
+      expect(yield* ciOn(unread.config, REPO, 7, last)).toMatchObject(failing);
+    }),
+  );
+
+  it.live("have a label that goes on twice and off twice without an error", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      const label = "last checks/all";
+      const on = Effect.map(labelsOn(github.config, REPO, 7), ({ labels }) => labels);
+      yield* putLabelOn(github.config, REPO, 7, label);
+      yield* putLabelOn(github.config, REPO, 7, label);
+      expect(yield* on).toEqual([label]);
+      yield* takeLabelOff(github.config, REPO, 7, label);
+      yield* takeLabelOff(github.config, REPO, 7, label);
+      expect(yield* on).toEqual([]);
+      expect(github.state.labelled).toEqual([`on ${label}`, `off ${label}`]);
+    }),
+  );
+
+  it.live("are picked from every label, and from the checks seen on pull requests", () =>
+    Effect.gen(function* () {
+      const github = yield* after(["Simulator", "success", 2], ["Last checks", "success", 2]);
+      github.state.status(HEAD, {
+        context: "Farm",
+        state: "success",
+        description: "All passed",
+        creator: { login: "farm" },
+      });
+      const many = Array.from({ length: 120 }, (_, at) => `l${String(at).padStart(3, "0")}`);
+      github.state.repoLabels = ["last-checks", "loop-check:iPhone check", ...many];
+      expect(yield* labelsAndChecks(github.config, REPO)).toEqual({
+        labels: [...many, "last-checks"].toSorted((a, b) => a.localeCompare(b)),
+        // Not `loop/gate`, which is the loop's own.
+        checks: ["Farm", "Last checks", "Simulator"],
       });
     }),
   );

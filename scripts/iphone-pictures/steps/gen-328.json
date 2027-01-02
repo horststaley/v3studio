@@ -1,0 +1,48 @@
+[
+  {
+    "name": "last-label",
+    "press": [
+      "control:Workflows",
+      "control:Workflow settings",
+      "control:More settings",
+      "control:Label for the last checks"
+    ],
+    "shows": "watering"
+  },
+  {
+    "name": "last-check",
+    "press": [
+      "control:Workflows",
+      "control:Workflow settings",
+      "control:More settings",
+      "control:Check that reports the last checks"
+    ],
+    "shows": "Lint"
+  },
+  {
+    "name": "last-fields",
+    "press": [
+      "control:Workflows",
+      "control:Workflow settings",
+      "control:More settings",
+      "control:Check that reports the last checks",
+      "control:Last checks"
+    ],
+    "shows": "control:Check that reports the last checks, Last checks"
+  },
+  {
+    "name": "last-waiting",
+    "press": ["control:Workflows", "DEMO-34: Test the pumps before the season"],
+    "shows": "Waiting for the last checks"
+  },
+  {
+    "name": "last-passed",
+    "press": ["control:Workflows", "DEMO-35: Draw the beds to scale"],
+    "shows": "The last checks passed"
+  },
+  {
+    "name": "last-missing",
+    "press": ["control:Workflows", "DEMO-36's last checks didn't come through"],
+    "shows": "never appeared on this version"
+  }
+]
