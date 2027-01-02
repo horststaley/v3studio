@@ -1041,7 +1041,8 @@ v3studio workflow show RUN  # how it ended, and the last it printed
 
 `loop-login` asks you whether an agent may use one of your stored logins. V3 Studio starts it when an agent, in a
 thread or as a project's dispatcher, calls `t3_logins`. It needs the store of logins (`loop/vault/README.md`)
-and your phone added on the server.
+and your phone added on the server. A call that asks you to save a login (`save`) goes through no workflow: its card
+is the thread's own, and its values go straight to the store (`docs/user/logins.md`).
 
 - The card shows the login's name and user name, the site, the MCP server a key is for, the thread,
   the project, and the agent's reason, marked as its own words. It says what your Yes allows and what the agent can

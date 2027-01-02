@@ -50,6 +50,15 @@ export function createLoginEnvironmentAtoms<R, E>(
       onSettled: ({ environmentId }, registry) =>
         Effect.sync(() => registry.refresh(list({ environmentId, input: {} }))),
     }),
+    /** Saves the login an agent asked for on a card. */
+    answerRequest: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:logins:answer-request",
+      tag: WS_METHODS.loginsAnswerRequest,
+      scheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: ({ environmentId }, registry) =>
+        Effect.sync(() => registry.refresh(list({ environmentId, input: {} }))),
+    }),
     remove: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:logins:delete",
       tag: WS_METHODS.loginsDelete,
@@ -129,6 +138,12 @@ export const loginDraft = (login: LoginSummary | null): LoginDraft => ({
   removeCode: false,
 });
 
+const typedSites = (sites: string) => sites.split(/[\s,]+/).filter((site) => site !== "");
+
+/** The sites in the form's field, as the store keeps them, without what is no site. */
+export const typedLoginSites = (sites: string): ReadonlyArray<string> =>
+  [...new Set(typedSites(sites).map(loginSite))].filter((site) => site !== null);
+
 /** What saving the form sends, or the first thing to put right. */
 export function loginSaveInput(
   draft: LoginDraft,
@@ -138,9 +153,8 @@ export function loginSaveInput(
   | { readonly input?: undefined; readonly problem: LoginFailureReason } {
   const name = draft.name.trim();
   if (name === "" || [...name].length > 100) return { problem: "invalid_name" };
-  const typed = draft.sites.split(/[\s,]+/).filter((site) => site !== "");
-  const sites = [...new Set(typed.map(loginSite))].filter((site) => site !== null);
-  if (typed.some((site) => loginSite(site) === null) || sites.length === 0)
+  const sites = typedLoginSites(draft.sites);
+  if (typedSites(draft.sites).some((site) => loginSite(site) === null) || sites.length === 0)
     return { problem: "invalid_sites" };
   if (sites.length > MAX_LOGIN_SITES) return { problem: "invalid_sites" };
   if (draft.password === "" && login === null) return { problem: "invalid_password" };

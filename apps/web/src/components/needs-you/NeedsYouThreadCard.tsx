@@ -25,6 +25,7 @@ import { environmentThreadDetails, threadEnvironment } from "../../state/threads
 import { useAtomCommand } from "../../state/use-atom-command";
 import { textDirection } from "../../textDirection";
 import { ThreadApprovalCard } from "../chat/ChildThreadApprovals";
+import { LoginRequestCard } from "../chat/LoginRequestCard";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 
@@ -40,6 +41,7 @@ export function NeedsYouThreadCard({
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(ref));
   const approval = requests?.approvals[0];
   const input = requests?.userInputs[0];
+  const login = useAtomValue(environmentThreadDetails.pendingLoginRequestAtom(ref));
   const openThread = (
     <Button size="sm" variant="outline" onClick={onOpenThread}>
       <T>Open thread</T>
@@ -72,6 +74,14 @@ export function NeedsYouThreadCard({
     // Keyed by request: the next question may reuse this one's question ids, never its drafts.
     return (
       <UserInputForm key={input.requestId} item={item} input={input} openThread={openThread} />
+    );
+  }
+  if (login !== null) {
+    return (
+      <div className="space-y-3">
+        <LoginRequestCard key={login.id} environmentId={item.environmentId} item={login} />
+        {openThread}
+      </div>
     );
   }
   return (

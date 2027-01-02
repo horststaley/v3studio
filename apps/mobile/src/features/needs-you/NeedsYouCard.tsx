@@ -46,6 +46,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ThreadApprovalCard } from "../threads/ChildThreadApprovals";
+import { LoginRequestCard } from "../threads/LoginRequestCard";
 import { useWorkflowThreadOpener } from "../workflows/useWorkflowThreadOpener";
 import { workflowSubjectProject } from "../workflows/WorkflowMarkdown";
 import { WorkflowQuestionCard } from "../workflows/WorkflowQuestionCard";
@@ -286,6 +287,7 @@ function ThreadCard({
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(ref));
   const approval = requests?.approvals[0];
   const input = requests?.userInputs[0];
+  const login = useAtomValue(environmentThreadDetails.pendingLoginRequestAtom(ref));
   // A question answered by a message, or one the provider can no longer take, is the thread's.
   const answerable =
     input !== undefined && input.responseCapability === "live" && input.responseMode === undefined;
@@ -305,6 +307,15 @@ function ThreadCard({
       ) : answerable ? (
         <View className="px-5 py-3">
           <UserInputForm key={input.requestId} item={item} input={input} onAnswered={onAnswered} />
+        </View>
+      ) : login !== null ? (
+        <View className="px-3.5 pt-3">
+          <LoginRequestCard
+            key={login.id}
+            environmentId={item.environmentId}
+            item={login}
+            onAnswered={onAnswered}
+          />
         </View>
       ) : (
         <Text className="px-5 py-3 text-sm text-foreground">

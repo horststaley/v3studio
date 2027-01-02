@@ -454,7 +454,7 @@ function SecretVariablePrefix(props: { readonly prefix: string }) {
   );
 }
 
-function SecretRequestField(props: {
+export function SecretRequestField(props: {
   readonly id: string;
   readonly input: SecretRequestInput;
   readonly label: string | undefined;

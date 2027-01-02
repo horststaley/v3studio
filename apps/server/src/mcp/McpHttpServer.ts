@@ -1478,7 +1478,9 @@ const layerEnvironmentToolkit = servedToolkitRegistration(
   EnvironmentHandlers.layer,
 ).pipe(Layer.provide(ThreadCommandExecutor.layer));
 
-const layerLoginsToolkit = servedToolkitRegistration(LoginsToolkit, LoginsHandlers.layer);
+const layerLoginsToolkit = servedToolkitRegistration(LoginsToolkit, LoginsHandlers.layer).pipe(
+  Layer.provide(OrchestratorMcpService.layer),
+);
 
 const layerThemeToolkit = servedToolkitRegistration(ThemeToolkit, ThemeHandlers.layer).pipe(
   Layer.provide(ThreadCommandExecutor.layer),

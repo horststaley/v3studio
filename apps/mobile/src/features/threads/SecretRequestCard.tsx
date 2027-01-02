@@ -105,7 +105,7 @@ export function SecretRequestCard(props: {
   );
 }
 
-function SecretRequestField({
+export function SecretRequestField({
   label,
   labelDirection,
   onFieldFocusChange,
