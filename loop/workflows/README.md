@@ -1022,8 +1022,8 @@ change is the server's to say: `apps/server/src/studio/settingsList.ts` for the 
 For a change that needs the owner's Yes, the server starts a run of `loop-studio-change` with the values the
 chat saw and those it asks for. The run asks on a card, and has its own list of what a card may ask for
 (`lib/studioCard.ts`), so a run started any other way can ask for no more. A Yes counts only from an app the owner
-signed in to. In the same step as the save it compares each setting with the value on the card: if one
-differs, nothing is saved. Either way it tells the chat how the card ended.
+signed in to. In the same step as the save it compares each setting, and the project they are for, with
+the card: if one differs, nothing is saved. Either way it tells the chat how the card ended.
 
 ## A command as root
 

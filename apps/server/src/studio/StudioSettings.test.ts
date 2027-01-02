@@ -726,6 +726,67 @@ describe("a project's settings", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("keeps each reviewer the one its card shows, whatever the chat names it", () =>
+    Effect.gen(function* () {
+      const studio = yield* StudioSettings.StudioSettings;
+      const service = yield* WorkflowSettings.WorkflowSettings;
+      // Before: "one" on opus, "two" on sonnet.
+      const asked = Effect.fn(function* (...value: ReadonlyArray<Schema.Json>) {
+        const [change] = yield* studio.asked({
+          project: "tailspin",
+          changes: [{ setting: "reviewers", value }],
+        });
+        return change!.after as ReadonlyArray<{ readonly name: string }>;
+      });
+      const seeing = (name: string, slug: string) => ({ ...slot(name, slug), images: true });
+      const after = yield* asked(
+        { ...seeing("new", "opus"), note: "unseen" },
+        slot("one", "sonnet"),
+      );
+      assert.deepEqual(after, [seeing("one", "opus"), slot("two", "sonnet")]);
+      // Two that change places do so, and one put on another model stays itself.
+      assert.deepEqual(yield* asked(slot("one", "sonnet"), slot("two", "opus")), [
+        slot("two", "sonnet"),
+        slot("one", "opus"),
+      ]);
+      assert.deepEqual(yield* asked(slot("new", "haiku"), slot("two", "sonnet")), [
+        slot("one", "haiku"),
+        slot("two", "sonnet"),
+      ]);
+      const more = yield* asked(slot("one", "opus"), slot("two", "sonnet"), slot("used", "haiku"));
+      assert.deepEqual(
+        more.slice(0, 2).map(({ name }) => name),
+        ["one", "two"],
+      );
+      assert.match(more[2]!.name, /^r-[0-9a-f]{8}$/);
+      // Another name alone is no change.
+      const why = yield* asked(slot("new", "opus"), slot("two", "sonnet")).pipe(Effect.flip);
+      assert.include(why.message, "already is so");
+
+      // So the history's Undo of the card leaves what the owner changed since.
+      const save = Effect.fn(function* (reviewers: ReadonlyArray<Schema.Json>) {
+        const { version, values } = yield* tailspin;
+        const entry = values.entries["tailspin"]!;
+        const next = { on: entry.on, values: { ...entry.values, reviewers } };
+        return yield* service.save(
+          {
+            name: "loop",
+            baseVersion: version,
+            values: { ...values, entries: { tailspin: next } },
+          },
+          phone,
+        );
+      });
+      const { version: card } = yield* save(after as ReadonlyArray<Schema.Json>);
+      const { version: since } = yield* save([seeing("one", "haiku"), slot("two", "sonnet")]);
+      yield* service.undo({ name: "loop", baseVersion: since, version: card }, phone);
+      assert.deepEqual((yield* valuesNow)["reviewers"], [
+        { ...slot("one", "haiku") },
+        slot("two", "sonnet"),
+      ]);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("puts on a card only what the owner's Yes may change", () =>
     Effect.gen(function* () {
       const studio = yield* StudioSettings.StudioSettings;

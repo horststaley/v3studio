@@ -69,6 +69,7 @@ import {
   fieldWords,
   modelProblem,
   sameMeaning,
+  withOwnNames,
 } from "./settingsWords.ts";
 
 /** As many rows as a client is given: a chat's older ones still show what its agent said. */
@@ -79,6 +80,8 @@ const TEXT_SHOWN = 2_000;
 const STUDIO = { label: "Studio chat", studio: true } as const;
 
 const fail = (message: string) => new StudioError({ message });
+/** A new reviewer's. Random, as the settings page has it: an Undo may bring back one from before. */
+const newName = () => `r-${SecureRandom.uuidV4Unsafe().slice(0, 8)}`;
 
 const Value = Schema.NullOr(Schema.Json);
 /** What a change was made to. */
@@ -806,7 +809,12 @@ const make = Effect.gen(function* () {
             );
           }
           const before = entry.values[setting] ?? null;
-          const after = given(field, value);
+          const after =
+            field.kind === "model-slots"
+              ? yield* Effect.sync(
+                  () => withOwnNames(before, given(field, value), newName) as Schema.Json,
+                )
+              : given(field, value);
           // A time left empty is the one its page names, so a card would show no change to that.
           const full = (one: Schema.Json) =>
             field.kind === "span" ? (one ?? field.empty ?? null) : one;

@@ -223,7 +223,7 @@ export const projectSetup = (project: string) => `loop/project-setup/${project}/
 export const projectFirstTicket = (project: string) => `loop/project-first-ticket/${project}/`;
 
 /**
- * The Studio chat's thread, which a card's end is told to. Under the engine's own prefix, where
- * only a workflow can write.
+ * The Studio chat's thread, which opening the chat goes back to. Under the engine's own prefix,
+ * where only a workflow can write.
  */
 export const STUDIO_THREAD = "engine/studio/thread";

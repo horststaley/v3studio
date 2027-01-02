@@ -34,13 +34,10 @@ import { same } from "../workflows/settings.ts";
 
 type Providers = ReadonlyArray<ServerProvider>;
 const isModel = Schema.is(ModelSelection);
-const isReviewers = Schema.is(
-  Schema.Array(
-    Schema.StructWithRest(Schema.Struct({ model: ModelSelection }), [
-      Schema.Record(Schema.String, Schema.Unknown),
-    ]),
-  ),
-);
+const Reviewer = Schema.StructWithRest(Schema.Struct({ model: ModelSelection }), [
+  Schema.Record(Schema.String, Schema.Unknown),
+]);
+const isReviewers = Schema.is(Schema.Array(Reviewer));
 /** A model with its options in one order, and none where it has no options. */
 const plainModel = ({ instanceId, model, options = [] }: ModelSelection) => ({
   instanceId,
@@ -216,6 +213,42 @@ export const sameMeaning = (key: string, one: unknown, other: unknown): boolean 
     return value;
   };
   return same(plain(one), plain(other));
+};
+
+/**
+ * Reviewers under the names they go by, which no page or card shows: one on the model of a reviewer
+ * there is now stays that one, or else one in its place, whatever name the chat gave it. The
+ * history's Undo tells them apart by name, so it would undo more than the card said.
+ */
+export const withOwnNames = (before: unknown, after: unknown, fresh: () => string): unknown => {
+  if (!isReviewers(after)) return after;
+  const left: Array<typeof Reviewer.Type | undefined> = isReviewers(before) ? [...before] : [];
+  const names = after.map((): unknown => undefined);
+  const stays = (at: number, from: number) => {
+    if (names[at] !== undefined || left[from] === undefined) return;
+    names[at] = left[from]["name"];
+    left[from] = undefined;
+  };
+  for (const [at, { model }] of after.entries()) {
+    stays(
+      at,
+      left.findIndex(
+        (one) => one?.model.instanceId === model.instanceId && one.model.model === model.model,
+      ),
+    );
+  }
+  for (const at of after.keys()) stays(at, at);
+  for (const [at, { name }] of after.entries()) {
+    stays(
+      at,
+      left.findIndex((one) => one !== undefined && one["name"] === name),
+    );
+  }
+  return after.map(({ model, images }, at) => ({
+    name: names[at] ?? fresh(),
+    model,
+    ...(images === undefined ? {} : { images }),
+  }));
 };
 
 /** An app setting's value. */
