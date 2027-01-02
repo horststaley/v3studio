@@ -54,6 +54,8 @@ interface Page {
   readonly shows?: string;
   /** What must be gone by then. */
   readonly gone?: string;
+  /** How much of the screen must turn dark with the phone, in percent: half without this. */
+  readonly turns?: number;
   /** The phones, each as it is held, that have the page: all of them without this. */
   readonly on?: OwnPage["on"];
 }
@@ -467,8 +469,12 @@ export const photograph = Effect.fn("photograph")(function* (
       Effect.map(({ exitCode }) => exitCode === 1),
     );
   // A busy phone turns dark or light late and slowly, and what the page shows is there all the while. So:
-  // until most of the screen isn't as in the picture before, and two looks a second apart are the same.
-  const turn = Effect.fnUntraced(function* (appearance: "dark" | "light", before: string) {
+  // until enough of the screen isn't as in the picture before, and two looks a second apart are the same.
+  const turn = Effect.fnUntraced(function* (
+    appearance: "dark" | "light",
+    before: string,
+    percent = 50,
+  ) {
     yield* sim("ui", "appearance", appearance);
     const look = (tries: number) => path.join(shots, `${tries % 2}.png`);
     for (let tries = 0; tries < TURN_TRIES; tries++) {
@@ -476,7 +482,7 @@ export const photograph = Effect.fn("photograph")(function* (
       yield* sim("screenshot", look(tries));
       if (
         tries > 0 &&
-        (yield* differs(before, look(tries), 50)) &&
+        (yield* differs(before, look(tries), percent)) &&
         !(yield* differs(look(tries - 1), look(tries), 1))
       ) {
         return;
@@ -619,10 +625,10 @@ export const photograph = Effect.fn("photograph")(function* (
           ),
         );
         const light = yield* picture(folder, `${name}-light`);
-        yield* turn("dark", path.join(folder, `${name}-light.png`));
+        yield* turn("dark", path.join(folder, `${name}-light.png`), page.turns);
         yield* ready(shows);
         const dark = yield* picture(folder, `${name}-dark`);
-        yield* turn("light", path.join(folder, `${name}-dark.png`));
+        yield* turn("light", path.join(folder, `${name}-dark.png`), page.turns);
         if ([light, dark].some((screen) => COVERED_FIELD.test(screen))) {
           if (!KNOWN_FAULTS.includes(step)) {
             return yield* new ScenarioError({ message: "The field that is typed in is covered." });
@@ -701,7 +707,6 @@ const check = Effect.fn("check")(function* (options: {
   );
   const pages: ReadonlyArray<Page> = [...PAGES, ...own];
   const all = PHONES.flatMap((phone) => stepsOf(phone, pages));
-  const browser = pages.some(({ press }) => press.includes(BROWSER_CHAT));
 
   const walkedFile = path.join(options.out, "walked.json");
   const before = options.again
@@ -720,7 +725,13 @@ const check = Effect.fn("check")(function* (options: {
   const missed = yield* Effect.forEach(
     PHONES.filter((phone) => stepsOf(phone, pages).some((step) => steps.has(step))),
     (phone) =>
-      startDemo(phone.port, { browser }).pipe(
+      startDemo(phone.port, {
+        browser: pages.some(
+          (page) =>
+            page.press.includes(BROWSER_CHAT) &&
+            stepsOf(phone, [page]).some((step) => steps.has(step)),
+        ),
+      }).pipe(
         Effect.flatMap((demo) => photograph(phone, demo, { ...options, pages, steps, noted })),
         Effect.scoped,
         // The other phone's pictures are still worth having. No step of this one counts.

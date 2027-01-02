@@ -24,6 +24,7 @@ const OwnPage = Schema.Struct({
   ),
   shows: Target,
   gone: Schema.optionalKey(Target),
+  turns: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 50 }))),
   on: Schema.optionalKey(
     Schema.NonEmptyArray(
       Schema.Literals(["duo-folded", "duo-open", "duo-open-turned", "pro-upright"]),

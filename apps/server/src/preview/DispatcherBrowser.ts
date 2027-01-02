@@ -76,8 +76,7 @@ export const pageRefusal = (
 ): PageRefusal | null => {
   const url = URL.parse(address);
   // A page the browser makes itself, or one written by the page that opened it.
-  if (url?.protocol === "about:" || url?.protocol === "data:") return null;
-  if (url?.protocol === "chrome-error:") return null;
+  if (url && ["about:", "data:", "chrome-error:"].includes(url.protocol)) return null;
   if (url?.protocol === "blob:") return pageRefusal(sites, studio, url.pathname);
   if (sites === null) return { words: "This project's dispatcher is off, so its browser is too." };
   if (!refusalsReadable(sites)) {
@@ -151,8 +150,8 @@ export interface DispatcherHold extends ContextGuard {
 }
 
 /**
- * GitHub's cookies go before each request to it, so none carries a session and no sign-in there, by
- * the owner's hand either, gets past its first step. A cookie set again as expired is removed;
+ * GitHub's cookies go before each request to it and with each answer, before the page has that: a
+ * WebSocket isn't paused. So no sign-in there, by the owner's hand either, gets past its first step. A cookie set again as expired is removed;
  * Playwright's own removal would empty the whole profile for a moment.
  */
 const forgetGitHub = async (cdp: CDPSession) => {
@@ -192,8 +191,13 @@ const makeHold = (options: {
     const close = () => void context.close().catch(Function.constVoid);
     cdp.on("close", close);
     onceOff(close);
-    cdp.on("Fetch.requestPaused", ({ requestId, request, resourceType, frameId }) => {
+    cdp.on("Fetch.requestPaused", (paused) => {
+      const { requestId, request, resourceType, frameId } = paused;
       const answer = async () => {
+        if (paused.responseStatusCode !== undefined || paused.responseErrorReason !== undefined) {
+          await forgetGitHub(cdp);
+          return cdp.send("Fetch.continueResponse", { requestId });
+        }
         const url = new URL(request.url);
         if (resourceType === "Document") {
           const refusal = await refusalOf(request.url);
@@ -221,9 +225,9 @@ const makeHold = (options: {
     await cdp.send("Fetch.enable", {
       patterns: [
         { urlPattern: "*", resourceType: "Document" },
-        ...GITHUB.flatMap((site) => [
-          { urlPattern: `*://${site}/*` },
-          { urlPattern: `*://*.${site}/*` },
+        ...GITHUB.flatMap((site) => [`*://${site}/*`, `*://*.${site}/*`]).flatMap((urlPattern) => [
+          { urlPattern },
+          { urlPattern, requestStage: "Response" as const },
         ]),
       ],
     });
@@ -302,14 +306,17 @@ export const make = Effect.gen(function* DispatcherBrowserMake() {
           const { port } = await runPromise(
             makePublicProxy({ allowRemote: true, allows }).pipe(Scope.provide(scope)),
           );
+          const isOff = Effect.sleep(OFF_LOOK_INTERVAL).pipe(
+            Effect.andThen(look()),
+            Effect.map((sites) => sites === null),
+          );
           const onceOff = (close: () => void) =>
             void runPromise(
-              Effect.sleep(OFF_LOOK_INTERVAL).pipe(
-                Effect.andThen(look()),
-                Effect.repeat({ until: (sites) => sites === null }),
-                Effect.andThen(Effect.sleep(OFF_LOOK_INTERVAL)),
-                Effect.andThen(look()),
-                Effect.repeat({ until: (sites) => sites === null }),
+              isOff.pipe(
+                Effect.repeat({ until: Boolean }),
+                Effect.andThen(isOff),
+                // On at the second look: it starts over with the first.
+                Effect.repeat({ until: Boolean }),
                 Effect.andThen(Effect.sync(close)),
                 Effect.forkIn(scope),
               ),

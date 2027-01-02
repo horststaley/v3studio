@@ -713,6 +713,25 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("waits for less of the screen to turn only on the page that says so", () =>
+    Effect.gen(function* () {
+      const pages = yield* own(
+        `[{ "name": "web", "press": ["control:Chats"], "shows": "Title", "turns": 10 },
+          { "name": "other", "press": ["control:Chats"], "shows": "Title" }]`,
+      );
+      const { calls, missed } = yield* walk(() => false, { pages });
+      assert.deepEqual(missed, []);
+      const asked = (page: string) =>
+        calls.flatMap((call) =>
+          call.startsWith("compare") && call.includes(`-${page}-`)
+            ? [call.slice(call.indexOf("--threshold"))]
+            : [],
+        );
+      assert.deepEqual(asked("web"), ["--threshold 10%", "--threshold 10%"]);
+      assert.deepEqual(asked("other"), ["--threshold 50%", "--threshold 50%"]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("opens nothing more while what a page wants gone is still there", () =>
     Effect.gen(function* () {
       const pages = yield* own(

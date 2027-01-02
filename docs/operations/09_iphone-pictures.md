@@ -123,7 +123,8 @@ changes, after the standing pages, on every phone in light and dark:
   that is asked for. Usage is a row in Settings. `{ "gone": "…" }` between two presses waits until that
   is gone, and presses nothing.
 - `shows`: what must be on the screen then. `gone`, if given, is what must not be.
-  Most of the screen must also turn dark with the phone.
+  Most of the screen must also turn dark with the phone. `turns`, if given, is how much is enough, from
+  5 to 50 percent: for a page with something on it that keeps its own colors, such as a website.
 - `on`, if given, is where the page is: `duo-folded`, `duo-open`, `duo-open-turned`, `pro-upright`.
 
 Text is what a screen reader reads, as in a picture's `.txt`, up to 120 characters; a part of a

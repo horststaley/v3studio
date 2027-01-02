@@ -207,6 +207,8 @@ const answer = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResp
                 await fetch("https://" + host + "/pixel", { mode: "no-cors", credentials: "include" });
                 asked++;
               }
+            for (const host of ["api.github.com", "api.githubcopilot.com"])
+              await new Promise((done) => (new WebSocket("wss://" + host + "/live").onclose = done));
             document.body.append("asked " + asked + " times");
           </script>`,
         ),
@@ -266,6 +268,10 @@ const madeUpInternet = Effect.gen(function* () {
           answer(request, response);
         },
       );
+      server.on("upgrade", ({ url, headers }, socket) => {
+        seen.push({ host: headers.host ?? "", path: url ?? "", cookie: headers.cookie ?? "" });
+        socket.destroy();
+      });
       server.listen(0, "127.0.0.1", () => resume(Effect.succeed(server)));
     }),
     (server) =>
@@ -702,7 +708,10 @@ it.live("closes a dispatcher's tabs once it has been off for two looks in a row"
       yield* looked;
       expect(yield* garden("status", {}, tabId)).toMatchObject({ tabId });
       allowed.delete(GARDEN);
+      // Off twice by now, but not in a row.
       yield* look;
+      yield* looked;
+      expect(yield* garden("status", {}, tabId)).toMatchObject({ tabId });
       yield* look;
       const closed = yield* Stream.fromSubscription(events).pipe(
         Stream.filter((event) => event.type === "closed"),
@@ -813,6 +822,8 @@ it.live("sends no GitHub request with a cookie, so no sign-in there holds", () =
         "api.githubcopilot.com",
       ]);
       expect(loaded.every(({ cookie }) => cookie === "")).toBe(true);
+      const live = internet.seen.filter(({ path }) => path === "/live");
+      expect(live.map(({ cookie }) => cookie)).toEqual(["", ""]);
     }),
   ),
 );
