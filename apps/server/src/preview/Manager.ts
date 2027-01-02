@@ -1,3 +1,4 @@
+import { DISPATCHER_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import {
   type PreviewCloseInput,
   type PreviewEvent,
@@ -65,7 +66,7 @@ export class PreviewManager extends Context.Service<
     readonly registerBeforeClose: (
       handler: (snapshots: ReadonlyArray<PreviewSessionSnapshot>) => Effect.Effect<void>,
     ) => Effect.Effect<void, never, Scope.Scope>;
-    /** Says which threads' server tabs are headless from the start, so no desktop ever loads them. */
+    /** Says which threads' server tabs a dispatcher's browser holds: no desktop ever loads them. */
     readonly registerHeadless: (isHeadless: (threadId: string) => Effect.Effect<boolean>) => void;
     readonly list: (input: PreviewListInput) => Effect.Effect<PreviewListResult>;
     readonly events: Stream.Stream<PreviewEvent>;
@@ -186,6 +187,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       // Persisted client surfaces must not bind to a different tab after a server restart.
       const tabId = `${newPreviewTabId()}${runtime === "server" ? `_${serverEpoch}` : ""}`;
       const headless = runtime === "server" && (yield* isHeadless(input.threadId));
+      const profileId = headless ? DISPATCHER_BROWSER_PROFILE_ID : input.profileId;
       const updatedAt = yield* currentIsoTimestamp;
       const snapshot: PreviewSessionSnapshot = {
         threadId: input.threadId,
@@ -196,7 +198,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         canGoBack: false,
         canGoForward: false,
         viewport: input.viewport ?? FILL_PREVIEW_VIEWPORT,
-        ...(input.profileId === undefined ? {} : { profileId: input.profileId }),
+        ...(profileId === undefined ? {} : { profileId }),
         ...(runtime === undefined ? {} : { runtime }),
         ...(input.colorScheme === undefined ? {} : { colorScheme: input.colorScheme }),
         ...(input.zoomFactor === undefined ? {} : { zoomFactor: input.zoomFactor }),

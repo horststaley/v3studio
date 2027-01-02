@@ -1003,9 +1003,10 @@ it.effect("asks the owner for a new site, and for none that is open, refused or 
       ["docs.example.com", "is open to your box and browser already"],
       ["api.github.com", "is open to your box and browser already"],
       ["tracker.example.net", "The owner said no to tracker.example.net"],
-      ["https://new.example.org/page", "one site's whole name"],
-      ["*.example.org", "one site's whole name"],
-      ["10.0.0.1", "one site's whole name"],
+      ["https://new.example.org/page", "one public site's whole name"],
+      ["*.example.org", "one public site's whole name"],
+      ["10.0.0.1", "one public site's whole name"],
+      ["box.tail1234.ts.net", "one public site's whole name"],
     ] as const) {
       const refused = yield* ask(site);
       expect(refused, site).toMatchObject({ code: "invalid_request" });

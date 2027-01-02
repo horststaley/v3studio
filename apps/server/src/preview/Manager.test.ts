@@ -196,13 +196,19 @@ it.layer(layer)("PreviewManager", (it) => {
       const manager = yield* PreviewManager.PreviewManager;
       manager.registerHeadless((threadId) => Effect.succeed(threadId === held));
       const collector = yield* collectEvents;
-      yield* manager.open({ threadId: held, runtime: "server" });
-      yield* manager.open({ threadId: other, runtime: "server" });
+      yield* manager.open({ threadId: held, runtime: "server", profileId: "work" });
+      yield* manager.open({ threadId: other, runtime: "server", profileId: "work" });
       yield* manager.open({ threadId: held });
       // In the event itself: a desktop app acts on that, before anything could mark the tab.
       expect(
-        (yield* collector.drain).map((event) => event.type === "opened" && event.snapshot.headless),
-      ).toEqual([true, undefined, undefined]);
+        (yield* collector.drain).map(
+          (event) => event.type === "opened" && [event.snapshot.headless, event.snapshot.profileId],
+        ),
+      ).toEqual([
+        [true, "dispatcher"],
+        [undefined, "work"],
+        [undefined, undefined],
+      ]);
     }),
   );
 
