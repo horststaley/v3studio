@@ -124,6 +124,7 @@ describe("the picked settings", () => {
     await using screen = await render(<Control />);
     const trigger = screen.getByRole("combobox", { name: "Looks" });
     await expect.element(trigger).toHaveTextContent("45, about 90 minutes");
+    await expect.element(trigger).toHaveAccessibleName("Looks, 45, about 90 minutes");
     await userEvent.click(trigger);
     await userEvent.click(page.getByRole("option", { name: "60, about 2 hours" }));
     expect(saved).toEqual([60]);

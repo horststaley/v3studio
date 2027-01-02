@@ -78,7 +78,7 @@ export function PickedNumber({
           if (next !== CUSTOM) onChange(next === NONE ? undefined : Number(next));
         }}
       >
-        <SelectTrigger size="sm" aria-label={field.title}>
+        <SelectTrigger size="sm" aria-label={gt`${{ label: field.title }}, ${{ value: label }}`}>
           <SelectValue>{label}</SelectValue>
         </SelectTrigger>
         <SelectPopup>
