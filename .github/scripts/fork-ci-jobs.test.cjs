@@ -130,6 +130,8 @@ test("the workflows, lockfile, shared build files and files no rule names run ev
     "pnpm-workspace.yaml",
     "package.json",
     "apps/web/package.json",
+    "apps/web/deps/pierre-words.tgz",
+    "apps/mobile/deps/react-native-screens.tgz",
     "tsconfig.base.json",
     "vite.config.ts",
     "assets/prod/new.png",

@@ -44,8 +44,11 @@ const FILE_JOBS = [
   [/^scripts\/android-connection-check\//, ["android_x86_64", "android_connections"]],
 ];
 // What upstream's map doesn't know: the loop's folders without a package, which the list above names,
-// and two files that only jobs of every change read.
+// and two files that none of these jobs reads.
 const OURS = /^(loop\/((boxes|checks|update|vault|warden)\/|SECURITY-REVIEW\.md$)|knip\.jsonc$)/;
+
+// Packages kept in the repository, which every install reads. Upstream's map knows the phone app's.
+const EVERY_JOB = /^apps\/web\/deps\//;
 
 const JOBS = [
   ...new Set([
@@ -65,7 +68,7 @@ function leftOut(files, packages = readWorkspace()) {
     packages,
     false,
   );
-  if (everything) return [];
+  if (everything || files.some((file) => EVERY_JOB.test(file))) return [];
   const needed = new Set([
     ...affected.flatMap((name) => PACKAGE_JOBS[name] ?? ["test"]),
     ...FILE_JOBS.flatMap(([pattern, jobs]) =>
