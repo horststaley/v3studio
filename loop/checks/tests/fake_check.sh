@@ -10,6 +10,7 @@ if [ "$1" = skip ]; then
 fi
 out=$4
 echo "$commit" >> "$WORLD/started"
+echo "$5" >> "$WORLD/pulls"
 trap 'echo stopped >> "$WORLD/stopped"; exit 143' TERM
 echo "== results in $out, for $(id -un) on $(hostname) in $HOME"
 case $(cat "$WORLD/does") in

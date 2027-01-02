@@ -23,7 +23,7 @@ usage: pictures.sh setup phones|mac     download Apple's system and make the dev
                                         pictures of that commit's iPhone app
        pictures.sh gate PR              walk a pull request's iPhone app and post its "iPhone check"
        pictures.sh skip COMMIT          ends with 0 if that commit can't change the apps, with 3 if it can
-       pictures.sh run COMMIT --out FOLDER
+       pictures.sh run PULL_REQUEST COMMIT --out FOLDER
                                         gate's walk for loop/checks, which posts how it ended
        pictures.sh mac COMMIT|vX.Y.Z    pictures of the Mac app of a release or a built commit
        pictures.sh remove               delete the devices, Apple's systems and the app builds
@@ -277,15 +277,21 @@ walk_pull() { # NUMBER HEAD BRANCH
   [ ! -f "$folder/status.txt" ] || line=$(head -n 1 "$folder/status.txt" | tr -cd '[:print:]')
 }
 
-gate() {
-  local pull state branch own main folder status=0 started=$SECONDS line=''
-  if [ $# -ne 1 ] || [[ ! $1 =~ ^[1-9][0-9]*$ ]]; then usage >&2; exit 2; fi
+# Sets `head` and `branch`, and stops for a pull request that never runs here.
+read_pull() { # PULL_REQUEST
+  local pull state own
   pull=$(gh api "repos/$REPO/pulls/$1" \
     --jq '"\(.state) \(.head.sha) \(.head.repo.id == .base.repo.id) \(.head.ref)"')
   read -r state head own branch <<< "$pull"
   [ "$state" = open ] || die "Pull request $1 isn't open."
   # The machine is the owner's, and a run executes the pull request's code.
   [ "$own" = true ] || die "Pull request $1 is from a fork, and those never run here."
+}
+
+gate() {
+  local branch main folder status=0 started=$SECONDS line=''
+  if [ $# -ne 1 ] || [[ ! $1 =~ ^[1-9][0-9]*$ ]]; then usage >&2; exit 2; fi
+  read_pull "$1"
   commit_of "$head" > /dev/null
   # Against main, also for a pull request into another branch: main is what the status guards.
   main=$(main_commit)
@@ -322,21 +328,20 @@ skip() {
 # For the check service. Ends with 0 when every step passed, with 1 when the walk came to its end and steps
 # were missed, and "not now" with 3 while no build has the native parts, 4 without room, 5 during another run.
 run() {
-  local head out pull number branch main waits fingerprint folder status=0 started=$SECONDS line=''
-  if [ $# -ne 3 ] || [[ ! $1 =~ ^[0-9a-f]{40}$ ]] || [ "$2" != --out ] || [ ! -d "$3" ]; then usage >&2; exit 2; fi
-  head=$(commit_of "$1")
-  out=$(realpath "$3")
-  pull=$(gh api "repos/$REPO/commits/$head/pulls" --jq '.[] | select(.state == "open"
-    and .head.repo.id == .base.repo.id) | "\(.head.sha) \(.number) \(.head.ref)"' | grep "^$head " | head -n 1) ||
-    die "No open pull request from this repository's own branches has the head $head."
-  read -r _ number branch <<< "$pull"
+  local head out branch main waits fingerprint folder status=0 started=$SECONDS line=''
+  if [ $# -ne 4 ] || [[ ! $1 =~ ^[1-9][0-9]*$ ]] || [[ ! $2 =~ ^[0-9a-f]{40}$ ]] || [ "$3" != --out ] ||
+    [ ! -d "$4" ]; then usage >&2; exit 2; fi
+  out=$(realpath "$4")
+  read_pull "$1"
+  [ "$head" = "$2" ] || die "Pull request $1 has a newer commit than $2."
+  commit_of "$head" > /dev/null
   begin
   enough_memory || code=4 die "The machine has less than 20 GB of free memory."
   # Tried again every few minutes until there is a build, which needs no preparing to look for.
   read -r waits fingerprint 2> /dev/null < "$home/fingerprint" || true
   [ "${waits:-}" != "$head" ] || find_build "$fingerprint" main "$branch"
   main=$(main_commit)
-  walk_pull "$number" "$head" "$branch"
+  walk_pull "$1" "$head" "$branch"
   [[ $line != "The machine was too busy"* ]] || code=4 die "$line"
   compare "$folder" || say "the pictures could not be compared with main's"
   cp -r "$folder/." "$out"

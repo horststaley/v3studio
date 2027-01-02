@@ -80,7 +80,7 @@ The `skip` command comes from the same clone. It only reads which files the comm
 container, so it must run nothing of the pull request's.
 
 Not trusted: the pull request. Of it, only its number and its commit's 40 digits are used, once each has the right
-shape, and only the commit goes into the command. Its title, branch and other labels go nowhere.
+shape, and only those two go into the command. Its title, branch and other labels go nowhere.
 
 A box's token has no right to commit statuses, so a builder can't post a result itself. The service posts with the
 account's own `gh` and needs no other key.
@@ -132,7 +132,7 @@ when all goes well. One that has to wait for other pull requests' walks first ta
 | `name`       | The status's name, and the label's after `loop-check:`                                                                 |
 | `repo`       | The repository, as `OWNER/NAME`                                                                                        |
 | `branch`     | The branch the command is taken from                                                                                   |
-| `command`    | The program and its words. `{commit}` becomes the commit, `{out}` an empty folder for its files                        |
+| `command`    | The program and its words. `{pull}` becomes the pull request's number, `{commit}` its commit, `{out}` an empty folder  |
 | `skip`       | A command that says of every pull request's commit, `{commit}`, whether it needs a run: 0 for no, 3 for yes. Optional  |
 | `minutes`    | The time limit. Then it is told to stop, with 2 minutes to clean up                                                    |
 | `later`      | The exit statuses that mean "not now", each with its reason. It is tried again every 5 minutes                         |

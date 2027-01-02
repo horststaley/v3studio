@@ -35,7 +35,7 @@ hide = ["secret-place"]
 name = "Phones"
 repo = "someone/game"
 branch = "trusted"
-command = ["tools/check.sh", "run", "{commit}", "--out", "{out}"]
+command = ["tools/check.sh", "run", "{commit}", "--out", "{out}", "{pull}"]
 minutes = 5
 wait_hours = 1
 finished = "status.txt"
@@ -148,7 +148,7 @@ class LoopChecksTests(unittest.TestCase):
 
     def test_a_check_that_passes(self):
         service = self.ran()
-        self.assertEqual(self.lines("started"), [A])
+        self.assertEqual((self.lines("started"), self.lines("pulls")), ([A], ["7"]))
         commit, state, words = self.posted()[0]
         self.assertEqual((commit, state), (A, "pending"))
         self.assertRegex(words, r"^Running on Newton since \d\d:\d\d UTC$")

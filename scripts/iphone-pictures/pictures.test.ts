@@ -42,7 +42,6 @@ const GH = `#!/bin/bash
 echo "$*" >> "$FAKES/gh.log"
 case "$*" in
   *"/zip") echo zip ;;
-  *"/commits/"*"/pulls"*) jq --raw-output "\${@: -1}" "$FAKES/pulls.json" ;;
   *"/commits/"*) echo "No commit found" >&2; exit 1 ;;
   *"/statuses/"*) ;;
   *"/pulls/193 "*) jq --raw-output "\${@: -1}" "$FAKES/merged.json" ;;
@@ -88,7 +87,7 @@ const pictures = Effect.fnUntraced(function* (
     againExit?: number;
     noDevices?: number;
     branchLikeIt?: boolean;
-    pull?: object;
+    pull?: { readonly state?: string; readonly head?: object };
     /** What the pull request changes; null deletes a file. */
     changes?: Readonly<Record<string, string | null>>;
     status?: string;
@@ -164,31 +163,12 @@ const pictures = Effect.fnUntraced(function* (
     at("pull.json"),
     encodeJson({
       state: "open",
-      head: { sha: head, ref: "rain", repo: { id: 1 } },
       base: { repo: { id: 1 } },
       ...pull,
+      head: { sha: head, ref: "rain", repo: { id: 1 }, ...pull.head },
     }),
   );
 
-  yield* fs.writeFileString(
-    at("pulls.json"),
-    encodeJson([
-      // Another pull request that has the commit, but not as its head.
-      {
-        state: "open",
-        number: 6,
-        head: { sha: commit, ref: "x", repo: { id: 1 } },
-        base: { repo: { id: 1 } },
-      },
-      {
-        state: "open",
-        number: 7,
-        head: { sha: head, ref: "rain", repo: { id: 1 } },
-        base: { repo: { id: 1 } },
-        ...pull,
-      },
-    ]),
-  );
   yield* fs.writeFileString(
     at("merged.json"),
     encodeJson({
@@ -576,7 +556,7 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
   );
 
   const service = (options: Parameters<typeof pictures>[1] = {}) =>
-    pictures((_, head) => ["run", head, "--out", "GIVEN"], options);
+    pictures((_, head) => ["run", "7", head, "--out", "GIVEN"], options);
 
   const WALKED = ["chats.png", "differs.txt", "log.txt", "status.txt", "walked.json"];
   linux("run walks a commit for the check service as gate does, and posts nothing", () =>
@@ -619,13 +599,7 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
     ["too little memory", { memory: "MemAvailable: 20971519 kB" }, 4, [], 0],
     ["a machine too busy for a phone", { checkExit: 1, status: TOO_BUSY }, 4, [], 2],
     ["another run", { busy: true }, 5, [], 0],
-    [
-      "a fork's head",
-      { pull: { head: { sha: "f".repeat(40), ref: "main", repo: { id: 2 } } } },
-      1,
-      [],
-      0,
-    ],
+    ["a fork's head", { pull: { head: { ref: "main", repo: { id: 2 } } } }, 1, [], 0],
     ["a closed pull request", { pull: { state: "closed" } }, 1, [], 0],
   ] as const) {
     linux(`run tells the check service of ${how}`, () =>
@@ -639,6 +613,15 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
       }).pipe(Effect.scoped),
     );
   }
+
+  linux("run doesn't walk a commit that is no longer the pull request's head", () =>
+    Effect.gen(function* () {
+      const ran = yield* pictures((commit) => ["run", "7", commit, "--out", "GIVEN"]);
+      assert.equal(ran.exitCode, 1);
+      assert.include(ran.stderr, `Pull request 7 has a newer commit than ${ran.commit}.`);
+      assert.deepEqual(ran.podman, []);
+    }).pipe(Effect.scoped),
+  );
 
   linux("run compares with the newest walk that passed and whose head has merged", () =>
     Effect.gen(function* () {

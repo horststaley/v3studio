@@ -235,7 +235,7 @@ systemctl --user restart loop-checks
 It uses two commands of the script, which post nothing themselves:
 
 - `skip <commit>` ends with 0 if the commit can't change the apps, and with 3 if it can.
-- `run <commit> --out <folder>` walks it and puts the files in the folder. It ends with 0 if every step
+- `run <pull request> <commit> --out <folder>` walks it and puts the files in the folder. It ends with 0 if every step
   passed, 1 if some were missed, 3 while GitHub has no build of the native parts, 4 while the machine is
   too busy, and 5 during another walk.
 

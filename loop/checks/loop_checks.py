@@ -311,21 +311,22 @@ def gather(check, pull, head, words, folder, cleaner):
     return public
 
 
-def command_of(words, checkout, head, out=None):
-    command = [{"{commit}": head, "{out}": str(out)}.get(word, word) for word in words]
+def command_of(words, checkout, head, number=None, out=None):
+    values = {"{commit}": head, "{pull}": str(number), "{out}": str(out)}
+    command = [values.get(word, word) for word in words]
     if "/" in command[0]:
         command[0] = str(checkout / command[0])
     return command
 
 
 class Run:
-    def __init__(self, check, key, head, checkout, folder):
+    def __init__(self, check, key, number, head, checkout, folder):
         self.check, self.key, self.folder = check, key, folder
         self.began = time.time()
         (folder / "out").mkdir(parents=True)
         with (folder / "log.txt").open("wb") as output:
             self.process = subprocess.Popen(
-                command_of(check.command, checkout, head, folder / "out"),
+                command_of(check.command, checkout, head, number, folder / "out"),
                 cwd=checkout,
                 stdin=subprocess.DEVNULL,
                 stdout=output,
@@ -569,7 +570,7 @@ class Service:
         entry["say"] = f"Running on {self.settings.machine} since {datetime.now(timezone.utc):%H:%M} UTC"
         self.save()
         try:
-            self.run = Run(check, key, pull.head, checkout, self.state / "runs" / entry["folder"])
+            self.run = Run(check, key, number, pull.head, checkout, self.state / "runs" / entry["folder"])
         except OSError as error:
             log(f"{key}: {error}")
             entry["result"] = ["error", "Couldn't run: its command could not be started"]
@@ -766,7 +767,7 @@ def try_once(service, name, number):
     log(f"Running {name} on commit {pull.head}. Nothing is posted or sent.")
     folder = Path(tempfile.mkdtemp(prefix=f"try-{check.slug}-{number}-", dir=service.state))
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
-    run = Run(check, "", pull.head, service.checkout(check), folder)
+    run = Run(check, "", number, pull.head, service.checkout(check), folder)
     try:
         run.wait(run.left())
         state, words = run.result()

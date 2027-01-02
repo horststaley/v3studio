@@ -35,7 +35,7 @@ repo = "horststaley/v3studio"
 branch = "main"
 # Says of every pull request, without a label, whether it can change the apps.
 skip = ["scripts/iphone-pictures/pictures.sh", "skip", "{commit}"]
-command = ["scripts/iphone-pictures/pictures.sh", "run", "{commit}", "--out", "{out}"]
+command = ["scripts/iphone-pictures/pictures.sh", "run", "{pull}", "{commit}", "--out", "{out}"]
 # Above all its own limits together: two waits for memory of 2 hours each, and two walks of 3 hours at most.
 minutes = 660
 wait_hours = 6
