@@ -70,6 +70,8 @@
         "iphone-pictures/demo-workflow.js",
         "iphone-pictures/demo-setup.js",
         "iphone-pictures/demo-claude.mjs",
+        "iphone-pictures/demo-browser.js",
+        "iphone-pictures/demo-net.cjs",
         "prepare-server-compile-cache.cjs",
         "runtime-connection-check.ts",
         "smoke-desktop-app.ts",

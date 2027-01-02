@@ -19,9 +19,9 @@ NodeNet.connect = (options, ...rest) =>
   options?.host === site
     ? connect({ host: "127.0.0.1", port }, ...rest)
     : connect(options, ...rest);
-// Chrome takes this one certificate, which nobody signed.
+// Chrome, which a script of the server's may start, takes this one certificate, which nobody signed.
 NodeChildProcess.spawn = (command, args, ...rest) =>
-  String(command).endsWith("chrome-headless-shell")
+  Array.isArray(args) && args.some((arg) => String(arg).startsWith("--user-data-dir="))
     ? spawn(command, [`--ignore-certificate-errors-spki-list=${key}`, ...args], ...rest)
     : spawn(command, args, ...rest);
 NodeModule.syncBuiltinESMExports();
