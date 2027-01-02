@@ -91,7 +91,8 @@ here=$(dirname "$0")
 [[ -x $here/../warden/target/release/loop-warden ]]
 echo "$*" >/tmp/boxes-setup
 END
-chmod +x "$work/loop/boxes/setup.sh"
+# It runs from a fresh clone only if the real one does.
+chmod --reference="$here/../../boxes/setup.sh" "$work/loop/boxes/setup.sh"
 behave '{"migrations":1}'
 program one
 first=$(commit first)
@@ -429,7 +430,12 @@ runs "$unit"
 
 test_ "a setup from an older checkout than what runs changes nothing"
 ! as_studio git -C "$clone" cat-file -e "$unit" 2>/dev/null || fail "the older checkout knows the version that runs"
-! "$setup" >"$out" 2>&1 || fail "it set up an older version"
+# Without the leave to read others' checkouts that this test gives git: the setup sees to that itself.
+! GIT_CONFIG_NOSYSTEM=1 "$setup" >"$out" 2>&1 || fail "it set up an older version"
+says "is older than what the server runs"
+git clone -q /srv/repo.git /root/older
+git -C /root/older checkout -q --detach "$fifth"
+! /root/older/loop/update/setup.sh >"$out" 2>&1 || fail "it set up an older version from root's own checkout"
 says "is older than what the server runs"
 as_studio git -C "$clone" fetch -q origin
 ! as_studio "$clone/loop/update/setup-version.sh" "$(as_studio git -C "$clone" rev-parse HEAD)" >"$out" 2>&1 ||

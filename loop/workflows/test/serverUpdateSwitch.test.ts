@@ -121,6 +121,35 @@ describe("the switch", () => {
   );
 
   it(
+    "off again, leaves no card that keeps the dispatcher from proposing",
+    async () => {
+      const s = await setUp({ itself: true });
+      s.github.files.set("loop/warden/loop-warden.service", "[Unit]\nAfter=x\n");
+      await s.run(
+        Effect.gen(function* () {
+          const left = yield* s.serve((workflows) =>
+            Effect.gen(function* () {
+              yield* s.look;
+              const { runId } = (yield* s.updates)[0]!;
+              yield* workflows.waitFor(runId, (run) => run.status === "waiting");
+              return runId;
+            }),
+          );
+          yield* s.change({ dispatcher_server_updates: false });
+          yield* s.serve((workflows) =>
+            Effect.gen(function* () {
+              const asked = yield* s.propose(workflows);
+              expect((yield* workflows.get(asked)).questions).toHaveLength(1);
+              expect((yield* s.ended(workflows, left)).detail).toContain("taken back");
+            }),
+          );
+        }),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
     "waits, too, for the run that uses an answer the owner gave just before",
     async () => {
       const s = await setUp({ itself: true, times: { settle: 25_000 } });

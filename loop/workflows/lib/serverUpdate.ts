@@ -18,6 +18,8 @@ const { workflow, step, ask, stop, skip, start, store, every } = T3;
 /** The workflow, whose ends the watcher tells the dispatcher of, and its question. */
 export const UPDATES = "loop-server-update";
 const QUESTION = "update";
+/** Marks the switch's runs, so the dispatcher can't take their card for its own: `dispatch/cards.ts`. */
+const BY_ITSELF = "by-itself";
 const YES = "Update";
 const WAITS = "7 days";
 const UNANSWERED = {
@@ -414,12 +416,24 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
                 : "The owner hasn't turned on that the server updates itself",
             };
           }
-          const others = (yield* T3.runs({
+          const others: Array<string> = [];
+          for (const one of yield* T3.runs({
             keyPrefix: keys.serverUpdates(projectId),
             status: GOING,
-          })).filter((one) => one.id !== replaces?.run);
+          })) {
+            if (one.id === replaces?.run) continue;
+            if (by === "dispatcher" && one.question !== null && one.tags.includes(BY_ITSELF)) {
+              // Left from when the switch was on, and the dispatcher can't name it as one to replace.
+              const reason = "The server no longer updates by itself";
+              if ((yield* T3.withdraw({ run: one.id, name: QUESTION, reason })) === "withdrawn") {
+                yield* note(projectId, { units: null });
+                continue;
+              }
+            }
+            others.push(one.id);
+          }
           // Newest first: of two begun at once, the older goes on.
-          if (others.length > 1 && others.at(-1)?.id !== run.id) {
+          if (others.length > 1 && others.at(-1) !== run.id) {
             return { refused: "Another update is on a card or under way already" };
           }
           return yield* look(who);
@@ -432,8 +446,7 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
         Effect.sync(Date.now),
       );
       yield* T3.title(`Server update to ${versionAt(next.at, next.zone, now)}`);
-      // So that its dispatcher can't take the switch's card for its own: `dispatch/cards.ts`.
-      if (by === "switch") yield* T3.tags(["by-itself"]);
+      if (by === "switch") yield* T3.tags([BY_ITSELF]);
 
       if (next.files.length > 0) {
         yield* step(
