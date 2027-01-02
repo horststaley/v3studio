@@ -1249,10 +1249,10 @@ const make = Effect.gen(function* () {
 
   const unloadingTabs = new WeakMap<ServerTab, Promise<void>>();
   // A thread that can't be looked up gets no desktop page either; opening its tab then fails.
-  manager.registerHeadless((threadId) =>
+  manager.registerHeld((threadId) =>
     dispatcherBrowser.holdOf(ThreadId.make(threadId)).pipe(
       Effect.map((hold) => hold !== null),
-      Effect.orElseSucceed(() => true),
+      Effect.orElseSucceed(() => null),
     ),
   );
   yield* manager.registerBeforeClose((snapshots) =>
@@ -2240,10 +2240,10 @@ const make = Effect.gen(function* () {
   const atTabLimit = (agentSessionId: string) =>
     serverAtTabLimit() || agentAtTabLimit(agentSessionId);
 
-  const assertTabCapacity = (agentSessionId: string, dispatcher = false) => {
+  const assertTabCapacity = (agentSessionId: string) => {
     if (atTabLimit(agentSessionId))
       throw new BrowserControlInterrupted({
-        message: `Too many server browser tabs are open (${AGENT_TAB_LIMIT} per agent session, ${SERVER_TAB_LIMIT} per server). ${dispatcher ? "Reuse" : "Close one with t3_preview_close or reuse"} one from preview_status tabs.`,
+        message: `Too many server browser tabs are open (${AGENT_TAB_LIMIT} per agent session, ${SERVER_TAB_LIMIT} per server). Close one with t3_preview_close or reuse one from preview_status tabs.`,
         reason: "tabLimit",
       });
   };
@@ -2305,7 +2305,7 @@ const make = Effect.gen(function* () {
             ) {
               await freeIdleAgentSlot(input.automationOwner);
             }
-            assertTabCapacity(input.automationOwner, options.dispatcher);
+            assertTabCapacity(input.automationOwner);
           }
           pendingTabs.set(key, reservation);
         },

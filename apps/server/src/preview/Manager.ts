@@ -66,8 +66,11 @@ export class PreviewManager extends Context.Service<
     readonly registerBeforeClose: (
       handler: (snapshots: ReadonlyArray<PreviewSessionSnapshot>) => Effect.Effect<void>,
     ) => Effect.Effect<void, never, Scope.Scope>;
-    /** Says which threads' server tabs a dispatcher's browser holds: no desktop ever loads them. */
-    readonly registerHeadless: (isHeadless: (threadId: string) => Effect.Effect<boolean>) => void;
+    /**
+     * Says which threads' server tabs a dispatcher's browser holds, so no desktop ever loads them;
+     * null when that can't be told, which keeps the desktop out too.
+     */
+    readonly registerHeld: (isHeld: (threadId: string) => Effect.Effect<boolean | null>) => void;
     readonly list: (input: PreviewListInput) => Effect.Effect<PreviewListResult>;
     readonly events: Stream.Stream<PreviewEvent>;
     readonly subscribeEvents: Effect.Effect<PubSub.Subscription<PreviewEvent>, never, Scope.Scope>;
@@ -139,9 +142,9 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       () => Effect.sync(() => beforeClose.delete(handler)),
     ).pipe(Effect.asVoid);
 
-  let isHeadless: (threadId: string) => Effect.Effect<boolean> = () => Effect.succeed(false);
-  const registerHeadless: PreviewManager["Service"]["registerHeadless"] = (handler) => {
-    isHeadless = handler;
+  let isHeld: (threadId: string) => Effect.Effect<boolean | null> = () => Effect.succeed(false);
+  const registerHeld: PreviewManager["Service"]["registerHeld"] = (handler) => {
+    isHeld = handler;
   };
 
   /** Publish inside the lock to preserve state-transition order. */
@@ -186,8 +189,11 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       const runtime = input.runtime;
       // Persisted client surfaces must not bind to a different tab after a server restart.
       const tabId = `${newPreviewTabId()}${runtime === "server" ? `_${serverEpoch}` : ""}`;
-      const headless = runtime === "server" && (yield* isHeadless(input.threadId));
-      const profileId = headless ? DISPATCHER_BROWSER_PROFILE_ID : input.profileId;
+      const held = runtime === "server" && (yield* isHeld(input.threadId));
+      const headless = held !== false;
+      // A client may still send a dispatcher's tab's for a thread that is no dispatcher's now.
+      const asked = input.profileId === DISPATCHER_BROWSER_PROFILE_ID ? undefined : input.profileId;
+      const profileId = held ? DISPATCHER_BROWSER_PROFILE_ID : asked;
       const updatedAt = yield* currentIsoTimestamp;
       const snapshot: PreviewSessionSnapshot = {
         threadId: input.threadId,
@@ -495,7 +501,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     adjust,
     close,
     registerBeforeClose,
-    registerHeadless,
+    registerHeld,
     list,
     events,
     subscribeEvents: PubSub.subscribe(eventsPubSub),
