@@ -1,13 +1,14 @@
 # The fork's own CI: upstream's Linux checks, build and tests from ci.yml, on
-# GitHub-hosted runners, with no secrets. Every job runs on every change, since the fork has no
-# task cache and its threads have no other way to run the checks. Upstream's workflows stay in
-# place, since upstream's tests and Knip read them, but on the fork they start by hand only.
+# GitHub-hosted runners, with no secrets. Every job runs on main. A pull request leaves out those
+# whose files are as they are on main: .github/scripts/fork-ci-jobs.cjs says which. Upstream's
+# workflows stay in place, since upstream's tests and Knip read them, but on the fork they start by
+# hand only.
 name: Fork CI
 
 on:
   pull_request:
-    # GitHub's own three, and ready_for_review: only a ready pull request gets a simulator build.
-    types: [opened, synchronize, reopened, ready_for_review]
+    # Not ready_for_review, which starts simulator-build.yml alone: a commit's results stay.
+    types: [opened, synchronize, reopened]
   push:
     branches:
       - main
@@ -32,6 +33,45 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Picks the jobs a pull request into main can't affect, and says which. Should it fail, the jobs
+  # that wait for it are skipped and `check` fails.
+  changes:
+    name: Changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      left_out: ${{ steps.jobs.outputs.left_out }}
+    steps:
+      # A pull request's merge with main, and that merge's two parents.
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 2
+          sparse-checkout: |
+            /pnpm-workspace.yaml
+            /.github/
+            /*/package.json
+            /*/*/package.json
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      # A rename counts as both its paths. Without a list of files, every job runs.
+      - name: Pick the jobs
+        id: jobs
+        env:
+          INTO_MAIN: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' }}
+        run: |
+          files="$RUNNER_TEMP/changed-files"
+          if [ "$INTO_MAIN" = true ] && git rev-parse --quiet --verify HEAD^2 > /dev/null \
+            && git diff --name-only --no-renames -z HEAD^1 HEAD > "$files"; then
+            node .github/scripts/fork-ci-jobs.cjs "$files"
+          else
+            node .github/scripts/fork-ci-jobs.cjs
+          fi
+
   # Catches an upstream sync that brings in a workflow, or a trigger, that starts on its own.
   workflows:
     name: Workflows
@@ -52,11 +92,16 @@ jobs:
           for f in .github/workflows/*; do
             [ "$f" = .github/workflows/fork-ci.yml ] && continue
             checked=$((checked + 1))
+            text="$(cat "$f")"$'\n'
+            # The fork's own, which marking a pull request ready starts, and no other event of one.
+            if [ "$f" = .github/workflows/simulator-build.yml ]; then
+              text="${text/$'\n  pull_request:\n    types: [ready_for_review]\n'/$'\n'}"
+            fi
             triggers="$(awk '
               /^on:/ { block = 1; sub(/^on:[ \t]*/, ""); sub(/[ \t]*#.*/, ""); if ($0 != "") print; next }
               block && /^[^ #]/ { block = 0 }
               block && /^  [^ #]/ { key = $1; sub(/:.*/, "", key); print key }
-            ' "$f")"
+            ' <<< "$text")"
             others="$(printf '%s\n' "$triggers" | grep -vxE 'workflow_dispatch|workflow_call' || true)"
             if [ -z "$triggers" ] || [ -n "$others" ]; then
               echo "::error::$f starts on: ${others:-(no on: block found)}" | tr '\n' ' '
@@ -181,6 +226,8 @@ jobs:
 
   build:
     name: Build
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.left_out), 'build') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -297,6 +344,8 @@ jobs:
   # (gh, az and the rest) stay on the PATH, signed out, and their connections count.
   connections:
     name: Connections
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.left_out), 'connections') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -399,6 +448,8 @@ jobs:
   # Everything except `t3` (apps/server), the web app and the scripts, which have their own jobs.
   test:
     name: Test
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.left_out), 'test') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -447,7 +498,7 @@ jobs:
 
       - name: Test release checks
         if: ${{ !cancelled() && steps.electron.outcome == 'success' }}
-        run: node --test .github/scripts/check-nightly-release.test.cjs .github/scripts/vercel-deployment-output.test.cjs .github/scripts/mobile-preview-comment.test.cjs .github/scripts/mobile-ios-preview-record.test.cjs .github/scripts/test-delta.test.cjs .github/scripts/workflow-credentials.test.cjs
+        run: node --test .github/scripts/check-nightly-release.test.cjs .github/scripts/vercel-deployment-output.test.cjs .github/scripts/mobile-preview-comment.test.cjs .github/scripts/mobile-ios-preview-record.test.cjs .github/scripts/test-delta.test.cjs .github/scripts/workflow-credentials.test.cjs .github/scripts/fork-ci-jobs.test.cjs
 
       - name: Test
         if: ${{ !cancelled() && steps.electron.outcome == 'success' }}
@@ -503,6 +554,8 @@ jobs:
 
   test_web:
     name: Test Web ${{ matrix.shard }}
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.left_out), 'test_web') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -553,6 +606,8 @@ jobs:
 
   test_loop:
     name: Test Loop ${{ matrix.shard }}
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.left_out), 'test_loop') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -582,6 +637,8 @@ jobs:
   # spread over runners by recorded duration (apps/server/src/testUtils/weightedShardSequencer.ts).
   test_server:
     name: Test Server ${{ matrix.shard }}
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.left_out), 'test_server') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -663,6 +720,8 @@ jobs:
 
   rust:
     name: Rust
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.left_out), 'rust') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -752,6 +811,8 @@ jobs:
   # `sudo -n`, no cvtsudoers, no image build) fail instead; LOOP_BOX_IMAGE builds the image.
   loop_box:
     name: Loop Box
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.left_out), 'loop_box') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -760,7 +821,12 @@ jobs:
         with:
           sparse-checkout: |
             /.github/
-            /loop/
+            /loop/boxes/
+            /loop/update/
+            /loop/warden/
+            /loop/workflows/lib/briefs.ts
+            /loop/workflows/lib/projectCard.ts
+            /loop/workflows/lib/rootCard.ts
             /package.json
           sparse-checkout-cone-mode: false
 
@@ -859,6 +925,8 @@ jobs:
   # may never pick a job up when short of capacity.
   mobile_lint:
     name: Mobile Lint
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.left_out), 'mobile_lint') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -900,6 +968,8 @@ jobs:
   # Builds the release APK unsigned, so mobile changes are built and not only typechecked.
   android:
     name: Android
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.left_out), 'android') }}
     uses: ./.github/workflows/android-apk.yml
     with:
       save_cache: ${{ github.event_name == 'push' }}
@@ -907,6 +977,8 @@ jobs:
   # The same APK for x86_64, which Android Connections' emulator runs without ARM translation.
   android_x86_64:
     name: Android x86_64
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.left_out), 'android_x86_64') }}
     uses: ./.github/workflows/android-apk.yml
     with:
       abis: x86_64
@@ -920,7 +992,8 @@ jobs:
   # services and Android do is reported, not checked.
   android_connections:
     name: Android Connections
-    needs: android_x86_64
+    needs: [changes, android_x86_64]
+    if: ${{ !contains(fromJSON(needs.changes.outputs.left_out), 'android_connections') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -1016,6 +1089,8 @@ jobs:
   # Exercises the release scripts on local fixtures; nothing is built for release or published.
   release_smoke:
     name: Release Smoke
+    needs: changes
+    if: ${{ !contains(fromJSON(needs.changes.outputs.left_out), 'release_smoke') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -1037,12 +1112,15 @@ jobs:
       - name: Exercise release-only workflow steps
         run: node scripts/release-smoke.ts
 
-  # One check to require in a ruleset: it fails when any job above fails, is cancelled or skipped.
+  # One check to require in a ruleset, not the jobs themselves: a skipped one counts as passed there.
+  # It fails when any job above failed, was cancelled, or was skipped without `changes` leaving it
+  # out. Not always(): in a run that a push replaced it would queue, and the newer run wait for it.
   check:
     name: Check
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     needs:
       [
+        changes,
         workflows,
         privacy,
         lint,
@@ -1064,12 +1142,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require every job to pass
+      - name: Require every job to pass, or to be left out
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
+          echo "$RESULTS" | jq -e '(.changes.outputs.left_out // "[]" | fromjson) as $left_out
+            | all(to_entries[]; .value.result == "success"
+              or (.value.result == "skipped" and IN(.key; $left_out[])))' > /dev/null
 
   # Builds a whole release (installers, CLI archives, SHA256SUMS) when started by hand with
   # release_build, to show a release builds before the owner makes one. It passes no secrets, so it
@@ -1088,8 +1168,8 @@ jobs:
       ref: ${{ github.sha }}
 
   # Keeps a simulator build of the iPhone app, of main and of each ready pull request from this
-  # repository, for scripts/iphone-pictures. It isn't part of `check`: without it a pull request
-  # gets no "iPhone check".
+  # repository, for scripts/iphone-pictures. Marking one ready starts simulator-build.yml by itself.
+  # It isn't part of `check`: without it a pull request gets no "iPhone check".
   simulator_build:
     name: Simulator build
     if: >-
