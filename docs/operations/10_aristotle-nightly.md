@@ -24,6 +24,8 @@ project's dispatcher look at what it found ("Each night", in the [loop's guide](
   cost (`HOURS_MOST` in `loop/workflows/lib/night.ts`; the first paid night used about 8 credits a minute). It finds the run
   by its name alone, so also when GitHub's job broke off or its log is gone. Without V3 Studio nothing stops it: a run left
   going uses credits until it ends, or someone cancels it with `aristotle cancel "<project's name>"`.
+- **Aristotle can pause a run,** as when credits run out. V3 Studio then reports the night as incomplete and is done with
+  it. If you resume that run, nothing stops it after 3 hours or reports it, and no night starts a review until it ends.
 - **No night starts a review while an earlier one is still going.** It is red, and the next one covers its code. To review
   sooner, wait for V3 Studio's report, or cancel the run on Aristotle.
 - **It is red for more than one reason.** Exit code 1: Aristotle refuted a property, or stopped with a question. Code 8:
@@ -258,7 +260,8 @@ jobs:
           changed=
           if docker run --rm "${given[@]}" "$IMAGE" "${cli[@]}" --dry-run > "$out/dry" 2>&1; then
             mapfile -t files < <(sed -n '/^Verifying /,/^[^ ]/s/^  //p' "$out/dry")
-            if [ "${#files[@]}" -gt 0 ]; then
+            # None if they aren't as many as it says, as with a line break in a name.
+            if [ "${#files[@]}" = "$(sed -n 's/^Verifying \([0-9]*\) file.*/\1/p' "$out/dry")" ]; then
               changed=$(cd "$FOLDER" && git -c core.quotePath=false --literal-pathspecs diff --relative --no-renames \
                 --no-ext-diff --no-color --no-prefix -U0 "$BASE" HEAD -- "${files[@]}" | awk '
                   /^\\/ { next }
@@ -306,21 +309,20 @@ jobs:
             docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle cancel "$project" > /dev/null 2>&1 || true
             [ "$code" != 8 ] || code=130
           fi
-          case "$code" in
-            0 | 1 | 8) ;;
-            # Its run may be there all the same, as with Aristotle out of reach. One that still waits for its turn has
-            # reviewed nothing, so it goes, and the next night covers its code.
-            *)
-              if [ -z "${stopped:-}" ]; then
-                now=$(docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle show --json -- "$project" 2> /dev/null |
-                  jq -r '.task.status') || now=
-                case "$now" in
-                  IN_PROGRESS) code=8 ;;
-                  QUEUED) docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle cancel "$project" > /dev/null 2>&1 || true ;;
-                esac
-              fi
-              ;;
-          esac
+          # With any code but 0 and 1 Aristotle has to say how the run stands, as the CLI can have lost sight of it.
+          now=
+          if [[ "$code" != [01] ]] && [ -z "${stopped:-}" ]; then
+            now=$(docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle show --json -- "$project" 2> /dev/null |
+              jq -r '.task.status') || now=
+            case "$now" in
+              IN_PROGRESS) code=8 ;;
+              # It has reviewed nothing, so it goes, and the next night covers its code.
+              QUEUED)
+                code=6
+                docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle cancel "$project" > /dev/null 2>&1 || true
+                ;;
+            esac
+          fi
           # With no code to review the CLI starts no run, exits with 0 all the same, and writes an empty report.
           empty=
           if [ "$code" = 0 ] && grep -qE '^This change touched (no verifiable|only) source file' "$out/log"; then empty=1; fi
@@ -335,15 +337,16 @@ jobs:
           print(f"Properties: {len(cases) - n('error')}. Refuted: {n('failure')}. Errors: {n('error')}. No result: {n('skipped')}.")
           PY
           fi
-          case "$code$empty" in
+          case "$code$empty$now" in
+            *COMPLETE*) echo "::error::The review ended on Aristotle, but its result didn't get here (exit code $code). See the Aristotle project \"$project\"." ;;
             01) echo "::notice::There was no code to review in what changed, so nothing was checked." ;;
             0) echo "::notice::The review finished and refuted nothing." ;;
             1) echo "::error::The review found something to look at. See the Aristotle project \"$project\"." ;;
-            8) echo "::error::The review is still going on Aristotle, so it has no result yet. See the Aristotle project \"$project\"." ;;
+            8*) echo "::error::The review is still going on Aristotle, so it has no result yet. See the Aristotle project \"$project\"." ;;
             *) echo "::error::The review didn't finish (exit code $code). See the Aristotle project \"$project\", if it started." ;;
           esac
-          # The next night goes on from here after these three. After any other, it reviews this code.
-          case "$code" in 0 | 1 | 8) echo "reviewed=true" >> "$GITHUB_OUTPUT" ;; esac
+          # The next night goes on from here after a review that ended or still goes. After any other, it reviews this code.
+          case "$code$now" in 0 | 1 | 8* | *COMPLETE*) echo "reviewed=true" >> "$GITHUB_OUTPUT" ;; esac
           exit "$code"
 
       # GitHub shows later nights how a step ended, but not its exit code.

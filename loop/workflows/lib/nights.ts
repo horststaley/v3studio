@@ -329,7 +329,10 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
               : looked.value.state === "again"
                 ? looked.value.why
                 : undefined;
-          if (looked.outcome === "done" && looked.value.state !== "again") return looked.value;
+          if (looked.outcome === "done" && looked.value.state !== "again") {
+            if (refused !== undefined) yield* title(nightTitle);
+            return looked.value;
+          }
           const again =
             looked.outcome === "done" && looked.value.state === "again" ? looked.value : undefined;
           const works = again?.going === true;
@@ -337,7 +340,7 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
             return {
               state: "unfinished",
               why: [
-                ...(short === undefined ? [] : [shortWhy(undefined, short)]),
+                ...(stopped || short !== undefined ? [shortWhy(undefined, short, stopped)] : []),
                 works && refused !== undefined
                   ? `V3 Studio couldn't stop its run on Aristotle, which may still use credits: ${refused}`
                   : `V3 Studio couldn't read ${short === undefined ? "it" : "its run on Aristotle"}: ${why}`,

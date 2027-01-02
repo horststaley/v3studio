@@ -302,14 +302,15 @@ one at a time for a project and the oldest first, which is the night's page unde
   finish, as far as the exit code or Aristotle says. It never says that there are no faults. A night
   with no code to review says so, and not that it refuted nothing. One that
   didn't finish, or can't be read, shows as stopped and as incomplete, with the number and the files of the properties it
-  left unchecked, and says that no later night reviews that code unless it changes or someone starts a run by hand.
+  left unchecked. Where no later night reviews that code unless it changes or someone starts a run by hand, it says so.
 - **A missing night** is said once for each reason: 30 hours after the last one started, as GitHub can be hours
   late, but not while one is still going. The next is said only after a night came, or for another reason. When GitHub
   itself doesn't answer, that is said once it hasn't for 30 hours, as no one can tell then whether a night ran. A
   workflow that someone switched off on GitHub is no missing night: one run says that it is off, which by itself is no
   reason to send a digest.
 - **A run still at work on Aristotle** after its job ended is looked at every quarter of an hour until it ends, and is then
-  read as any other. Other nights of the project wait meanwhile.
+  read as any other. Other nights of the project wait meanwhile. One that Aristotle paused, as without credits, counts as
+  ended: if you resume it, nothing here stops it or reads it again.
 - **V3 Studio stops a night's run 3 hours after it began** (`HOURS_MOST` in `lib/night.ts`), as a limit on what it costs. It cancels by the run's own id, and
   only where the project has the exact name this night's job gives it and the run is the one that the project was made
   for. The night's page shows each try as a step. GitHub's job

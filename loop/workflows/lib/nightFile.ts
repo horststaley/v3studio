@@ -157,7 +157,9 @@ const endOf = (part: Part, jobs: ReadonlyArray<Job>, whole: boolean): Ended => {
   if (code === 1) return { state: "finished", passed: false, counted, ...passes };
   if (Number.isNaN(code)) return { state: "short", code: null, ...passes };
   const why = EXITS[code];
-  if (why !== undefined && STARTED_NONE.includes(code)) return unfinished(why);
+  if (why !== undefined && STARTED_NONE.includes(code) && ended(counts) !== "success") {
+    return unfinished(why);
+  }
   return {
     state: "short",
     code,

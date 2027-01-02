@@ -61,8 +61,10 @@ const SHORT = {
   budget: "its run on Aristotle used up what it may use",
   failed: "its run failed on Aristotle",
   cancelled: "its run was cancelled on Aristotle",
-  paused: "its run is paused on Aristotle until you resume or cancel it",
+  paused: "it stopped to ask whether to go on",
 } as const;
+const RESUMED =
+  "If you resume it, V3 Studio neither stops it nor reports it, and no night starts a review until it ends";
 const RAN_OUT = "it ran out of time";
 /**
  * How many hours a night's run on Aristotle may go on before V3 Studio stops it, as a limit on what it
@@ -79,11 +81,16 @@ type Short = Ended & { readonly state: "short" };
 export const shortWhy = (found: Elsewhere | undefined, ended?: Short, stopped = false) => {
   const broke =
     found?.state === "short" ? found.why : found?.state === "ended" ? found.cut : undefined;
-  if (stopped && broke === "cancelled") return STOPPED;
+  if (stopped && (found === undefined || broke === "cancelled")) return STOPPED;
   // Aristotle only knows that its run was cancelled, which the job did.
   if (ended?.code === OUT_OF_TIME && ended.left !== true) return RAN_OUT;
   if (broke === "cancelled" && ended?.why !== undefined) return ended.why;
-  if (broke != null) return SHORT[broke];
+  if (broke != null) {
+    const paused = found !== undefined && "paused" in found;
+    return paused
+      ? `its run is paused on Aristotle until you resume or cancel it, as ${SHORT[broke]}. ${RESUMED}`
+      : SHORT[broke];
+  }
   if (ended?.why !== undefined) return ended.why;
   if (ended?.left === true) return "GitHub's job ended before its run on Aristotle did";
   return ended?.code === null
@@ -290,11 +297,12 @@ export const settle = (
   const all = numbered(known);
   const done: Array<number> = [];
   const faults = Object.entries(all.faults).map(([key, one]): [string, KnownFault] => {
-    if (one.id === undefined || one.settled !== undefined || !ids.includes(one.id)) {
-      return [key, one];
-    }
+    if (one.id === undefined || !ids.includes(one.id)) return [key, one];
+    const { settled: was = settled } = one;
+    // Settled the same before, as by a step that a restart runs again, it is done too.
+    if (was.as !== settled.as || was.text !== settled.text) return [key, one];
     done.push(one.id);
-    return [key, { ...one, settled }];
+    return [key, { ...one, settled: was }];
   });
   const old = faults
     .flatMap(([key, { settled }]) => (settled === undefined ? [] : [{ key, at: settled.at }]))
@@ -408,7 +416,10 @@ const NAMED: Readonly<Record<Part, string>> = { changed: "Changed code" };
 const leftText = ({ state, left, passes }: Came & { readonly state: "checked" | "unfinished" }) => {
   const named = left === undefined ? [] : left.files.slice(0, 5);
   const more = (left?.files.length ?? 0) - named.length;
-  const places = listing([...named, ...(more > 0 ? [`${more} more files`] : [])]);
+  const places = listing([
+    ...named,
+    ...(more > 0 ? [`${more} more ${more === 1 ? "file" : "files"}`] : []),
+  ]);
   return [
     ...(left === undefined
       ? []

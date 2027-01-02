@@ -44,8 +44,9 @@ describe("waking a project's dispatcher", () => {
       before: [],
       near: "file",
     } as const;
-    const says = (all: number, first: number) => {
-      const night = { all, first, unsure: true, faults: [fault] };
+    const says = (all: number, first: number, count = 1) => {
+      const faults = Array.from({ length: count }, (_, at) => ({ ...fault, id: fault.id + at }));
+      const night = { all, first, unsure: true, faults };
       const event = { id: "n", kind: "night", runId: null, title: "n", detail: null } as const;
       const events = [{ ...event, status: null, pauses: 0, night }];
       return wakeText("example", events, { going: 0, number: 1 });
@@ -56,6 +57,9 @@ describe("waking a project's dispatcher", () => {
     expect(says(11, 11)).toContain(
       "so each is only a claim, which may be wrong. Here is the last of them. Fault 7: ",
     );
+    // No count that could be taken for the faults' own numbers, by which they are settled.
+    expect(says(12, 1, 10)).toContain(" Here are 10 of them, and the rest follow. Fault 7: ");
+    expect(says(12, 11, 2)).toContain(" Here are the last 2 of them. Fault 7: ");
   });
 
   it("keeps the longest faults of a night within what the server takes, and tells them all", () => {

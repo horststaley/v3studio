@@ -655,12 +655,14 @@ const nightly = (
         ? " Aristotle didn't check all of them, so any may be only a claim, which may be wrong."
         : ` It was cut short before Aristotle checked ${all === 1 ? "it, so it" : "them, so each"} is only a claim, which may be wrong.`
       : "",
-    rest === undefined ? "" : ` The night is incomplete: ${quote(rest)}.`,
+    rest === undefined ? "" : ` The night is incomplete: ${exactly(rest)}.`,
     faults.length === all
       ? ""
       : faults.length === 1
         ? ` Here is the last of them.`
-        : ` Here are ${first} to ${first + faults.length - 1} of them.`,
+        : first + faults.length > all
+          ? ` Here are the last ${faults.length} of them.`
+          : ` Here are ${faults.length} of them, and the rest follow.`,
     ...faults.map(
       ({ id, name, at, states, why, before, near, was }) =>
         ` ${id === undefined ? "A fault" : `Fault ${id}`}: ${quote(name)}${at === null || at === "" ? "" : `, at ${quote(at)}`}${states === "" ? "" : `, says: ${quote(states)}`}.${why === "" ? "" : ` It doesn't hold: ${quote(why)}.`}${was === undefined ? "" : ` You settled it before as ${quote(was)}.`}${before.length === 0 ? "" : ` Found in that ${near === "file" ? "file before, maybe in another function" : "function before"}: ${before.map(quote).join(", ")}.`}`,

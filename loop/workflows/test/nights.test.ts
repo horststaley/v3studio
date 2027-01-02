@@ -474,7 +474,7 @@ describe("what a night's job shows", () => {
     [7, { state: "short", code: 7, why: "GitHub's job lost track of its run on Aristotle" }],
     [5, { state: "unfinished", why: "its Aristotle key is missing or was refused" }],
   ] as const)("is the exit code %i alone when it didn't finish", (code, end) => {
-    const ran = review(code, undefined, "An organization admin can buy credits at");
+    const ran = review(code, undefined, "An organization admin can buy credits at", "1", "FAILED");
     expect(ran.end).toEqual(end);
     expect(ran.public).toContain(`didn't finish (exit code ${code})`);
     expect(ran.public).not.toMatch(/aristotle\.test|data\[8\]|credits/);
@@ -494,11 +494,26 @@ describe("what a night's job shows", () => {
     expect(ran.asked).toContain("--timeout 180 --on-timeout leave");
   });
 
-  it("is no review when its run still waited for its turn, which it then cancels", () => {
-    const ran = review(6, undefined, "", "1", "QUEUED");
-    expect([ran.cancelled, ran.output]).toEqual([true, ""]);
-    expect(ran.end).toEqual({ state: "short", code: 6 });
-  });
+  // The CLI gives 8 for such a run too, where its last look at it failed.
+  it.each([6, 8])(
+    "is no review when its run still waited for its turn, which it then cancels: %i",
+    (code) => {
+      const ran = review(code, undefined, "", "1", "QUEUED");
+      expect([ran.code, ran.cancelled, ran.output]).toEqual([6, true, ""]);
+      expect(ran.end).toEqual({ state: "short", code: 6 });
+    },
+  );
+
+  it.each([3, 4, 5, 6, 7, 8])(
+    "is a review that ended where the CLI lost sight of it: %i",
+    (code) => {
+      const ran = review(code, undefined, "", "1", "COMPLETE_WITH_ERRORS");
+      expect([ran.code, ran.cancelled, ran.output]).toEqual([code, false, "reviewed=true"]);
+      expect(ran.public).toContain("ended on Aristotle, but its result didn't get here");
+      expect(ran.public).not.toMatch(/Properties|still going|refuted/);
+      expect(ran.end).toMatchObject({ state: "short", code, passes: true });
+    },
+  );
 
   it("asks for a set number of properties, of the lines that changed in the files it reviews", () => {
     const folder = scratch();
@@ -543,6 +558,14 @@ for one in "$@"; do case "$one" in ARISTOTLE_INSTRUCTIONS=*) echo "$one" > "${fo
     expect(asked.slice(asked.indexOf("Changed lines:"))).toBe(
       `Changed lines:\nsrc/${odd}: 2, 9, 19-20\nsrc/new.c: 1-2\n`,
     );
+    // A name it can't list whole would leave out the files after it.
+    NodeFS.writeFileSync(
+      NodePath.join(folder, "dry"),
+      `Verifying 3 file(s):\n  src/new.c\n  src/line\nbreak.c\n  src/${odd}\n`,
+    );
+    runs(REVIEWS, folder, { ...reviewing(folder), BASE: base });
+    const unsure = NodeFS.readFileSync(NodePath.join(folder, "asked"), "utf8");
+    expect(unsure.slice(unsure.indexOf("Changed lines:"))).toBe("Changed lines:\n(not known)\n");
     expect(NodeFS.existsSync(NodePath.join(folder, "loop/owned"))).toBe(false);
     expect(NodeFS.existsSync(NodePath.join(folder, "owned"))).toBe(false);
   });
@@ -1094,7 +1117,10 @@ describe("reading Aristotle's nights", () => {
         }),
       )
       .finally(s.close);
-    expect(told(s)[0]?.prompt).toContain('The night is incomplete: "Changed code: 1 refuted');
+    // Whole, however long.
+    expect(told(s)[0]?.prompt).toMatch(
+      /The night is incomplete: "Changed code: 1 refuted[^"]*Left unchecked: 3 properties in loop\/src\/ring\.rs and loop\/src\/map\.rs[^"]*starts a run by hand"\./,
+    );
   });
 
   it("stops it after 3 hours however its job ended, and with no word from that", async () => {
@@ -1147,6 +1173,54 @@ describe("reading Aristotle's nights", () => {
               ]);
               expect(read.title).toBe("example: a night's run on Aristotle can't be stopped");
               expect(new Set(s.cancels())).toEqual(new Set(["p-2-0-run"]));
+            }),
+          );
+        }),
+      )
+      .finally(s.close);
+  });
+
+  it("says that it stopped it also after a restart, and no longer that it can't once it ended", async () => {
+    const s = await studio();
+    const last = Effect.map(s.w.nights, (runs) => runs[0]!);
+    await s.w
+      .run(
+        Effect.gen(function* () {
+          yield* begun(s);
+          yield* s.w.serve(
+            Effect.gen(function* () {
+              // Cancelled between the look and the stop, as by that stop before a restart.
+              const gone = { found: PROVED, ended: "CANCELED", works: 1, began: 4 };
+              yield* s.night(1, { how: "left", ...gone });
+              expect((yield* last).detail).toContain("as V3 Studio stopped it after 3 hours");
+              // It refuses, and then the run ends by itself.
+              s.change((state) => void (state.refusesCancels = 1));
+              yield* s.night(2, { how: "left", found: PROVED, works: 3, began: 4 });
+              const read = yield* last;
+              expect(read.detail).toMatch(/^Nothing refuted\./);
+              expect(s.cancels()).toEqual(["p-2-0-run"]);
+              expect(read.title).toMatch(/^example: Aristotle's night of /);
+            }),
+          );
+        }),
+      )
+      .finally(s.close);
+  });
+
+  it("doesn't count the time a run waits for its turn, nor stop it then", async () => {
+    const s = await studio();
+    await s.w
+      .run(
+        Effect.gen(function* () {
+          yield* begun(s);
+          yield* s.w.serve(
+            Effect.gen(function* () {
+              const task = { status: "QUEUED" };
+              yield* s.night(1, { how: "died", found: [], began: 9, task });
+              expect(ends(yield* s.w.nights)).toEqual([
+                "stopped: The night is incomplete. Changed code: not checked, as its job broke off on GitHub. V3 Studio couldn't read its run on Aristotle: it still waits for its turn on Aristotle",
+              ]);
+              expect(s.cancels()).toEqual([]);
             }),
           );
         }),
@@ -1229,7 +1303,7 @@ describe("reading Aristotle's nights", () => {
               expect(yield* settling("one", [1, 4])).toBe(
                 "Settled fault 1 as no fault. No open fault has the number 4",
               );
-              expect(yield* settling("two", [1])).toBe("No open fault has the number 1");
+              expect(yield* settling("two", [4])).toBe("No open fault has the number 4");
               const [kept] = yield* (yield* Workflows.Workflows).stored(
                 keys.nightFaults("example"),
               );
@@ -1307,8 +1381,13 @@ describe("reading Aristotle's nights", () => {
                   "Changed code: not checked, as it didn't finish (exit code 3)",
                   "Changed code: not checked, as it didn't finish (exit code 6)",
                   "Changed code: not checked, as it ran out of time. Left unchecked: 2 properties in loop/src/ring.rs, and any it hadn't stated yet",
-                  "Changed code: not checked, as its run is paused on Aristotle until you resume or cancel it. It had stated nothing yet",
-                  "Changed code: not checked, as its run on Aristotle used up what it may use. It had stated nothing yet",
+                  ...[
+                    "it stopped to ask whether to go on",
+                    "its run on Aristotle used up what it may use",
+                  ].map(
+                    (why) =>
+                      `Changed code: not checked, as its run is paused on Aristotle until you resume or cancel it, as ${why}. If you resume it, V3 Studio neither stops it nor reports it, and no night starts a review until it ends. It had stated nothing yet`,
+                  ),
                 ]
                   .map((why) => `stopped: The night is incomplete. ${why}`)
                   .toSpliced(
@@ -1548,7 +1627,10 @@ describe("the parts of reading a night", () => {
     const as = { as: "turned down", text: "Too rare", at: day } as const;
     const settled = settle(told, [1, 7], as);
     expect([settled.done, settled.unknown, due(settled.next, 5 * day)]).toEqual([[1], [7], [2]]);
-    expect(settle(settled.next, [1], as).done).toEqual([]);
+    // Settled the same again, as by a step a restart runs again, it is done; not as something else.
+    const again = settle(settled.next, [1], { ...as, at: 2 * day });
+    expect([again.done, again.next]).toEqual([[1], settled.next]);
+    expect(settle(settled.next, [1], { ...as, as: "no fault" }).unknown).toEqual([1]);
     // The same night's step run again leaves it settled.
     expect(compared(settled.next, [fault], "run-1").untold).toEqual([]);
     const back = compared(settled.next, [fault], "run-2");
@@ -1626,6 +1708,13 @@ describe("the parts of reading a night", () => {
     expect(endsOf([job(REVIEWS)]).changed.state).toBe("finished");
     expect(endsOf([job(DOWNLOADS)]).changed.state).toBe("unfinished");
     expect(endsOf([job(FINDS)]).changed.state).toBe("unfinished");
+    // Without the log no code is known, so none is taken for a run out of time.
+    const counted = [...job(REVIEWS).steps, { name: COUNTS, conclusion: "success" }];
+    expect(endsOf([{ ...job(REVIEWS), steps: counted, log: undefined }]).changed).toEqual({
+      state: "short",
+      code: null,
+      passes: true,
+    });
     const green = { ...job(""), conclusion: "success", log: "" };
     const other = { ...green, steps: [{ name: "Another name", conclusion: "success" }] };
     expect(endsOf([green]).changed.state).toBe("nothing");

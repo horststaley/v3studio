@@ -1099,12 +1099,15 @@ export type Elsewhere =
        * as the CLI has it, where its proofs don't.
        */
       readonly cut: Shortfall | null;
+      readonly paused?: true;
       readonly unchecked?: Unchecked;
     }
   /** It stopped short of results that count, `why` as far as Aristotle says. */
   | {
       readonly state: "short";
       readonly why: Shortfall | null;
+      /** Whether its owner can still resume it. */
+      readonly paused?: true;
       readonly url: string | null;
       readonly unchecked?: Unchecked;
     }
@@ -1153,8 +1156,12 @@ export const endedNamed = (config: AristotleConfig, name: string) =>
     const status = text(field(task, "status"));
     const url = pageOf(reply);
     if (!ENDED.has(status)) {
-      return { ...unread("Aristotle still shows it at work"), going: true, since: beganAt(task) };
+      // One that waits for its turn has used nothing of its time yet.
+      return status === "QUEUED"
+        ? { ...unread("it still waits for its turn on Aristotle"), going: true, since: Date.now() }
+        : { ...unread("Aristotle still shows it at work"), going: true, since: beganAt(task) };
     }
+    const paused = status === "PAUSED" ? { paused: true as const } : {};
     const billed = text(field(task, "budget_failure_reason_name"));
     const cutBy =
       status === "PAUSED"
@@ -1199,11 +1206,13 @@ export const endedNamed = (config: AristotleConfig, name: string) =>
       count: rest.length,
       files: [...new Set(rest.flatMap(({ file }) => (file === null ? [] : [file])))],
     };
-    if (!whole && refuted.length === 0) return { state: "short", why: cutBy, url, unchecked };
+    if (!whole && refuted.length === 0)
+      return { state: "short", why: cutBy, ...paused, url, unchecked };
     return {
       state: "ended",
       url,
       cut: whole ? null : cutBy,
+      ...paused,
       ...(whole ? {} : { unchecked }),
       asks:
         status === "COMPLETE_WITH_ERRORS" &&
@@ -1229,7 +1238,8 @@ export type Stopped =
 
 /**
  * Stops the run the project named `name` was made for, if that is its latest and it is still at work:
- * "over" if it ended before. Safe to call again, as Aristotle cancels a run once.
+ * "over" if it ended before. Call it for one just seen at work: one cancelled since counts as stopped
+ * here, as by this step before a restart.
  */
 export const stopNamed = (config: AristotleConfig, name: string) =>
   attempt(async (signal): Promise<Stopped> => {
@@ -1247,7 +1257,9 @@ export const stopNamed = (config: AristotleConfig, name: string) =>
     }
     // The CLI also finds a project by the start of its id.
     if (text(field(about, "name")) !== name) return refused("Aristotle shows another project");
-    if (ENDED.has(text(field(task, "status")))) return { state: "over" };
+    const status = text(field(task, "status"));
+    if (status === "CANCELED") return { state: "stopped" };
+    if (ENDED.has(status)) return { state: "over" };
     const made = Date.parse(text(field(task, "created_at")));
     if (!(made - Date.parse(text(field(about, "created_at"))) <= FIRST_MS)) {
       return refused("someone has started another run in its project since");
