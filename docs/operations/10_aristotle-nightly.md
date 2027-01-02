@@ -266,10 +266,11 @@ jobs:
           changed=
           if docker run --rm "${given[@]}" "$IMAGE" "${cli[@]}" --dry-run > "$out/dry" 2>&1; then
             mapfile -t files < <(awk '/^Verifying /{on=1;next} on&&!/^  /{exit} on{print substr($0,3)}' "$out/dry")
-            # Not if they aren't as many as it says, or one isn't there, as with a line break in a name.
-            listed=$(sed -n 's/^Verifying \([0-9]*\) file.*/\1/p' "$out/dry")
+            # Not with a line break or the like in a changed file's name, as the list doesn't show that name as it is.
+            listed=1
             for file in "${files[@]}"; do [ -e "$FOLDER/$file" ] || listed=; done
-            if [ "${#files[@]}" = "$listed" ]; then
+            if [ -n "$listed" ] &&
+              ! git -C "$FOLDER" diff --name-only -z "$BASE" HEAD -- . | LC_ALL=C grep -qz '[[:cntrl:]]'; then
               changed=$(for file in "${files[@]}"; do
                 lines=$(git -C "$FOLDER" --literal-pathspecs diff --no-renames --no-ext-diff --no-color -U0 \
                   "$BASE" HEAD -- "$file" | awk '
@@ -344,18 +345,20 @@ jobs:
             esac
           fi
           # Without its name nobody would find a run, to read what it found, to stop it or to wait for it. So it gets that, or
-          # doesn't count as a review, and is cancelled if it still goes.
+          # doesn't count as a review, and is cancelled unless it ended.
           unnamed=
           see="See the Aristotle project \"$project\""
           if grep -qE '^(Could not name the project|[^ ].*by the name it was uploaded under)' "$out/log" &&
             ! grep -q '^Project name: ' "$out/log" && ! rename; then
             unnamed=1
             see="Its project couldn't get this night's name on Aristotle, so the next night covers its code"
-            if [ "$code" = 8 ]; then
-              code=3
-              now=
-              docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle cancel "$id" > /dev/null 2>&1 || true
-            fi
+            case "$code$now" in
+              0 | 1 | *COMPLETE*) ;;
+              *) # Aristotle may not have said that it still goes.
+                [ "$code" != 8 ] || code=3
+                docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle cancel "$id" > /dev/null 2>&1 || true
+                ;;
+            esac
           fi
           # With no code to review the CLI starts no run, exits with 0 all the same, and writes an empty report.
           empty=

@@ -546,6 +546,9 @@ describe("what a night's job shows", () => {
     expect([gone.code, gone.output]).toEqual([3, ""]);
     expect(gone.gave("cancelled")).toContain("aristotle cancel p-7\n");
     expect(gone.end).toEqual({ state: "short", code: 3 });
+    // Also where Aristotle doesn't say how it stands.
+    const mute = review(4, undefined, named("\nno rename"), "1", "");
+    expect([mute.code, mute.output, mute.cancelled]).toEqual([4, "", true]);
     expect(gone.public).toContain("couldn't get this night's name on Aristotle, so the next night");
   });
 
@@ -632,7 +635,7 @@ describe("what a night's job shows", () => {
     const next = [lines[0], "++ other.c\n", ...lines.slice(2, 9), ...lines.slice(11), "a\n", "b\n"];
     NodeFS.writeFileSync(at(odd), next.join(""));
     NodeFS.writeFileSync(at("new.c"), "a\nb\n");
-    const quoted = 'q"uo\\te\t.c';
+    const quoted = 'q"uo\\te.c';
     NodeFS.writeFileSync(at(quoted), "a\n");
     NodeFS.writeFileSync(at("demo.c"), "y\n");
     git("add", ".");
@@ -655,11 +658,23 @@ for one in "$@"; do case "$one" in ARISTOTLE_INSTRUCTIONS=*) printf '%s\n' "$one
     expect(asked.slice(asked.indexOf("Changed lines:"))).toBe(
       `Changed lines:\nsrc/${odd}: 2, 9, 19-20\nsrc/${quoted}: 1\nsrc/new.c: 1-2\n`,
     );
-    // A name it can't list whole would leave out the files after it, or its own lines.
-    for (const broken of ["line\nbreak.c", "line\n break.c", "line\n  break.c", "line\n"]) {
+    // A name it can't list whole would leave out the files after it, or its own lines; the last one the CLI escapes.
+    const breaks = [
+      "new.c\nX",
+      "line\nbreak.c",
+      "line\n  break.c",
+      "line\n",
+      "\nline.c",
+      "a\u2028b.c",
+    ];
+    for (const broken of breaks) {
+      NodeFS.writeFileSync(at(broken), "a\n");
+      git("add", "loop");
+      git("commit", "-qm", "three");
+      const shown = broken.replace("\u2028", "\\u2028");
       for (const names of [
-        ["new.c", broken, odd],
-        ["new.c", odd, broken],
+        ["new.c", shown, odd],
+        ["new.c", odd, shown],
       ]) {
         const listed = `Verifying 3 file(s):\n${names.map((name) => `  src/${name}\n`).join("")}`;
         NodeFS.writeFileSync(NodePath.join(folder, "dry"), listed);
@@ -669,6 +684,7 @@ for one in "$@"; do case "$one" in ARISTOTLE_INSTRUCTIONS=*) printf '%s\n' "$one
           "Changed lines:\n(not known)\n",
         );
       }
+      git("reset", "-q", "--hard", "HEAD~1");
     }
     expect(NodeFS.existsSync(NodePath.join(folder, "loop/owned"))).toBe(false);
     expect(NodeFS.existsSync(NodePath.join(folder, "owned"))).toBe(false);
@@ -1176,7 +1192,7 @@ describe("reading Aristotle's nights", () => {
               yield* s.night(1, { how: "cancelled", found: map, works: 1 });
               expect(yield* last).toMatch(/^completed: 1 new fault\./);
               yield* s.night(2, { how: "cancelled", found: PUSH, ended: "CANCELED" });
-              expect(yield* last).toMatch(/not checked, as its job was stopped on GitHub/);
+              expect(yield* last).toMatch(/not checked, as its job was stopped on GitHub$/);
               // The run broke off after its job had ended.
               yield* s.night(3, { how: "left", found: [], works: 1, ended: "FAILED" });
               expect(yield* last).toBe(
@@ -1846,6 +1862,17 @@ describe("the parts of reading a night", () => {
     );
     expect(endsOf([{ ...dead, steps: [] }]).changed).toEqual(broke);
     expect(endsOf([]).changed.state).toBe("short");
+  });
+
+  it("says of an older file's night too that no later one covers its code", () => {
+    const end = (conclusion: string, steps: Job["steps"]) =>
+      endsOf([{ name: "review", conclusion, steps, log: "" }]).changed;
+    const checked = { name: REVIEWS, conclusion: "success" };
+    expect(end("success", [checked])).toHaveProperty("passes", true);
+    expect(end("success", [checked, { name: COUNTS, conclusion: "skipped" }])).not.toHaveProperty(
+      "passes",
+    );
+    expect(end("failure", [{ ...checked, conclusion: "failure" }])).not.toHaveProperty("passes");
   });
 
   it("drops what a run refuted that was cut short only where the next night covers its code", () => {

@@ -124,7 +124,10 @@ const endOf = (part: Part, jobs: ReadonlyArray<Job>, whole: boolean): Ended => {
   const counted = countedIn(log);
   const ended = (...names: ReadonlyArray<string>) =>
     job.steps.find((one) => names.includes(one.name))?.conclusion;
-  const passes = whole && ended(counts) === "success" ? { passes: true } : {};
+  // As the next night has it: an older file has no step that counts a night, and goes by the review's own.
+  const counting = [counts, checks].find((name) => job.steps.some((one) => one.name === name));
+  const passes =
+    whole && counting !== undefined && ended(counting) === "success" ? { passes: true } : {};
   if (job.conclusion === "success") {
     // GitHub names a step that was left out. Without it, this isn't the file the names here are from.
     return ended(checks) === "skipped" || (ended(checks) === "success" && EMPTY.test(log))

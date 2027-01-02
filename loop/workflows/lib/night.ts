@@ -187,8 +187,11 @@ export const cameOf = (
     return unfinished("Aristotle no longer holds all that the night refuted");
   }
   // Stopped on GitHub or refused on the way, what it refuted by then is for the night that covers it again.
-  if (short?.why !== undefined && short.passes !== true && found.cut !== null)
-    return unfinished(shortWhy(found, short, stopped));
+  if (short?.why !== undefined && short.passes !== true && found.cut !== null) {
+    const { left, ...rest } = unfinished(shortWhy(found, short, stopped));
+    // Not that it had stated nothing, if that is what it refuted.
+    return left === undefined || (left.count === 0 && faults.length > 0) ? rest : { ...rest, left };
+  }
   return {
     state: "checked",
     total: found.properties.length,
