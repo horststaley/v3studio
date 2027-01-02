@@ -6,6 +6,8 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
+import type { WorkflowMergeChange } from "@t3tools/contracts/workflow";
+
 import {
   builderBrief,
   changeOf,
@@ -78,6 +80,7 @@ import {
   Verdict,
 } from "./lib/schemas.ts";
 import { studioWorkflows } from "./lib/studio.ts";
+import { cardPoints } from "./lib/summary.ts";
 import { reviewsIn } from "./lib/tellDispatcher.ts";
 import * as ticketChange from "./lib/ticketChange.ts";
 import * as warden from "./lib/warden.ts";
@@ -761,7 +764,12 @@ export const ticket = workflow(
      * back, and otherwise the run stops. `changed` when the ticket did since the reviews, before
      * anything was asked.
      */
-    const askMerge = Effect.fn(function* (round: number, head: string, why: string, small: number) {
+    const askMerge = Effect.fn(function* (
+      round: number,
+      head: string,
+      why: string,
+      change: WorkflowMergeChange,
+    ) {
       const asking = (askedHeads.get(head)?.asking ?? 0) + 1;
       const look = `ticket/${round}/merge${asking === 1 ? "" : `/${asking}`}`;
       if (yield* ticketChanged(look, round, { approved: false })) {
@@ -775,8 +783,10 @@ export const ticket = workflow(
           head,
           asking,
           ticket: facts.displayKey,
+          title: ticketText.title,
           why,
-          note: words.mergeNote(small, ticketText.changes !== undefined),
+          change,
+          note: words.mergeNote(change.points.length, ticketText.changes !== undefined),
           links: proving.mergeLinks(proofs, head),
           timeout: span(p.timeouts.question),
         },
@@ -883,7 +893,7 @@ export const ticket = workflow(
       round: number,
       head: string,
       held: string | null,
-      small: number,
+      change: WorkflowMergeChange,
     ) {
       // The owner decides before the gate is asked, which a permit could let through: on screens no
       // one who can see looked at, and on what came of a version they sent back.
@@ -892,7 +902,7 @@ export const ticket = workflow(
         if ((yield* recheck(`recheck/${round}/0`, round, head)) === "moved") {
           return "moved" as const;
         }
-        const back = yield* askMerge(round, head, proving.mergeWhy(proofs, head, first), small);
+        const back = yield* askMerge(round, head, proving.mergeWhy(proofs, head, first), change);
         if (back !== null) return back;
       }
       for (let attempt = 1; ; attempt++) {
@@ -1000,11 +1010,8 @@ export const ticket = workflow(
         if (refusedByGate && (asked === undefined || unlisted)) {
           // The owner's answer to the merge question for this head stands in for a permit. One from
           // a device the warden takes none from never will, so it's asked again under a new name.
-          const reason =
-            asked === undefined
-              ? "The gate needs your answer."
-              : words.unlistedDevice(asked.device);
-          const back = yield* askMerge(round, head, proving.mergeWhy(proofs, head, reason), small);
+          const reason = asked === undefined ? "" : words.unlistedDevice(asked.device);
+          const back = yield* askMerge(round, head, proving.mergeWhy(proofs, head, reason), change);
           if (back !== null) return back;
           continue;
         }
@@ -1187,6 +1194,7 @@ export const ticket = workflow(
               round,
               screens: p.pictures?.paths,
               seesImages: p.pictures?.seeing?.includes(reviewer.name),
+              summary: ci.summary,
               spec,
             },
             earlier,
@@ -1392,7 +1400,10 @@ export const ticket = workflow(
         continue;
       }
       if (yield* heldByMessages(`messages/${round}/merge`, round, head, true)) continue;
-      const landed = yield* gateAndLand(round, head, held, small.length);
+      const landed = yield* gateAndLand(round, head, held, {
+        summary: ci.summary ?? null,
+        points: cardPoints(small),
+      });
       if (landed !== "merged" && facts.messages === true) {
         yield* step(
           `messages/${round}/reopen`,

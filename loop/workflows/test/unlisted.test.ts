@@ -103,7 +103,7 @@ describe("a merge answered on a device the warden takes none from", () => {
     expect(ended.world.github.merges).toEqual(merged(H1));
     const [first, again] = [`merge/${H1}`, `merge/${H1}/2`].map((name) => card(ended.world, name));
     expect(again!.title).toMatch(
-      /^Merge \S+'s PR\? Your answer came from “Chrome on a Mac”, a device V3 Studio doesn't take merges from\. Answer on one it knows, such as your iPhone\.$/,
+      /^Merge \S+, Add a thing\? Your answer came from “Chrome on a Mac”, a device V3 Studio doesn't take merges from\. Answer on one it knows, such as your iPhone\.$/,
     );
     // The same question in all the warden reads.
     expect(again!.data).toEqual(first!.data);
