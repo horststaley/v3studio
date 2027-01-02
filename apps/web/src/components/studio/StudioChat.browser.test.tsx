@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
@@ -266,19 +267,18 @@ it("leads from an answer to the page of a setting", async () => {
 
 it("opens a project's settings from the address an answer holds", async () => {
   using _studio = server(only(STUDIO_WORKFLOW));
-  await using app = await openApp(
-    settingsPageHref({
-      environmentId: ENVIRONMENT_ID,
-      page: "workflows",
-      project: "Tailspin",
-    }),
-  );
-  expect(app.router.state.location.pathname).toBe("/workflows");
-  expect(app.router.state.location.search).toMatchObject({
-    env: ENVIRONMENT_ID,
-    settings: true,
-    entry: "Tailspin",
-  });
+  // The second server isn't connected, as any is while the app starts.
+  for (const environmentId of [ENVIRONMENT_ID, EnvironmentId.make("environment-away")]) {
+    await using app = await openApp(
+      settingsPageHref({ environmentId, page: "workflows", project: "Tailspin" }),
+    );
+    expect(app.router.state.location.pathname).toBe("/workflows");
+    expect(app.router.state.location.search).toMatchObject({
+      env: environmentId,
+      settings: true,
+      entry: "Tailspin",
+    });
+  }
 });
 
 it("opens from Workflows, with the card that waits for the owner", async () => {

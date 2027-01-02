@@ -771,7 +771,40 @@ it.effect("the Studio chat is listed, takes only its owner's words and stays in 
     );
     assert.include(JSON.stringify(moved), "belongs to no project");
     yield* send("message:studio", []);
-    assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 1);
+    const [running] = (yield* projections.getThreadProjection(threadId)).runs;
+    // Nor by another way, whose follow-up would also write in the chat.
+    for (const change of [
+      { worktreePath: "/tmp/elsewhere" },
+      { branch: "feature" },
+      { continuation: { messageId: MessageId.make("moved:studio"), resumeRunId: running!.id } },
+    ]) {
+      const error = yield* Effect.flip(
+        orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`update:studio-${Object.keys(change)[0]}`),
+          threadId,
+          ...change,
+        }),
+      );
+      assert.include(JSON.stringify(error), "belongs to no project");
+    }
+    // A watch would write in the chat what others say on the pull request.
+    const watched = yield* Effect.flip(
+      orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("watch:studio"),
+        threadId,
+        host: "github.com",
+        repository: "acme/render",
+        number: 7,
+        watching: true,
+      } as never),
+    );
+    assert.include(JSON.stringify(watched), "can't watch a pull request");
+    const kept = yield* projections.getThreadProjection(threadId);
+    assert.lengthOf(kept.runs, 1);
+    assert.isNull(kept.thread.worktreePath);
+    assert.isNull(kept.thread.branch);
 
     // What the owner queued stays as the owner wrote it.
     yield* orchestrator.dispatch({

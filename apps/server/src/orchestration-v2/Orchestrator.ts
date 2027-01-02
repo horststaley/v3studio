@@ -5893,6 +5893,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       if (sameThreadGroup(command.group, thread.group)) return;
     }
+    if (thread.workflowRun?.role === "studio") {
+      // A watched pull request would bring what others write on it to the chat's agent.
+      const refused =
+        command.type === "thread.pull-request.watch" && command.watching
+          ? "The Studio chat only takes its owner's messages, so it can't watch a pull request."
+          : // Its launch writes that it has neither a folder nor a branch, which changes nothing.
+            command.type === "thread.metadata.update" &&
+              (command.continuation !== undefined ||
+                (command.worktreePath !== undefined &&
+                  command.worktreePath !== thread.worktreePath) ||
+                (command.branch !== undefined && command.branch !== thread.branch))
+            ? "The Studio chat belongs to no project, so it stays where it is."
+            : undefined;
+      if (refused !== undefined) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: refused,
+        });
+      }
+    }
     if (
       command.type === "thread.metadata.update" &&
       command.expectedWorktreePath !== undefined &&
@@ -6197,7 +6218,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (thread.workflowRun?.role === "dispatcher" && command.projectId !== thread.projectId) {
         return yield* reject("A dispatcher belongs to its project, so its thread stays there.");
       }
-      if (thread.workflowRun?.role === "studio" && command.projectId !== thread.projectId) {
+      if (thread.workflowRun?.role === "studio") {
         return yield* reject("The Studio chat belongs to no project, so it stays where it is.");
       }
       if (thread.archivedAt !== null || thread.lineage.relationshipToParent === "subagent") {
