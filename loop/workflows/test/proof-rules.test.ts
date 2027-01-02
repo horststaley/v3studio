@@ -588,6 +588,16 @@ describe("how a proof reads in the Workflows tab", () => {
     expect(refutedNow(carried)).toBe(
       "Refuted so far, as Aristotle says: “n < 8” (by an earlier run). It checks that only when the run ends.",
     );
+    // A statement's own full stop ends the sentence.
+    const stated = { ...earlier, refutation: { ...earlier.refutation, states: "n is below 8." } };
+    expect(refutedNow(progressOf([stated], [], AT))).toBe(
+      "Refuted so far, as Aristotle says: “n is below 8.” It checks that only when the run ends.",
+    );
+    // One that an earlier run refuted can be taken back too.
+    const proved = { ...standing("1", "proved") };
+    expect(
+      progressOf([proved], [], AT, [{ id: "1", mark: "refuted" }], carried).back,
+    ).toMatchObject([{ id: "1", now: "proved" }]);
     expect(wholes(30, []).at(-1)).toMatch(/^Also refuted: “p\d+”, /);
     // None at all says nothing of claims.
     expect(waitingTask(["src/a.c"], progressOf([], [], AT), undefined).points).toHaveLength(1);

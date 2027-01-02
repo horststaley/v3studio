@@ -925,9 +925,13 @@ export const progressOf = (
   const places = new Map(seen.map(({ id }, index) => [id, index]));
   const order = (property: Standing) =>
     changed.includes(property) ? (places.get(idOf(property)) ?? -1) : seen.length;
+  const timeOf = (updated: string | null) => (updated === null ? 0 : Date.parse(updated));
   const refutations = own
     .filter(({ outcome }) => outcome === "refuted")
-    .toSorted((one, other) => order(one) - order(other))
+    // Those of one look by when Aristotle last changed them, which only sorts them.
+    .toSorted(
+      (one, other) => order(one) - order(other) || timeOf(other.updated) - timeOf(one.updated),
+    )
     .map((property, index) => ({
       id: idOf(property),
       name: property.name,
@@ -948,7 +952,7 @@ export const progressOf = (
     ),
     at,
     refutations,
-    back: takenBack([...seen, ...(last?.back ?? [])], listed),
+    back: takenBack([...(last?.refutations ?? []), ...(last?.back ?? [])], listed),
     others: own
       .filter(({ outcome }) => outcome !== "refuted")
       .map(({ name, outcome }) => ({ name, outcome })),
@@ -1120,7 +1124,8 @@ export const refutedNow = (progress: ProofProgress | undefined) => {
         `${inQuotes(clipped(says?.states || name, 200))}${byWhom(carried)}`,
     );
   const more = refutations.length - shown.length;
-  return `Refuted so far, as Aristotle says: ${listing(more === 0 ? shown : [...shown, `${more} more`])}. It checks that only when the run ends.`;
+  const names = listing(more === 0 ? shown : [...shown, `${more} more`]);
+  return `Refuted so far, as Aristotle says: ${ended(names)} It checks that only when the run ends.`;
 };
 
 /** The most of a step's title the server keeps. */

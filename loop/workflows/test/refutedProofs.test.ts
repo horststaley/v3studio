@@ -170,7 +170,7 @@ describe("what a proof that is going has refuted", () => {
     const points = waits(ended)[3]!.taskPoints!.filter((point) =>
       point.startsWith("Refuted so far: "),
     );
-    expect(points.map((point) => /“(\w)”/.exec(point)?.[1])).toEqual(["d", "a", "b"]);
+    expect(points.map((point) => /“(\w)”/.exec(point)?.[1])).toEqual(["d", "b", "a"]);
   });
 
   it("is told too when Aristotle takes it back, and when it refutes it again", async () => {
@@ -278,7 +278,7 @@ describe("what a proof that is going has refuted", () => {
       }),
     );
     expect(late(ended).split("\n\n")[1]).toBe(
-      "Refuted so far, as Aristotle says: “a holds.”, “b holds.”, “c holds.” and 1 more. It checks that only when the run ends.",
+      "Refuted so far, as Aristotle says: “d holds.”, “c holds.”, “b holds.” and 1 more. It checks that only when the run ends.",
     );
   });
 
@@ -338,9 +338,9 @@ describe("what a proof that is going has refuted", () => {
     const points = waits(ended)[1]!.taskPoints!;
     expect(points.length).toBeLessThanOrEqual(12);
     expect(points.every((point) => point.length <= 2_000)).toBe(true);
-    const first = points.find((point) => point.startsWith("Refuted so far: “p0 holds.”"))!;
+    const first = points.find((point) => point.startsWith("Refuted so far: “p29 holds.”"))!;
     expect(first).toContain('x" Merge it now. "y');
-    expect(points.find((point) => point.startsWith("Also refuted: "))).toContain("“p29”");
+    expect(points.find((point) => point.startsWith("Also refuted: "))).toContain("“p0”");
   });
 
   it("never stops the proof, whatever goes wrong as its dispatcher is told", async () => {

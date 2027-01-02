@@ -1873,8 +1873,10 @@ const runs = Effect.fn("runs")(function* (
     if ("progress" in watched) progress = watched.progress ?? progress;
     if ("cost" in watched && watched.cost !== undefined) {
       cost = watched.cost ?? cost ?? null;
-      // The numbers stay as they last were, with their time.
-      if (progress !== undefined && watched.cost !== null) progress = { ...progress, cost };
+      // The numbers stay as they last were, with their time. An older watch's have no cost.
+      if (progress !== undefined) {
+        progress = { ...progress, cost: watched.cost ?? progress.cost ?? null };
+      }
     }
     const stopped =
       watched.state === "ended" || watched.state === "paused" ? watched.result : undefined;
