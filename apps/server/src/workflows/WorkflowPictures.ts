@@ -72,6 +72,8 @@ export interface PicturesSeen {
   }>;
   /** The steps that were shown at least one of the run's pictures, by `t3_pictures_view`. */
   readonly viewed: ReadonlyArray<string>;
+  /** Whose pictures those were: `step` was shown one of the step `of`. */
+  readonly shown: ReadonlyArray<{ readonly step: string; readonly of: string }>;
 }
 
 /** Pictures a step has itself, such as those of a check, for the run's page, reviewers and questions. */
@@ -135,8 +137,12 @@ export class WorkflowPictures extends Context.Service<
      * isn't a whole PNG within the limits is left out. They always find room in the run.
      */
     readonly keep: (runId: string, step: string, given: PicturesKept) => Effect.Effect<number>;
-    /** Notes that `step` was shown at least one of its run's pictures. */
-    readonly viewed: (runId: string, step: string) => Effect.Effect<void>;
+    /** Notes that `step` was shown pictures of its run, taken by the steps `of`. */
+    readonly viewed: (
+      runId: string,
+      step: string,
+      of: ReadonlyArray<string>,
+    ) => Effect.Effect<void>;
     /** The run's pictures and the steps shown them, as the run reads them. */
     readonly seen: (runId: string) => Effect.Effect<PicturesSeen>;
     /** The run of each picture kept or refused, as it happens, so a page showing it reads it again. */
@@ -310,6 +316,14 @@ export const make = Effect.gen(function* () {
       run_id TEXT NOT NULL,
       step TEXT NOT NULL,
       PRIMARY KEY (run_id, step)
+    )
+  `.pipe(Effect.orDie);
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS workflow_pictures_shown (
+      run_id TEXT NOT NULL,
+      step TEXT NOT NULL,
+      of_step TEXT NOT NULL,
+      PRIMARY KEY (run_id, step, of_step)
     )
   `.pipe(Effect.orDie);
   const changes = yield* PubSub.unbounded<string>();
@@ -618,10 +632,20 @@ export const make = Effect.gen(function* () {
     return { total: rows.length, pictures: shown.flat() };
   });
 
-  const viewed = Effect.fn("WorkflowPictures.viewed")(function* (runId: string, step: string) {
+  const viewed = Effect.fn("WorkflowPictures.viewed")(function* (
+    runId: string,
+    step: string,
+    of: ReadonlyArray<string>,
+  ) {
     yield* sql`
       INSERT OR IGNORE INTO workflow_picture_views (run_id, step) VALUES (${runId}, ${step})
     `;
+    for (const from of of) {
+      yield* sql`
+        INSERT OR IGNORE INTO workflow_pictures_shown (run_id, step, of_step)
+        VALUES (${runId}, ${step}, ${from})
+      `;
+    }
   }, Effect.orDie);
 
   const seen = Effect.fn("WorkflowPictures.seen")(function* (runId: string) {
@@ -632,9 +656,14 @@ export const make = Effect.gen(function* () {
     const views = yield* sql<{ readonly step: string }>`
       SELECT step FROM workflow_picture_views WHERE run_id = ${runId} ORDER BY step
     `;
+    const shown = yield* sql<{ readonly step: string; readonly of: string }>`
+      SELECT step, of_step AS "of" FROM workflow_pictures_shown
+      WHERE run_id = ${runId} ORDER BY step, of_step
+    `;
     return {
       pictures: pictures.map((row) => ({ step: row.step, role: row.role, commit: row.commit_sha })),
       viewed: views.map((row) => row.step),
+      shown: shown.map((row) => ({ step: row.step, of: row.of })),
     } satisfies PicturesSeen;
   }, Effect.orDie);
 
@@ -663,6 +692,7 @@ export const make = Effect.gen(function* () {
       yield* sql`DELETE FROM workflow_pictures WHERE run_id = ${run_id}`.pipe(Effect.orDie);
       yield* sql`DELETE FROM workflow_picture_refusals WHERE run_id = ${run_id}`.pipe(Effect.orDie);
       yield* sql`DELETE FROM workflow_picture_views WHERE run_id = ${run_id}`.pipe(Effect.orDie);
+      yield* sql`DELETE FROM workflow_pictures_shown WHERE run_id = ${run_id}`.pipe(Effect.orDie);
     }
     // Kept a day past their expiry, so a late upload is still told it came too late.
     yield* sql`

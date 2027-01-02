@@ -319,7 +319,7 @@ export const forStep = (
         // A server without pictures has none, and no step was shown any.
         seen:
           pictures === undefined
-            ? Effect.succeed({ pictures: [], viewed: [] })
+            ? Effect.succeed({ pictures: [], viewed: [], shown: [] })
             : pictures.seen(runId).pipe(Effect.provideService(SqlClient.SafeIntegers, false)),
         keep: Effect.fn("RunPictures.keep")(function* (given) {
           if (pictures === undefined) return 0;

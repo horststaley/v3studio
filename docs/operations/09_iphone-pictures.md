@@ -61,7 +61,7 @@ fork gets none. [The check service](../../loop/checks/README.md) makes it, once 
 up](#the-service):
 
 - **A pull request that can't change the apps passes by itself,** within minutes. It touches only files
-  listed in `scripts/iphone-pictures/cannot-change-the-apps.txt`.
+  that main lists in `scripts/iphone-pictures/cannot-change-the-apps.txt`.
 - **Any other waits for the label `loop-check:iPhone check`,** and its status says so. The label has its
   newest commit walked, and each later one for as long as it stays on. A newer commit stops the walk of
   an older one.

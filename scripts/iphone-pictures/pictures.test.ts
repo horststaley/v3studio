@@ -662,6 +662,7 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
   for (const [what, changes, code] of [
     ["can't change the apps", { "docs/a.md": "a", "apps/mobile/a.test.ts": "a" }, 0],
     ["can", { "docs/a.md": "a", "apps/mobile/a.ts": "changed" }, 3],
+    ["isn't on main's own list", { "scripts/iphone-pictures/cannot-change-the-apps.txt": "**" }, 3],
   ] as const) {
     linux(`skip says so of a commit that ${what}`, () =>
       Effect.gen(function* () {

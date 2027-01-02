@@ -26,7 +26,9 @@ const described = (
     caption:
       kind === "new"
         ? `${at} is new: ${base} has no such picture`
-        : `${at} ${kind === "failed" ? "was missed" : "looks different"}: this version first, then ${base}'s`,
+        : kind === "failed"
+          ? `${at} was missed: this version first, then ${base}'s if it has one`
+          : `${at} looks different: this version first, then ${base}'s`,
     view: view ?? "as it was",
   };
 };

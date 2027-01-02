@@ -437,18 +437,26 @@ it.effect(
           // An address no one gave changes nothing.
           yield* send("f".repeat(64), makePng(1, 1));
           assert.deepStrictEqual(yield* PubSub.takeUpTo(told, 10), ["run-1", "run-2"]);
-          yield* pictures.viewed("run-1", "review/1/kimi");
-          yield* pictures.viewed("run-1", "review/1/kimi");
-          yield* pictures.viewed("run-2", "review/1/glm");
+          yield* pictures.viewed("run-1", "review/1/kimi", ["build"]);
+          yield* pictures.viewed("run-1", "review/1/kimi", ["build", "pictures/1/check"]);
+          yield* pictures.viewed("run-2", "review/1/glm", ["build"]);
           assert.deepStrictEqual(yield* pictures.seen("run-1"), {
             pictures: [{ step: "build", role: "builder", commit: COMMIT }],
             viewed: ["review/1/kimi"],
+            shown: [
+              { step: "review/1/kimi", of: "build" },
+              { step: "review/1/kimi", of: "pictures/1/check" },
+            ],
           });
           // Gone with its run, like its pictures.
           const sql = yield* SqlClient.SqlClient;
           yield* sql`DELETE FROM workflow_runs WHERE run_id = 'run-1'`;
           yield* pictures.sweep;
-          assert.deepStrictEqual(yield* pictures.seen("run-1"), { pictures: [], viewed: [] });
+          assert.deepStrictEqual(yield* pictures.seen("run-1"), {
+            pictures: [],
+            viewed: [],
+            shown: [],
+          });
           assert.deepStrictEqual((yield* pictures.seen("run-2")).viewed, ["review/1/glm"]);
         }),
       ),

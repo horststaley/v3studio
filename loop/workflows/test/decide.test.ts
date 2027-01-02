@@ -13,6 +13,7 @@ import {
   notOurs,
   PHONE_LINE,
   picturesHold,
+  whoSaw,
 } from "../lib/decide.ts";
 import { verdictOutcome } from "../lib/words.ts";
 import type { Pull, Verdict } from "../lib/schemas.ts";
@@ -409,12 +410,15 @@ describe("picturesHold", () => {
   });
 
   it("says of a phone change what the project's check has of it, and still asks", () => {
-    const phone = (check: { differ: number; kept: number } | undefined, viewed?: Array<string>) =>
+    const phone = (
+      check: { differ: number; kept: number } | undefined,
+      viewed = ["review/1/kimi"],
+    ) =>
       held({
         files: ["apps/mobile/App.tsx"],
         pictures: 0,
-        check: check && { name: "iPhone check", ...check },
-        ...(viewed === undefined ? {} : { viewed }),
+        // Having seen the builder's pictures says nothing of the check's.
+        check: check && { name: "iPhone check", viewed, ...check },
       }).hold;
     expect(phone(undefined)).toBe(PHONE_LINE);
     expect(phone({ differ: 30, kept: 24 })).toBe(
@@ -427,6 +431,27 @@ describe("picturesHold", () => {
     expect(phone({ differ: 0, kept: 0 })).toBe(
       "This changes the phone app, and no picture of the iPhone check looks different.",
     );
+  });
+
+  it("tells who saw the agents' pictures from who saw the check's", () => {
+    const seen = {
+      pictures: [
+        { step: "build", role: "builder", commit: null },
+        { step: "pictures/1/check", role: "iPhone check", commit: null },
+      ],
+      viewed: ["both", "check", "earlier", "screens"],
+      shown: [
+        { step: "both", of: "build" },
+        { step: "both", of: "pictures/1/check" },
+        { step: "check", of: "pictures/1/check" },
+        { step: "screens", of: "build" },
+      ],
+    };
+    // One noted before the server told whose it was shown counts as having seen the agents'.
+    expect(whoSaw(seen, "iPhone check")).toEqual({
+      check: ["both", "check"],
+      agents: ["both", "earlier", "screens"],
+    });
   });
 
   it("holds a screen change with no pictures, or none a reviewer who can see was shown", () => {

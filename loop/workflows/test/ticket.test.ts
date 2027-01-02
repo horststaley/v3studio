@@ -1820,6 +1820,7 @@ describe("a project that names its screens", () => {
   const looked = (steps: ReadonlyArray<string>) => () => ({
     pictures: [{ step: "build", role: "builder", commit: H1 }],
     viewed: steps,
+    shown: steps.map((step) => ({ step, of: "build" })),
   });
   const asked = (world: World) =>
     world.answered.map((answer) => {
@@ -1920,7 +1921,7 @@ describe("a project that names its screens", () => {
           // Read in the same step, after the files: the PR changes in between.
           pictures: (world) => {
             change(world.github.pulls.get(7)! as never);
-            return { pictures: [], viewed: [] };
+            return { pictures: [], viewed: [], shown: [] };
           },
           answer: (name) => (name === `merge/${H1}` ? "Merge" : undefined),
         }),
@@ -2003,6 +2004,15 @@ describe("a project that names its screens", () => {
         },
       });
     };
+    /** What the run has once a reviewer was shown the check's pictures, and not the builder's. */
+    const sawCheck = {
+      pictures: [
+        { step: "build", role: "builder", commit: H1 },
+        { step: "pictures/1/check", role: "iPhone check", commit: H1 },
+      ],
+      viewed: ["review/1/reviewer-1"],
+      shown: [{ step: "review/1/reviewer-1", of: "pictures/1/check" }],
+    };
     const run = (built: (world: World) => void, over: Partial<Scenario> = {}, saw?: string) =>
       runTicket(
         scenario({
@@ -2014,7 +2024,7 @@ describe("a project that names its screens", () => {
               ? { ...(output as object), saw }
               : output;
           },
-          pictures: looked(["review/1/reviewer-1"]),
+          pictures: () => sawCheck,
           answer: (name) => (name.startsWith("merge/") ? "Merge" : undefined),
           ...over,
         }),
@@ -2044,7 +2054,7 @@ describe("a project that names its screens", () => {
           commit: H1,
           pictures: [
             {
-              caption: "card on duo-open was missed: this version first, then main's",
+              caption: "card on duo-open was missed: this version first, then main's if it has one",
               view: "as it was",
               png: Buffer.from("picture of failed duo-open/FAILED-2-card.png"),
             },
@@ -2086,6 +2096,24 @@ describe("a project that names its screens", () => {
       expect(ended.world.answered[0]!.request).toMatchObject({
         links: [{ label: "All pictures of the iPhone check", url: pageUrl }],
       });
+    });
+
+    it("asks about a screen whose pictures no reviewer saw, whoever saw the check's", async () => {
+      const ended = await run((world) => walks(world, H1, ["new duo-open/1-a-dark.png"]), {
+        agent: (turn, world) => {
+          const output = changing(["apps/web/src/page.tsx"])(turn, world);
+          if (turn.step === "build") walks(world, H1, ["new duo-open/1-a-dark.png"]);
+          return output;
+        },
+      });
+      expect(ended.run.status).toBe("completed");
+      expect(asked(ended.world)).toEqual([
+        [
+          `merge/${H1}`,
+          "Merge GEN-89's PR? It changes a screen, and no reviewer set to look at pictures saw them.",
+        ],
+      ]);
+      expect(pictured(ended)?.points?.[0]).toMatch(/ looked only at the iPhone check's pictures$/);
     });
 
     it.each([

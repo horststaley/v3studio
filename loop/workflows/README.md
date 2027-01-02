@@ -102,7 +102,8 @@ head the warden gated.
    has no pictures or no reviewer of the round that looks at pictures (a switch each reviewer
    has in the app) was shown them, the owner gets the merge question before the gate, with that line in its
    title. With `pictures.check`, the line for a phone app's path says what that check has of the head
-   instead. The step says of each reviewer whether it looked. The merge question shows the run's
+   instead. The step says of each reviewer whether it looked. Seeing only
+   the check's pictures doesn't count as seeing the screens. The merge question shows the run's
    pictures, each marked when taken at a commit other than the head.
 
    The merge question has three answers: Merge, Hold, which stops the run, and "Send it back",

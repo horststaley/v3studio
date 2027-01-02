@@ -281,6 +281,24 @@ const matches = (file: string, globs: ReadonlyArray<string>) =>
   globs.some((glob) => NodePath.posix.matchesGlob(file, glob));
 
 /**
+ * Which steps were shown the pictures that the run's agents took, and which those of the check `name`:
+ * having seen the one says nothing of the other.
+ */
+export const whoSaw = (
+  seen: {
+    readonly pictures: ReadonlyArray<{ readonly step: string; readonly role: string }>;
+    readonly viewed: ReadonlyArray<string>;
+    readonly shown: ReadonlyArray<{ readonly step: string; readonly of: string }>;
+  },
+  name: string,
+) => {
+  const checks = new Set(seen.pictures.filter(({ role }) => role === name).map(({ step }) => step));
+  const check = seen.shown.filter(({ of }) => checks.has(of)).map(({ step }) => step);
+  const others = seen.shown.filter(({ of }) => !checks.has(of)).map(({ step }) => step);
+  return { check, agents: seen.viewed.filter((by) => !check.includes(by) || others.includes(by)) };
+};
+
+/**
  * Whether the owner is asked about the head's screens before the gate, and why: when it changes a
  * phone app's path, or a screen's path and the run has no pictures or no reviewer of this round
  * set to look at pictures was shown them. A list of files GitHub cut short counts as changing a
@@ -293,6 +311,7 @@ export const picturesHold = (input: {
   readonly phone: ReadonlyArray<string>;
   /** How many its agents took. The check's don't count: they show no screen of `paths`. */
   readonly pictures: number;
+  /** The steps that were shown those. */
   readonly viewed: ReadonlyArray<string>;
   readonly reviewers: ReadonlyArray<string>;
   /** The reviewers set to look at pictures. */
@@ -301,13 +320,23 @@ export const picturesHold = (input: {
   readonly who: (reviewer: string) => string;
   /** What the project's check that takes pictures has of the head, when it has a page of it. */
   readonly check?:
-    | { readonly name: string; readonly differ: number; readonly kept: number }
+    | {
+        readonly name: string;
+        readonly differ: number;
+        readonly kept: number;
+        /** The steps that were shown its pictures. */
+        readonly viewed: ReadonlyArray<string>;
+      }
     | undefined;
 }): { readonly hold: string | null; readonly points: ReadonlyArray<string> } => {
   const phone = input.files.some((file) => matches(file, input.phone));
   const screens = !input.complete || input.files.some((file) => matches(file, input.paths));
   if (!phone && !screens) return { hold: null, points: [] };
-  const looked = (name: string) => input.viewed.includes(`review/${input.round}/${name}`);
+  const { check } = input;
+  const among = (steps: ReadonlyArray<string> | undefined) => (reviewer: string) =>
+    steps?.includes(`review/${input.round}/${reviewer}`) === true;
+  const looked = among(input.viewed);
+  const lookedAtCheck = among(check?.viewed);
   const points = input.reviewers.map((reviewer) => {
     const who = input.who(reviewer);
     if (!input.seeing.includes(reviewer)) {
@@ -315,13 +344,16 @@ export const picturesHold = (input: {
     }
     return looked(reviewer)
       ? `${who} looked at the pictures`
-      : `${who} didn't look at the pictures`;
+      : lookedAtCheck(reviewer)
+        ? `${who} looked only at the ${check?.name}'s pictures`
+        : `${who} didn't look at the pictures`;
   });
-  const seen = input.reviewers.some(
-    (reviewer) => input.seeing.includes(reviewer) && looked(reviewer),
-  );
+  const seeing = input.reviewers.filter((reviewer) => input.seeing.includes(reviewer));
+  const seen = seeing.some(looked);
   const lines = [
-    ...(phone ? [input.check === undefined ? PHONE_LINE : phoneLine(input.check, seen)] : []),
+    ...(phone
+      ? [check === undefined ? PHONE_LINE : phoneLine(check, seeing.some(lookedAtCheck))]
+      : []),
     ...(!screens ? [] : input.pictures === 0 ? [NO_PICTURES_LINE] : seen ? [] : [NOT_LOOKED_LINE]),
   ];
   return { hold: lines.length === 0 ? null : lines.join(" "), points };

@@ -30,6 +30,7 @@ import {
   movesToStarted,
   notOurs,
   picturesHold,
+  whoSaw,
   prName,
 } from "./lib/decide.ts";
 import { dispatcherWorkflow } from "./lib/dispatcher.ts";
@@ -878,6 +879,7 @@ export const ticket = workflow(
         Effect.gen(function* () {
           const changed = yield* github.changedFiles(p.github, p.repo, number, head);
           const seen = yield* pictures;
+          const saw = page && screens.check && whoSaw(seen, screens.check.name);
           return {
             moved: changed.moved,
             ...picturesHold({
@@ -886,12 +888,14 @@ export const ticket = workflow(
               paths: screens.paths,
               phone: screens.phone ?? [],
               pictures: seen.pictures.filter(({ role }) => role !== screens.check?.name).length,
-              viewed: seen.viewed,
+              viewed: saw?.agents ?? seen.viewed,
               reviewers: p.reviewers.map((reviewer) => reviewer.name),
               seeing: screens.seeing ?? [],
               round,
               who: (reviewer) => reviewerWord.get(reviewer) ?? reviewer,
-              check: screens.check && page && { name: screens.check.name, ...page },
+              check: page &&
+                saw &&
+                screens.check && { ...page, name: screens.check.name, viewed: saw.check },
             }),
           };
         }),

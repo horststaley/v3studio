@@ -375,13 +375,13 @@ keep_mains_walk() {
   done < <(find "$home/pictures" -mindepth 1 -maxdepth 1 -name '*-gate-pr*' | sort --reverse)
 }
 
-# Whether HEAD has a change that MAIN doesn't, in a file that isn't listed as one that can't change
+# Whether HEAD has a change that MAIN doesn't, in a file that MAIN doesn't list as one that can't change
 # the apps. If git can't tell, it counts as one.
 can_change_apps() { # MAIN HEAD
   local line others=()
   while read -r line; do
     [[ -z $line || $line == \#* ]] || others+=(":(top,exclude,glob)$line")
-  done < "$here/cannot-change-the-apps.txt"
+  done < <(git -C "$root" show "$1:scripts/iphone-pictures/cannot-change-the-apps.txt")
   ! git -C "$root" diff --quiet --no-renames "$1...$2" -- ':(top)' "${others[@]}"
 }
 
