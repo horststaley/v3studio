@@ -1674,10 +1674,17 @@ const make = Effect.gen(function* () {
     });
     // An adopted popup's frames may have loaded before the tab listened.
     if (adopted) for (const frame of page.frames()) void recordFrameCopies(tab, frame);
+    /** Keeps what a page does for the agent, unless it has been closed to the dispatcher since. */
+    const record = <A>(entries: Array<A>, entry: A) => {
+      if (tab.hold === null) return pushBounded(entries, entry);
+      void heldPageRefusal(tab).then((refusal) => {
+        if (refusal === null) pushBounded(entries, entry);
+      }, Function.constVoid);
+    };
     page.on("requestfailed", (request) => {
       const failure = request.failure()?.errorText ?? "";
       const errorText = heldFailure(tab, failure, { url: request.url() })?.words ?? failure;
-      pushBounded(tab.networkEntries, {
+      record(tab.networkEntries, {
         url: shownUrl(tab, request.url()),
         method: tab.storedLogins.hide(request.method()),
         status: null,
@@ -1719,7 +1726,7 @@ const make = Effect.gen(function* () {
       report(tab, { _tag: "LoadFailed", url, title: "", code, description });
     });
     page.on("response", (response) => {
-      pushBounded(tab.networkEntries, {
+      record(tab.networkEntries, {
         url: shownUrl(tab, response.url()),
         method: tab.storedLogins.hide(response.request().method()),
         status: response.status(),
@@ -1728,7 +1735,7 @@ const make = Effect.gen(function* () {
       });
     });
     page.on("console", (message) => {
-      pushBounded(tab.consoleEntries, {
+      record(tab.consoleEntries, {
         level: message.type(),
         // Hidden before the cut, which could leave a value's start.
         text: tab.storedLogins.hideLine(ServerBrowserPage.consoleText(message)).slice(0, 2_000),
@@ -1737,7 +1744,7 @@ const make = Effect.gen(function* () {
     });
     // Playwright reports what a page throws and never catches here, not as a console message.
     page.on("pageerror", (error) => {
-      pushBounded(tab.consoleEntries, {
+      record(tab.consoleEntries, {
         level: "error",
         text: tab.storedLogins.hideLine(`Uncaught ${String(error)}`).slice(0, 2_000),
         timestamp: new Date().toISOString(),
@@ -1884,7 +1891,10 @@ const make = Effect.gen(function* () {
     if (navigation !== null) clearAbortedNavigation(tab);
     let offered: { readonly id: string; readonly fileName: string } | undefined;
     try {
-      if (tab.hold && (await tab.hold.refusalOf(download.url()))) {
+      if (
+        tab.hold &&
+        ((await tab.hold.refusalOf(download.url())) || (await heldPageRefusal(tab)))
+      ) {
         await download.cancel();
         return;
       }
@@ -2216,10 +2226,10 @@ const make = Effect.gen(function* () {
   const atTabLimit = (agentSessionId: string) =>
     serverAtTabLimit() || agentAtTabLimit(agentSessionId);
 
-  const assertTabCapacity = (agentSessionId: string) => {
+  const assertTabCapacity = (agentSessionId: string, dispatcher = false) => {
     if (atTabLimit(agentSessionId))
       throw new BrowserControlInterrupted({
-        message: `Too many server browser tabs are open (${AGENT_TAB_LIMIT} per agent session, ${SERVER_TAB_LIMIT} per server). Close one with t3_preview_close or reuse one from preview_status tabs.`,
+        message: `Too many server browser tabs are open (${AGENT_TAB_LIMIT} per agent session, ${SERVER_TAB_LIMIT} per server). ${dispatcher ? "Reuse" : "Close one with t3_preview_close or reuse"} one from preview_status tabs.`,
         reason: "tabLimit",
       });
   };
@@ -2281,7 +2291,7 @@ const make = Effect.gen(function* () {
             ) {
               await freeIdleAgentSlot(input.automationOwner);
             }
-            assertTabCapacity(input.automationOwner);
+            assertTabCapacity(input.automationOwner, options.dispatcher);
           }
           pendingTabs.set(key, reservation);
         },
@@ -2683,9 +2693,10 @@ const make = Effect.gen(function* () {
         generation: tab.control.generation,
       },
       dialog: dialogStatus(tab, shown),
-      fileChooser: tab.fileChooser
-        ? { multiple: tab.fileChooser.chooser.isMultiple(), accept: tab.fileChooser.accept }
-        : null,
+      fileChooser:
+        tab.fileChooser && !closed
+          ? { multiple: tab.fileChooser.chooser.isMultiple(), accept: tab.fileChooser.accept }
+          : null,
       viewportSetting: tab.setting,
       ...(viewport ? { viewport } : {}),
       tabs: [...tabs.values()]

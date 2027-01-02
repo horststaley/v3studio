@@ -127,7 +127,15 @@ const answer = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResp
            <a href="https://closed.example.com/">leave</a>
            <button onclick="window.open('https://closed.example.com/popup')">closed popup</button>
            <button onclick="window.open('https://docs.example.com/')">open popup</button>
-           <button onclick="setTimeout(() => confirm('Go on?'))">ask first</button>`,
+           <button onclick="setTimeout(ask)">ask first</button>
+           <a id="late" download="late.txt" href="data:text/plain,late"></a>
+           <script>
+             const ask = () => {
+               confirm("Go on?");
+               console.log("went on");
+               document.getElementById("late").click();
+             };
+           </script>`,
         ),
         { "set-cookie": "basket=garden; Secure; Path=/; Max-Age=86400" },
       );
@@ -605,6 +613,12 @@ it.live(
         expect(yield* garden("snapshot", {}, opened.tabId).pipe(Effect.flip)).toMatchObject({
           message: expect.stringContaining("The owner said no to shop.example.com"),
         });
+        // Nor does it hear, once it has left, what the page did after that.
+        yield* garden("navigate", { url: "https://docs.example.com/" }, opened.tabId);
+        const after = yield* garden<PreviewAutomationSnapshot>("snapshot", {}, opened.tabId);
+        expect(after).toMatchObject({ url: "https://docs.example.com/" });
+        expect(after.consoleEntries.map(({ text }) => text)).not.toContain("went on");
+        expect(yield* garden("status", {}, opened.tabId)).toMatchObject({ downloads: [] });
         // Its dispatcher is off: nothing opens at all.
         allowed.delete(ORCHARD);
         expect(yield* orchard("navigate", shop).pipe(Effect.flip)).toMatchObject({
