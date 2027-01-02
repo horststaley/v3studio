@@ -1009,7 +1009,7 @@ describe("reading Aristotle's nights", () => {
           yield* begun(s);
           yield* s.w.serve(
             Effect.gen(function* () {
-              yield* s.night(1, { how: "left", found: PROVED, works: 2, began: 2 });
+              yield* s.night(1, { how: "left", found: PROVED, works: 1, began: 2 });
               expect(yield* last).toBe(
                 "completed: Nothing refuted. Changed code: 1 of 2 properties proved and 1 without a result",
               );
@@ -1020,18 +1020,34 @@ describe("reading Aristotle's nights", () => {
               expect(yield* last).toBe(
                 "completed: 1 new fault. Changed code: 0 of 1 properties proved and 1 refuted",
               );
+            }),
+          );
+        }),
+      )
+      .finally(s.close);
+  });
+
+  it("reports a run whose job was stopped, or which broke off once its job had ended", async () => {
+    const s = await studio();
+    const last = Effect.map(s.w.nights, (runs) => ends(runs)[0]);
+    await s.w
+      .run(
+        Effect.gen(function* () {
+          yield* begun(s);
+          yield* s.w.serve(
+            Effect.gen(function* () {
               // Its job was stopped before it could cancel the run.
               const map = [property("Map.get", "refuted", "src/map.rs")];
-              yield* s.night(3, { how: "cancelled", found: map, works: 1 });
+              yield* s.night(1, { how: "cancelled", found: map, works: 1 });
               expect(yield* last).toMatch(/^completed: 1 new fault\./);
-              yield* s.night(4, { how: "cancelled", found: PUSH, ended: "CANCELED" });
+              yield* s.night(2, { how: "cancelled", found: PUSH, ended: "CANCELED" });
               expect(yield* last).toMatch(/not checked, as its job was stopped on GitHub/);
               // The run broke off after its job had ended.
-              yield* s.night(5, { how: "left", found: [], works: 1, ended: "FAILED" });
+              yield* s.night(3, { how: "left", found: [], works: 1, ended: "FAILED" });
               expect(yield* last).toBe(
                 `stopped: The night is incomplete. Changed code: not checked, as its run failed on Aristotle. It had stated nothing yet. ${PASSED_OVER}`,
               );
-              yield* s.night(6, { how: "one goes on" });
+              yield* s.night(4, { how: "one goes on" });
               expect(yield* last).toBe(
                 "stopped: The night is incomplete. Changed code: not checked, as it started no review: “An earlier night is still going on Aristotle, so this one starts no review”",
               );
