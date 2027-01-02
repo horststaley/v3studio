@@ -302,6 +302,8 @@ const STATUSES: Readonly<Record<number, Property["outcome"]>> = {
 };
 /** A property Aristotle withdrew, which `show` leaves out. */
 const REMOVED = 4;
+/** What `properties` calls a definition, which it may list beside them. */
+const DEFINITION = 2;
 
 /** A property's id, and what a re-check of it would change, as `show` and `properties` give it. */
 const marked = (declaration: unknown) => ({
@@ -1052,6 +1054,147 @@ export const inFull = (config: AristotleConfig, project: string, task: string | 
       };
     },
   );
+
+/** One property of a run started elsewhere, as it ended. */
+export interface Found {
+  readonly id: string;
+  readonly name: string;
+  readonly outcome: Property["outcome"];
+  readonly states: string;
+  /** Why it came out so: for a refuted one, what shows that it doesn't hold. */
+  readonly why: string;
+  readonly file: string | null;
+  readonly line: number | null;
+  /** What that line reads. A conversation project gives this alone. */
+  readonly anchor: string;
+}
+
+/** A run started elsewhere, looked up by its project's name. */
+export type Elsewhere =
+  | {
+      readonly state: "ended";
+      readonly url: string | null;
+      readonly properties: ReadonlyArray<Found>;
+      readonly summary: string;
+      /** Whether Aristotle stopped it for decisions only its owner can make. */
+      readonly asks: boolean;
+      /**
+       * How its run broke off, if it did: then it holds only what was refuted by then, which counts,
+       * as the CLI has it, where its proofs don't.
+       */
+      readonly cut: "failed" | "cancelled" | null;
+    }
+  /** It stopped short of results that count, `why` as far as Aristotle says. */
+  | {
+      readonly state: "short";
+      readonly why:
+        | "credits"
+        | "busy"
+        | "billing"
+        | "budget"
+        | "failed"
+        | "cancelled"
+        | "paused"
+        | null;
+      readonly url: string | null;
+    }
+  /** No project has the name, or more than one has. */
+  | { readonly state: "none" }
+  | { readonly state: "several" }
+  /** No answer, or, with `going`, none yet, as its run is still at work. */
+  | { readonly state: "unread"; readonly why: string; readonly going: boolean };
+
+/** What Aristotle ends the summary of a run with that it stopped for its owner's decisions. */
+const STOPPED_TO_ASK = /(?:^|\n)## Aristotle stopped before finishing\n/;
+/** Why a run stopped short, by the status it ended at. */
+const SHORT = {
+  OUT_OF_BUDGET: "budget",
+  FAILED: "failed",
+  CANCELED: "cancelled",
+} as const;
+/** The same of one it paused, by why: each until its owner does something about it. */
+const SHORT_PAUSED = { credits: "credits", budget: "budget", "check-in": "paused" } as const;
+/** Why billing stopped a run, which then ends as out of budget. */
+const BILLED = {
+  OUT_OF_CREDITS: "credits",
+  TRIAL_CREDIT_CONCURRENCY_LIMIT: "busy",
+  BILLING_UNAVAILABLE: "billing",
+} as const;
+
+/** What the run in the project named `name` came to, which something else started. It only reads. */
+export const endedNamed = (config: AristotleConfig, name: string) =>
+  attempt(async (signal): Promise<Elsewhere> => {
+    const exit = await exec(config, ["show", "--json", "--", name], LOOK_MS, signal);
+    if (exit.code === 2) return { state: "several" };
+    if (exit.code === 4 && NO_PROJECT.test(exit.stderr)) return { state: "none" };
+    const reply = json(exit);
+    const unread = (why: string, going = false) => ({ state: "unread" as const, why, going });
+    const project = reply === undefined ? "" : projectOf(reply);
+    if (exit.code !== 0 || reply === undefined || project === "") {
+      return unread(said(exit) || `Aristotle's CLI exited ${exit.code ?? "early"}`);
+    }
+    const status = text(field(field(reply, "task"), "status"));
+    const url = pageOf(reply);
+    if (!ENDED.has(status)) return unread("Aristotle still shows it at work", true);
+    const cutBy = status === "FAILED" || status === "CANCELED" ? SHORT[status] : null;
+    const short = (): Elsewhere => {
+      const task = field(reply, "task");
+      const billed = text(field(task, "budget_failure_reason_name"));
+      return {
+        state: "short",
+        why:
+          status === "PAUSED"
+            ? SHORT_PAUSED[pauseOf(task) ?? "check-in"]
+            : text(field(task, "out_of_credits_scope")) !== ""
+              ? "credits"
+              : billed in BILLED
+                ? BILLED[billed as keyof typeof BILLED]
+                : status in SHORT
+                  ? SHORT[status as keyof typeof SHORT]
+                  : null,
+        url,
+      };
+    };
+    if (!["COMPLETE", "COMPLETE_WITH_ERRORS", "FAILED", "CANCELED"].includes(status))
+      return short();
+    const listed = await declarationsOf(config, project, CALL_MS, signal);
+    if (listed === null) return unread("Aristotle didn't list its properties");
+    const properties = listed
+      .filter(
+        (each) =>
+          field(each, "status") !== REMOVED && field(each, "declaration_type") !== DEFINITION,
+      )
+      .map((each) => {
+        const line = field(each, "source_line");
+        return {
+          id: marked(each).id,
+          name: cut(scrub(text(field(each, "name"))), 200),
+          outcome: STATUSES[Number(field(each, "status"))] ?? "unknown",
+          states: cut(scrub(text(field(each, "description"))), 1000),
+          why: cut(
+            scrub(
+              text(field(each, "evidence_message")) || text(field(each, "failure_reason_name")),
+            ),
+            1000,
+          ),
+          file: scrub(text(field(each, "source_file"))) || null,
+          line: typeof line === "number" ? line : null,
+          anchor: text(field(each, "source_anchor")),
+        };
+      });
+    const refuted = properties.filter(({ outcome }) => outcome === "refuted");
+    if (cutBy !== null && refuted.length === 0) return short();
+    return {
+      state: "ended",
+      url,
+      cut: cutBy,
+      asks:
+        status === "COMPLETE_WITH_ERRORS" &&
+        STOPPED_TO_ASK.test(text(field(field(reply, "task"), "output_summary"))),
+      summary: cut(scrub(text(field(field(reply, "task"), "output_summary"))), SUMMARY_MAX),
+      properties: cutBy === null ? properties : refuted,
+    };
+  });
 
 /** How a proof stands now, whoever set it going or paused it since its run looked last. */
 export interface Live {

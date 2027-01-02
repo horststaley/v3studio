@@ -170,6 +170,10 @@ const isMissing = (field: WorkflowSettingsField, value: unknown = field.default)
     ? value === undefined || value === null
     : isUnset(value));
 
+/** Whether a switch is on, or a choice at anything but its `off`. */
+const isOn = (field: WorkflowSettingsField, value: unknown) =>
+  value === true || (field.kind === "choice" && typeof value === "string" && value !== "off");
+
 /**
  * The placed fields that do something now. One whose switches (`when`) are all off, or left out
  * themselves, is left out, and its value stays as it is. One with an edit not saved yet, a problem
@@ -188,7 +192,7 @@ export const shownFields = (
       (other) =>
         other.entry === entry &&
         field.when?.includes(other.field.key) === true &&
-        (placedValue(draft, other) ?? other.field.default) === true &&
+        isOn(other.field, placedValue(draft, other) ?? other.field.default) &&
         works(other),
     );
   const shown = (one: PlacedField) =>

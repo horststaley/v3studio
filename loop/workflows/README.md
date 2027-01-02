@@ -14,7 +14,8 @@ head the warden gated.
   warden's socket, `github.ts` talks to GitHub as the loop's App, `cards.ts` asks every
   question, `projects.ts` reads a project's entry and `briefs.ts` fills the role briefs.
   `proving.ts` has the proof steps, `proof.ts` what may go to Aristotle and how a proof reads,
-  and `aristotle.ts` runs Aristotle's CLI.
+  and `aristotle.ts` runs Aristotle's CLI. `nights.ts` has the two workflows that read Aristotle's nightly
+  reviews, `night.ts` what they decide, and `nightFile.ts` all they take from the nightly workflow file.
 - `lib/experiment.ts` holds `archimedes-experiment`, which `ticket.ts` registers beside its own,
   as it declares the settings the experiment reads. `archimedes.ts` runs Archimedes' programs and
   reads their files. `lib/paidExperiment.ts` holds `paid-experiment` and its two small helpers, and
@@ -194,7 +195,11 @@ like a secret taken out first.
 
 ## Proving with Aristotle
 
-A project that turns it on gets proof steps, under `proof/<round>/` (never `review/`, which the
+"Prove with Aristotle" is off, each night, or on each pull request. What follows is the last one; "Each
+night", below, is a review of the merged code instead. A project that proved before there was a choice
+proves on each pull request.
+
+Such a project gets proof steps, under `proof/<round>/` (never `review/`, which the
 warden counts as reviews), each time every reviewer approves a head whose PR changes C, C++, Rust
 or Verilog: the builder's model, read-only, says whether part of it is worth proving, and the
 owner says "Prove it" or "Skip" before anything is sent. A ticket can also ask for a proof itself,
@@ -282,6 +287,66 @@ maintainer could get wrong:
 - A run proves only if its project proved when the run started, as the run keeps its project's
   entry from its first step: runs in flight when proving lands or is turned on go on without it.
 
+### Each night
+
+GitHub Actions has Aristotle review what changed on the base branch since the last night that passed. V3 Studio
+starts none of it: it reads how the night ended. `docs/operations/10_aristotle-nightly.md` has the workflow file,
+how to set it up, and what its red and green mean. With this choice a pull request gets no proof card, and its
+merge waits for none. A ticket may still ask for a proof of its own, on your card. The builder says in its pull
+request what is worth proving.
+
+`loop-night-watch` looks every quarter of an hour, and starts one `loop-night` run for each night that ended,
+one at a time for a project and the oldest first, which is the night's page under Workflows. That run finds the night on Aristotle by the name its job gave it.
+
+- **What it says.** How many properties were proved, refuted, or left without a result; or why the night didn't
+  finish, as far as the exit code or Aristotle says. It never says that there are no faults. A night that
+  didn't finish, or can't be read, shows as stopped.
+- **A missing night** is said once for each reason: 30 hours after the last one started, as GitHub can be hours
+  late, but not while one is still going. The next is said only after a night came, or for another reason. When GitHub
+  itself doesn't answer, that is said once it hasn't for 30 hours, as no one can tell then whether a night ran. A
+  workflow that someone switched off on GitHub is no missing night: one run says that it is off, which by itself is no
+  reason to send a digest.
+- **A fault** goes to the project's dispatcher, once for the same words at the same function. A later night
+  reviews the same code again and may word it anew: the message then names what was found in that function
+  before, and the dispatcher judges, with the open tickets and its own proposals. A night that reviewed some
+  code and passes clears what was known.
+- **A run that broke off**, or whose results never reached GitHub's job, still counts for what it refuted, though the
+  night shows as stopped if the rest wasn't checked. Not one stopped on GitHub.
+- **A night that ran out of time** counts for that too, as the next one has more to review and can run out as well, and
+  then no fault would ever be told. But Aristotle checks a run's results only at its end, so the night speaks of
+  possible faults, and the message tells the dispatcher that each is only a claim. So does one whose run broke off
+  and whose job can't say whether its time ran out. A claim the dispatcher was told of isn't told again when a later
+  night confirms it in the same words: it has read that code by then.
+- **A run still at work on Aristotle** after its job ended, as one that the job's cancel didn't reach, is looked at again
+  every quarter of an hour for 6 hours. Other nights of the project wait meanwhile.
+- **Many faults**, of one place side by side, go to the dispatcher in one message while they fit. It proposes one ticket
+  for each cause, not for each property.
+- **Only refuted properties read from Aristotle** lead to a ticket, never a red job alone.
+- **How to set a fault off** stays on the night's page and in the dispatcher's chat. The ticket says what is
+  wrong and where, and the builder keeps the rest out of the pull request, as both may be public.
+- **The digest** has a line for each night. A night that refuted nothing is by itself no reason to send one.
+
+What a maintainer could get wrong:
+
+- A job's exit code 1 means a refuted property or a question only if the review itself exited with it: a
+  download that failed exits with 1 too. `endsOf` in `lib/nightFile.ts` goes by the step that failed.
+- The login the server reads with must be of the same Aristotle account as the key GitHub has.
+- The function of a fault is a best effort, by the file's braces or Verilog's `end…` words (`lib/functionAt.ts`). Where none is
+  found, then or before, a fault in other words counts as new, and the message names what was found in its file
+  before, and says so.
+- A night can be read late, when GitHub or Aristotle didn't answer at first, and GitHub can run an old one again. One
+  with older code than the newest night compared, or an earlier try of it, tells nothing and clears nothing: the
+  newer one reviewed that code too. Its faults are on its page.
+- A pass of a review from a chosen commit clears nothing, as it says nothing of the code before that commit.
+- Nor does a night with no code to review. It goes by the last night that passed on GitHub, and that one may have
+  stated no property.
+- "Proved" is Aristotle's word for it. On an account with conversations, a property can be proved and not yet
+  finalized, so without the last check of its proof. The CLI (3.12.0) leaves that mark out, so no count tells them apart.
+- With the project's dispatcher off, faults are on the night's page alone. Turned on later, it is told of those
+  found again.
+
+Not yet: a check of properties that the repository lists. `PARTS` in `lib/nightFile.ts` has room for it.
+
 ### A project of Aristotle's for a code folder
 
 "Aristotle projects", in the project's settings, names an Aristotle project for each code folder you
@@ -362,8 +427,8 @@ To set it up for a project:
    among them, so the CLI alone reads the key. No box mounts the folder.
 
 3. Name the CLI and the folder, both as absolute paths, at the top of `projects.json`. Then
-   turn on "Prove with Aristotle" for the project in the app, with "Wait for a proof"
-   and, if you like, "Look at a proof every" (5 minutes unless set) and "Aristotle projects". The app refuses to turn it on while `projects.json` names no `aristotle`. Before
+   set "Prove with Aristotle" for the project in the app, with "Wait for a proof"
+   and, if you like, "Look at a proof every" (5 minutes unless set) and "Aristotle projects". The app refuses anything but Off while `projects.json` names no `aristotle`. Before
    the first import, a project's `prove` entry in `projects.json` (as below) does the same.
 
    ```json
@@ -1052,8 +1117,8 @@ One thing still comes from the files each time `ticket.ts` loads: a project's re
 (`reviewer.md`), which is read only in the app. Change it in the briefs folder, then touch
 `ticket.ts`.
 
-Proving with Aristotle is turned on per project in the app too ("Prove with Aristotle", under
-"More"), off unless you turn it on; Aristotle's CLI and login folder stay in `projects.json` (see "Proving
+Proving with Aristotle is set per project in the app too ("Prove with Aristotle", under
+"More"), off unless you choose otherwise; Aristotle's CLI and login folder stay in `projects.json` (see "Proving
 with Aristotle").
 
 `projects.example.json` shows every field but proving's. Copy it and fill it in. Keep the real file, the
@@ -1287,7 +1352,9 @@ The proof tests run a fake of Aristotle's CLI that behaves as its reference desc
 real one, so none is billed. `test/namedProofs.test.ts` has the named projects and the runs a ticket asks
 for: a second ticket that goes on in the project, a file that differs there sent again or named,
 two tickets taking turns, a restart that sends nothing twice, a check before the build, and a pull request
-with only documents. `test/dispatcherProofs.test.ts` has what a dispatcher reads of them.
+with only documents. `test/dispatcherProofs.test.ts` has what a dispatcher reads of them, and
+`test/nights.test.ts` the nightly reviews: the scripts of the docs' workflow file with stand-ins for `gh` and
+`docker`, and what V3 Studio reads of a night from a fake GitHub and the fake CLI.
 
 The experiment's tests run stand-ins for Archimedes' trainer, controller and evaluator
 (`test/fake-archimedes.mjs`), written for these tests: they speak the same command lines and files,

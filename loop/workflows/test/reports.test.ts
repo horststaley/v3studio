@@ -170,7 +170,36 @@ describe("a digest's facts", () => {
       expect(factsOf({ ...held, warden })).not.toContain("Spent");
     }
     // Ready tickets and spending alone aren't news; an end told before isn't either.
-    expect(factsOf({ ...held, runs: held.runs.slice(1, 2), cards: [] })).toBeUndefined();
+    const quiet = { ...held, runs: held.runs.slice(1, 2), cards: [] };
+    expect(factsOf(quiet)).toBeUndefined();
+    // Nor is a night of Aristotle's without a fault; one with a fault, or that didn't finish, is.
+    const night = (status: string, detail: string) =>
+      run("9", status, {
+        title: "shop: Aristotle's night",
+        detail,
+        endedAt: "2026-12-26T12:00:00.000Z",
+      });
+    const calm = [night("completed", "Nothing refuted. Changed code: 3 of 3 properties proved")];
+    expect(factsOf({ ...quiet, nights: calm })).toBeUndefined();
+    expect(factsOf({ ...held, nights: calm })).toContain(
+      '**Aristotle\'s nights**\n- "shop: Aristotle\'s night": "Nothing refuted. Changed code: 3 of 3 properties proved" [Open the run]',
+    );
+    for (const one of [
+      night("completed", "1 new fault. Changed code: …"),
+      night("completed", "2 new possible faults. Changed code: …"),
+      night("stopped", "The night didn't finish. …"),
+    ]) {
+      expect(factsOf({ ...quiet, nights: [one] })).toContain("**Aristotle's nights**");
+    }
+    // Weeks of quiet nights go before it without a digest, and it is the one to see.
+    const weeks = Array.from({ length: 20 }, (_, at) => ({
+      ...calm[0]!,
+      endedAt: new Date(Date.UTC(2026, 11, 26, 11, at)).toISOString(),
+    }));
+    const one = night("completed", "1 new fault. Changed code: …");
+    expect(factsOf({ ...quiet, nights: [...weeks, one] })).toContain("1 new fault.");
+    const cut = { ...night("cancelled", ""), detail: null };
+    expect(factsOf({ ...quiet, nights: [cut] })).toContain("was cancelled before it was read");
   });
 });
 

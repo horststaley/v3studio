@@ -146,7 +146,7 @@ describe("the words of the loop's settings page", () => {
       base: "main",
       started: "Done",
       done: "Done",
-      prove: true,
+      prove: "night",
       dispatcher: true,
       reviewers: [
         { name: "two words", model: model("k") },

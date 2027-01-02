@@ -47,6 +47,9 @@ const whyOf = (line: string): string | undefined => {
   }
   if (line.startsWith("Fewer runs are going than ")) return "Tickets wait to be started";
   if (line.startsWith("Fewer runs are going (")) return "No ticket is left to start";
+  if (line.startsWith("The nightly review ")) {
+    return "Aristotle's nightly review found something";
+  }
   const run = RUN.exec(line);
   if (run === null) return undefined;
   const title = unquoted(run[1] ?? "");

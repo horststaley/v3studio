@@ -2256,6 +2256,13 @@ export const proofsOf = (
         said: new Map(),
       };
 
+/**
+ * Whether an approved head may get a proof: not where Aristotle checks the base each night, unless
+ * the ticket asks for its own.
+ */
+export const provesHead = ({ ctx }: Proofs) =>
+  ctx.asked !== undefined || ctx.p.prove?.each !== "night";
+
 /** Keeps what a proof left for where the run's next one goes. */
 const keepLast = (proofs: Proofs, proven: Proven, untold: boolean) => {
   if (proven.kind === "ended") {

@@ -244,7 +244,19 @@ it("a declaration is checked as the file loads, so a mistake names the field", (
   );
   wrong(shared({ kind: "text", more: "yes" }), `field "a"'s more is true or false`);
   wrong(shared({ kind: "text", zone: "gone" }), "`zone` names a text field beside it");
-  wrong(shared({ kind: "text", when: ["gone"] }), "`when` names switches declared above it");
+  const above = '`when` names switches, or choices with an "off", declared above it';
+  wrong(shared({ kind: "text", when: ["gone"] }), above);
+  // A choice with no way to be off would leave the field on for good.
+  wrong(
+    {
+      title: "Loop",
+      shared: {
+        how: { kind: "choice", title: "How", options: ["a", "b"] },
+        field: { kind: "text", title: "Field", when: ["how"] },
+      },
+    },
+    above,
+  );
   wrong(shared({ kind: "number", found: true }), "only a text field takes `found`");
   wrong(shared({ kind: "model", empty: "Opus" }), "only an optional field says what empty means");
   wrong(shared({ kind: "model", optional: true, empty: 5 }), `field "a"'s empty is text`);

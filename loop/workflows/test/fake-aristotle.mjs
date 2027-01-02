@@ -482,10 +482,29 @@ if (command === "show" && args[1] === "--json" && args[2] === "--") {
   }
   state.lookups = (state.lookups ?? 0) + 1;
   write(state);
-  const project = state.projects.find((each) => each.name === args[3] && each.archived !== true);
+  const named = state.projects.filter((each) => each.name === args[3] && each.archived !== true);
+  if (named.length > 1) {
+    process.stderr.write(`'${args[3]}' matches ${named.length} projects.\n`);
+    process.exit(2);
+  }
+  const [project] = named;
   if (project === undefined || state.lookups < (state.showsAtLookup ?? 0)) {
     process.stderr.write(`ERROR - No project is named '${args[3]}'.\n`);
     process.exit(4);
+  }
+  if (project.ended !== undefined) {
+    // Started elsewhere, as GitHub's nightly jobs do.
+    print({
+      project_id: project.id,
+      project: { project_id: project.id },
+      task: {
+        agent_task_id: project.id,
+        status: state.lookups < (project.endsAtLookup ?? 0) ? "IN_PROGRESS" : project.ended,
+        ...project.task,
+      },
+      web_url: page(project.id),
+    });
+    process.exit(0);
   }
   print({
     project_id: project.id,
@@ -550,7 +569,22 @@ if (command === "properties") {
   }
   const project = state.projects.find((each) => each.id === args[1]);
   // A declaration has its status as a number, and no `outcome`, which only `show` gives.
-  const declarations = (project.properties ?? []).map(({ outcome: _, ...held }) => held);
+  const declarations = (project.properties ?? []).map(({ outcome, states, at, ...held }) =>
+    project.ended === undefined
+      ? {
+          ...(states === undefined ? {} : { states }),
+          ...(at === undefined ? {} : { at }),
+          ...held,
+        }
+      : // One a test gives a run started elsewhere, as the CLI lists it.
+        {
+          status: STATUS[outcome] ?? 0,
+          description: states ?? "",
+          source_file: at ?? null,
+          source_line: 12,
+          ...held,
+        },
+  );
   print({ project_id: project.id, declarations, pagination_key: null });
   process.exit(0);
 }

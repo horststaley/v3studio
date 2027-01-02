@@ -903,9 +903,13 @@ describe("a run the ticket asks for before the build", () => {
 });
 
 describe("a proof the ticket asks for", () => {
-  it("is offered of the files it names at the approved head, though the change is only docs", async () => {
+  it.each([
+    ["with a proof on each pull request", {}],
+    ["with Aristotle's review each night", { each: "night" }],
+  ])("is offered of the files it names, though the change is only docs, %s", async (_, prove) => {
     const ended = await runTicket(
       scenario({
+        prove,
         github: (state) => {
           state.changed = ["docs/ring.md"];
         },
@@ -932,6 +936,7 @@ describe("a proof the ticket asks for", () => {
     expect(sends(ended.world)).toHaveLength(1);
     expect(comments(ended.world)[0]).toContain(`Aristotle checked src/ring.c at ${H1}.`);
     expect(prompt(ended, "build")).toContain("the run asks the owner whether Aristotle proves");
+    expect(prompt(ended, "build")).not.toContain("no proof is asked for");
   });
 
   const asking =

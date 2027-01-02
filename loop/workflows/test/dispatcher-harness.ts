@@ -157,6 +157,8 @@ export const world = (
     readonly saves?: boolean;
     /** What this server has of projects and of models without tools; nothing by default. */
     readonly projects?: WorkflowProjects["Service"];
+    /** Whether Aristotle checks the project each night. */
+    readonly nightly?: boolean;
     /** What the dispatcher replies to a message; "Noted." by default. */
     readonly replies?: (prompt: string) => string;
   } = {},
@@ -187,6 +189,7 @@ export const world = (
         projects: {
           example: {
             ...example.projects.example,
+            ...(options.nightly === true ? { prove: { wait: "6 hours", each: "night" } } : {}),
             project,
             repo: options.github === undefined ? "example/shop" : REPO,
             briefs: NodePath.join(folder, "briefs"),
@@ -504,6 +507,28 @@ export const world = (
     );
     return yield* workflows.waitFor(runId, (run) => run.endedAt !== null);
   });
+  let looks = 0;
+  /** Looks for Aristotle's nights, as its timer would, until none is left, and gives those read. */
+  const nights = Effect.gen(function* () {
+    const workflows = yield* Workflows.Workflows;
+    for (;;) {
+      const { runId } = yield* workflows.start(
+        "loop-night-watch",
+        { scheduledAt: `look-${++looks}` },
+        { idempotencyKey: `night-watch-${looks}` },
+      );
+      const look = yield* workflows.waitFor(runId, (run) => run.endedAt !== null);
+      const begun = (yield* workflows.list({ limit: 100 })).filter(
+        (run) => run.workflow === "loop-night",
+      );
+      const read = yield* Effect.forEach(begun, (run) =>
+        workflows
+          .waitFor(run.runId, (now) => now.endedAt !== null || now.status === "paused")
+          .pipe(Effect.timeout("30 seconds")),
+      );
+      if (look.status === "skipped") return read;
+    }
+  });
   /** The newest dispatcher run. */
   const dispatcherRun = Effect.gen(function* () {
     const runs = yield* (yield* Workflows.Workflows).list({ limit: 100 });
@@ -586,6 +611,7 @@ export const world = (
     starts,
     serve,
     watch,
+    nights,
     restsAt,
     dispatcherRun,
     /** The versions of the loop's settings saved, newest first. */
