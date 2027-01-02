@@ -195,6 +195,17 @@ export interface Rewrite {
   readonly edit?: true;
 }
 
+type OwnerAnswer =
+  | string
+  | {
+      readonly choice: string;
+      readonly reason?: string;
+      readonly unsigned?: true;
+      readonly from?: { readonly label: string; readonly sessionId: string };
+    }
+  | null
+  | undefined;
+
 export interface Scenario {
   /** What each agent turn returns, and does to GitHub. */
   readonly agent: (turn: Turn, world: World) => unknown;
@@ -206,22 +217,13 @@ export interface Scenario {
    * The owner's answer to each question, by name, with a reason where the choice needs one;
    * undefined is a question the test didn't expect, and null one left open, which is put again after
    * a restart. `unsigned` is sent as the CLI sends it, from no signed-in app, and `from` names
-   * another app than the owner's.
+   * another app than the owner's. A promise is an answer that comes later.
    */
   readonly answer: (
     name: string,
     world: World,
     ticket: string,
-  ) =>
-    | string
-    | {
-        readonly choice: string;
-        readonly reason?: string;
-        readonly unsigned?: true;
-        readonly from?: { readonly label: string; readonly sessionId: string };
-      }
-    | null
-    | undefined;
+  ) => OwnerAnswer | Promise<OwnerAnswer>;
   /**
    * What the project's dispatcher sends the run once it is at `at`: an agent step as it starts, a
    * question before it is answered, a wait by its name, or `reading` as it reads its ticket.
@@ -301,8 +303,32 @@ export interface Scenario {
     readonly conversation?: "new" | "move";
     /** An older server, which starts a continue's task without its folder (exit 3). */
     readonly oldServer?: boolean;
-    /** A lookup by name is rate limited (exit 6). */
+    /** A lookup by name is rate limited (exit 6), or refused by a proxy (exit 4). */
     readonly lookupLimited?: boolean;
+    readonly lookupBlocked?: boolean;
+    /** ...only once this many were answered. */
+    readonly blockedAfterLookups?: number;
+    /** A project shows, by its name and in the list, only from this lookup on. */
+    readonly showsAtLookup?: number;
+    /** So many first submits never arrive, and their replies are lost (exit 7). */
+    readonly dropSubmits?: number;
+    /** A submit's project keeps the name Aristotle gave it, as when the CLI is cut off. */
+    readonly unnamed?: boolean;
+    /** A submit's project is archived right after it is made. */
+    readonly archivesNew?: boolean;
+    /**
+     * So many first sends are refused for credits (exit 6), the organization's or the `member`'s
+     * budget; `again` what the CLI had repeated a request after.
+     */
+    readonly outOfCredits?: {
+      readonly sends: number;
+      readonly scope?: "member";
+      readonly again?: string;
+    };
+    /** The first send is refused by a proxy (exit 4), once the CLI repeated a request after this. */
+    readonly proxiedAfter?: string;
+    /** The first send by this command goes in, and the CLI's read after it is refused (exit 4). */
+    readonly blockedAfter?: "submit" | "continue";
     /** The last proof's project is gone by the time of a continue (exit 4). */
     readonly goneProject?: boolean;
     /** No uploaded file reads back, as if none arrived. */
@@ -316,7 +342,7 @@ export interface Scenario {
     readonly dryRunRefused?: boolean;
     /** Every send is refused before anything runs, for this reason (exit 6). */
     readonly refusesSends?: string;
-    /** ...once this many went in. */
+    /** ...once this many went in, here and for `outOfCredits`. */
     readonly refusesAfter?: number;
     /** A conversation project's first watch after a continue still shows its last run. */
     readonly staleFirstWatch?: boolean;
@@ -337,8 +363,11 @@ export interface Scenario {
      * whether any are, as for a login that isn't an admin's, or no answer. Plenty by default.
      */
     readonly credits?: ReadonlyArray<number | "out_of_credits" | "low" | "disabled" | "unread">;
-    /** Every look at a task that waits for nothing is rate limited, or can't read its properties. */
-    readonly looks?: "limited" | "unread";
+    /**
+     * Every look at a task that waits for nothing is rate limited, or can't read its properties; or
+     * only the one at its questions is rate limited.
+     */
+    readonly looks?: "limited" | "unread" | "unasked";
   };
 }
 
@@ -366,6 +395,8 @@ export interface FakeTask {
     readonly id: string;
     readonly content: string;
     readonly suggestions?: ReadonlyArray<string>;
+    /** What the CLI says of it while it has no answer, `PENDING` unless given. */
+    readonly state?: string;
   }>;
   /** After this many watches it goes on without the answers it still waits for. */
   readonly goesOnAfter?: number;
@@ -408,6 +439,14 @@ export interface FakeTask {
   /** Runs on until a watch ends it; with `endOnWatch`, ends at that watch. */
   readonly hold?: boolean;
   readonly endOnWatch?: number;
+  /** From this look at it on that waits for nothing, by number from 1, it has ended. */
+  readonly endsAtLook?: number;
+  /** ...or asks its questions. */
+  readonly asksAtLook?: number;
+  /** Which of those looks print nothing, and how they exit. */
+  readonly lookExits?: Readonly<Record<number, number>>;
+  /** How long each of them takes to answer once it has looked, in milliseconds. */
+  readonly lookTakes?: number;
   /**
    * The times Aristotle pauses it, from its first look on: for so many `looks` at it, until its owner
    * continues it. The look after them finds it at work, and the next one its next pause.
@@ -430,6 +469,8 @@ export interface FakeTask {
     readonly status: string;
     readonly summary: string;
     readonly properties: ReadonlyArray<FakeProperty>;
+    /** Whose credits a `PAUSED` one ran out of. */
+    readonly scope?: "organization" | "member";
   };
 }
 
@@ -467,6 +508,9 @@ export interface FakeAristotle {
       readonly prompt: string;
       readonly answers: Readonly<Record<string, string>>;
       readonly watches: number;
+      /** How many looks at it waited for nothing. */
+      readonly looks?: number;
+      readonly ended: boolean;
       /** How many looks found it in the pause it is in, and how many pauses are over. */
       readonly pausedLooks?: number;
       readonly pausesOver?: number;
@@ -928,6 +972,8 @@ export interface Ended {
   readonly steps: ReadonlyArray<WorkflowStep>;
   /** What the run touched, and which steps did. */
   readonly references: ReadonlyArray<WorkflowRunReference>;
+  /** What each run kept of its proofs for the project's dispatcher. */
+  readonly proofs: ReadonlyArray<unknown>;
 }
 
 // The words settingsWords.test.ts keeps off the loop's settings page.
@@ -965,7 +1011,7 @@ export const ENDED: ReadonlyArray<WorkflowRun["status"]> = [
   "paused",
 ];
 const QUESTION =
-  /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}(\/\d+)?|stuck\/\d+|unsettled\/\d+|unchanged\/\d+|refused\/\d+\/\d+|(proof\/\d+|spec)\/(ask(\/\d+)?|lost|late\/\d+|paused\/\d+|owner\/\d+|look(\/\d+)?(\/again\/\d+)?\/late))$/;
+  /^(pickup|permit\/pickup|merge\/[0-9a-f]{40}(\/\d+)?|stuck\/\d+|unsettled\/\d+|unchanged\/\d+|refused\/\d+\/\d+|(proof\/\d+|spec)\/(ask(\/\d+)?|lost|absent(\/\d+)?|late\/\d+|paused\/\d+|owner\/\d+|look(\/\d+)?(\/again\/\d+)?\/late))$/;
 
 let lifetimes = 0;
 
@@ -1342,14 +1388,17 @@ export const runTicket = async (scenario: Scenario) => {
             };
             world.news = queue.map(({ event }) => event);
           }
-          return { run, steps: read.steps, references: read.references } as Ended;
+          const proofs = (yield* workflows.stored("loop/proofs/")).map(({ value }) => value);
+          return { run, steps: read.steps, references: read.references, proofs } as Ended;
         }
         const name = run.detail!;
         yield* tell(runId, name);
         if (name === until) return undefined;
         if (!QUESTION.test(name)) continue;
         const question = read.questions.find((open) => open.name === name);
-        const given = scenario.answer(name, world, ticket ?? issue.displayKey);
+        const given = yield* Effect.promise(async () =>
+          scenario.answer(name, world, ticket ?? issue.displayKey),
+        );
         if (given === null) {
           left.add(name);
           continue;

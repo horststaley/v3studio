@@ -1,5 +1,5 @@
 // What may go to Aristotle, and how a proof's result reads.
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import "./globals.ts";
 import { ENDED } from "../lib/aristotle.ts";
@@ -8,6 +8,7 @@ import {
   checkedOutcome,
   contentProblems,
   differing,
+  farNow,
   folderOf,
   mergeLine,
   nameless,
@@ -29,6 +30,7 @@ import {
   secretsIn,
   sendable,
   since,
+  startedOutcome,
   waitingTask,
   waitingTitle,
   turnSent,
@@ -535,6 +537,48 @@ describe("how a proof reads in the Workflows tab", () => {
     ]);
   });
 
+  it("says on a card how far it is, with the day, by the clock the settings name", () => {
+    const listed = [
+      standing("0", "proved"),
+      standing("1", "refuted"),
+      standing("2", "unresolved"),
+      standing("3", "unknown"),
+    ];
+    const progress = progressOf(listed, [], AT);
+    const far = "1 proved, 1 refuted and 2 still open.";
+    expect(farNow(progress, "America/Los_Angeles")).toBe(
+      `On Dec 20 at 6:10 AM: ${far} The numbers last changed on Dec 20 at 5:05 AM.`,
+    );
+    expect(farNow(progress, "Asia/Vladivostok")).toBe(
+      `On Dec 21 at 12:10 AM: ${far} The numbers last changed on Dec 20 at 11:05 PM.`,
+    );
+    // UTC is named, so no one takes it for their own clock.
+    for (const zone of ["UTC", "Etc/UTC"]) {
+      expect(farNow(progress, zone)).toBe(
+        `On Dec 20 at 2:10 PM UTC: ${far} The numbers last changed on Dec 20 at 1:05 PM UTC.`,
+      );
+    }
+    expect(farNow(progressOf(listed, [{ id: "0", mark: "proved" }], AT), "UTC")).toBe(
+      "On Dec 20 at 2:10 PM UTC: 0 proved, 1 refuted and 2 still open. Not counted: 1 other property the project held before, which reads as it did. The numbers last changed on Dec 20 at 1:05 PM UTC.",
+    );
+    expect(farNow(progressOf([], [], AT), "UTC")).toBe(
+      "On Dec 20 at 2:10 PM UTC, Aristotle listed no property of this run yet.",
+    );
+    expect(farNow(undefined, "UTC")).toBeUndefined();
+  });
+
+  it.each([
+    ["UTC", "On Dec 20 at 2:10 PM UTC:"],
+    ["America/Los_Angeles", "On Dec 20 at 6:10 AM PST:"],
+  ])("names the server's own zone, %s, on that card where the settings name none", (own, says) => {
+    vi.stubEnv("TZ", own);
+    try {
+      expect(farNow(progressOf([standing("0", "proved")], [], AT), undefined)).toContain(says);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("says who answered each question, or that no one did", () => {
     const question = `Is ${"x".repeat(300)} ever freed?`;
     const builder = answerOutcome(
@@ -701,6 +745,27 @@ describe("how a proof reads in the Workflows tab", () => {
     for (let n = 0; n < 9; n++) expect(said).toContain(`question ${n}?`);
     for (let n = 0; n < 60; n++) expect(said).toContain(`p_${n}_`);
     expect(said).toContain("Aristotle found: ");
+  });
+
+  it("says that a proof never ran only once it's looked for no more, and not of a first send", () => {
+    const says = (settled: boolean, again: boolean) => {
+      const said = startedOutcome(["a.c"], "proof", { settled, again })({ state: "absent" });
+      return typeof said === "string" ? [said] : [said.text, ...said.points];
+    };
+    const never = "Aristotle has no such project, so it didn't start";
+    const first = "The first send may still have started it, and used credits.";
+    expect(says(true, false)).toEqual([never, "Nothing ran, so it used no credits."]);
+    expect(says(true, true)).toEqual([
+      "Aristotle has no project of the second send, which didn't start it",
+      "Nothing ran this time, so it used no credits.",
+      first,
+    ]);
+    for (const again of [false, true]) {
+      expect(says(false, again)).toEqual([
+        "Aristotle doesn't show it yet, so it's looked for again",
+        "If it did start, it may have used credits.",
+      ]);
+    }
   });
 
   it("says why each run that stopped early did, and that it may have used credits", () => {

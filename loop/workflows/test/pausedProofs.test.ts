@@ -134,6 +134,9 @@ const onlyLooked = (world: World) => {
     after.filter(([command]) => !["show", "properties", "questions", "balance"].includes(command!)),
   ).toEqual([]);
 };
+/** What the run kept of its proof for the project's dispatcher. */
+const recorded = (ended: Ended) =>
+  (ended.proofs[0] as Readonly<Record<string, unknown>> | undefined)?.["proof/1"];
 const comments = (world: World) =>
   (world.github.comments.get(7) ?? [])
     .map(({ body }) => body)
@@ -177,6 +180,8 @@ describe("a proof Aristotle pauses", () => {
       expect.stringContaining("Aristotle proved 3, refuted 0 and left 0 unresolved"),
     ]);
     expect(card(ended.world, `merge/${H1}`).title).toContain("Aristotle: 3 proved.");
+    // Its dispatcher's look goes by this.
+    expect(recorded(ended)).toMatchObject({ state: "ended", result: { status: "COMPLETE" } });
     onlyLooked(ended.world);
   });
 
@@ -198,6 +203,12 @@ describe("a proof Aristotle pauses", () => {
     expect(ended.steps.find((step) => step.name === "proof/1/result")?.outcome).toBe(
       "Stopped early: 2 unresolved, 1 proved (paused)",
     );
+    // As paused, so the dispatcher's look asks Aristotle whether it went on since.
+    expect(recorded(ended)).toMatchObject({
+      state: "ended",
+      on: { project: "p-1" },
+      result: { status: "PAUSED", left: [] },
+    });
     onlyLooked(ended.world);
   });
 
@@ -863,16 +874,13 @@ describe("the card that asks to use Aristotle's credits", () => {
 });
 
 describe("a run in flight when the pause card lands", () => {
-  /** The ticket workflow as it was before, when a pause counted as the proof's end. */
-  const withoutPauses = () => {
+  /** The ticket workflow with each of `edits` made to a file of its `lib`, as it was before. */
+  const earlier = (edits: ReadonlyArray<readonly [string, string, string]>) => {
     const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "loop-before-"));
     const here = NodePath.join(import.meta.dirname, "..");
     NodeFS.cpSync(NodePath.join(here, "lib"), NodePath.join(folder, "lib"), { recursive: true });
     NodeFS.copyFileSync(NodePath.join(here, "ticket.ts"), NodePath.join(folder, "ticket.ts"));
-    for (const [file, now, then] of [
-      ["aristotle.ts", 'result.status === "PAUSED"', "false"],
-      ["proving.ts", "yield* aristotle.creditsLeft(ctx.config)", "null"],
-    ] as const) {
+    for (const [file, now, then] of edits) {
       const path = NodePath.join(folder, "lib", file);
       const source = NodeFS.readFileSync(path, "utf8");
       if (!source.includes(now)) throw new Error(`${file} no longer has ${now}`);
@@ -881,8 +889,41 @@ describe("a run in flight when the pause card lands", () => {
     return folder;
   };
 
+  it("shows its dispatcher a proof it already waited on before runs kept any", async () => {
+    const before = earlier([
+      ["proving.ts", "  const at = yield* nowIso;\n", "  if (ctx !== undefined) return;\n$&"],
+    ]);
+    try {
+      let restarted = false;
+      const ended = await runTicket(
+        scenario({
+          // Unread, so nothing after the wait keeps it either.
+          script: [pausing({ ...noCredits(FOR_GOOD), unreadFor: FOR_GOOD })],
+          answer: (name) => (PAUSED.test(name) ? (restarted ? WITHOUT : null) : undefined),
+          restart: {
+            from: NodePath.join(before, "ticket.ts"),
+            when: (_, world) => {
+              restarted ||= (task(world)?.pausedLooks ?? 0) >= 5;
+              return restarted;
+            },
+          },
+        }),
+      );
+      expect(ended.run.status).toBe("completed");
+      expect(pauseCards(ended)).toHaveLength(1);
+      expect(recorded(ended)).toMatchObject({ state: "started", on: { project: "p-1" } });
+      onlyLooked(ended.world);
+    } finally {
+      NodeFS.rmSync(before, { recursive: true, force: true });
+    }
+  });
+
   it("goes on past a pause it already took for the end, without a card", async () => {
-    const before = withoutPauses();
+    // When a pause counted as the proof's end.
+    const before = earlier([
+      ["aristotle.ts", 'result.status === "PAUSED"', "false"],
+      ["proving.ts", "yield* aristotle.creditsLeft(ctx.config)", "null"],
+    ]);
     try {
       const ended = await runTicket(
         scenario({

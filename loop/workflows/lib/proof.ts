@@ -1,6 +1,6 @@
 // What may go to Aristotle and how a proof reads: the files a proof can take, the text that is
 // never sent, the prompt, the PR's comment and the lines the run shows. Pure, for the proof steps.
-import type { Property, Result, Standing, Stands } from "./aristotle.ts";
+import type { Property, Result, Short, Standing, Stands } from "./aristotle.ts";
 import { quoted, spelled } from "./briefs.ts";
 import type {
   ProofChecked,
@@ -399,6 +399,9 @@ export interface View extends Result {
   readonly absent?: number;
 }
 
+/** What a proof's record keeps of its result: its own properties, and why they don't count if so. */
+export const found = ({ earlier: _, absent: __, ...result }: View) => result;
+
 /**
  * Splits a continued project's result by its properties as they stood before the send: one that
  * is new, reads otherwise, or that the run's events say it changed, is this proof's.
@@ -435,16 +438,20 @@ const tally = (properties: ReadonlyArray<Property>) => {
   ]);
 };
 
-/** How far a paused run got, as the owner's card about it says. */
-export const farLine = (result: View) => {
-  const proved = ofOutcome(result, "proved").length;
-  const refuted = ofOutcome(result, "refuted").length;
-  const earlier = result.earlier?.length ?? 0;
-  return `So far: ${proved} proved, ${refuted} refuted and ${result.properties.length - proved - refuted} still open.${
+/** How far a run got, as the owner's cards say it, less the `earlier` properties. */
+const farAs = (when: string, proved: number, refuted: number, open: number, earlier: number) =>
+  `${when}: ${proved} proved, ${refuted} refuted and ${open} still open.${
     earlier === 0
       ? ""
       : ` Not counted: ${count(earlier, "other property", "other properties")} the project held before, which ${earlier === 1 ? "reads" : "read"} as ${earlier === 1 ? "it" : "they"} did.`
   }`;
+
+/** How far a paused run got, as the owner's card about it says. */
+export const farLine = (result: View) => {
+  const proved = ofOutcome(result, "proved").length;
+  const refuted = ofOutcome(result, "refuted").length;
+  const open = result.properties.length - proved - refuted;
+  return farAs("So far", proved, refuted, open, result.earlier?.length ?? 0);
 };
 
 /** How a run that didn't complete ended, in the words of its status. */
@@ -757,9 +764,27 @@ export const proveTask = (offered: Offered, purpose: Purpose = "proof") => {
   return { text, points: [...inFull(properties, POINTS - about.length), ...about] };
 };
 
-/** Whether and how a proof started. A `refused` one surely sent nothing. */
+/** That credits ran out, as a clause: whose, and nothing of what Aristotle called them. */
+export const shortOf = (short: Short) =>
+  short === "member"
+    ? "the loop's Aristotle login used up its monthly credit budget"
+    : "Aristotle had no credits left";
+
+/**
+ * One try to start a proof, or to find it started: `settled` when nothing looks for it after this,
+ * and `again` for a second send, as the first may have started it.
+ */
+export interface Try {
+  readonly settled: boolean;
+  readonly again: boolean;
+}
+
+/**
+ * Whether and how a proof started. A `refused` one surely sent nothing. One that is `absent` may
+ * still show until the try is `settled`.
+ */
 export const startedOutcome =
-  (files: ReadonlyArray<string>, purpose: Purpose = "proof") =>
+  (files: ReadonlyArray<string>, purpose: Purpose, { settled, again }: Try) =>
   (
     started:
       | {
@@ -767,10 +792,19 @@ export const startedOutcome =
           readonly files: { readonly kind: string; readonly why?: string };
         }
       | { readonly state: "changed" }
-      | { readonly state: "refused"; readonly why: string }
-      | { readonly state: "unknown" },
-  ) =>
-    started.state === "changed"
+      | { readonly state: "refused"; readonly why: string; readonly short?: Short | undefined }
+      | {
+          readonly state: "absent";
+          readonly said?: string | undefined;
+          readonly short?: Short | undefined;
+        }
+      | { readonly state: "unknown"; readonly said?: string | undefined },
+  ) => {
+    const never = started.state === "absent" && settled;
+    const first = again ? ["The first send may still have started it, and used credits."] : [];
+    const short =
+      "short" in started && started.short !== undefined ? `: ${shortOf(started.short)}` : "";
+    return started.state === "changed"
       ? "Nothing sent: the Aristotle project changed since it was looked at, so it's looked at again"
       : started.state === "started"
         ? started.files.kind === "older"
@@ -781,13 +815,25 @@ export const startedOutcome =
           : `Aristotle started the ${NOUN[purpose]} of ${filesLine(files)}`
         : started.state === "refused"
           ? {
-              text: "Aristotle didn't start it",
-              points: [started.why, "Nothing was sent this time, so it used no credits."],
+              text: `${again ? "The second send" : "Aristotle"} didn't start it${short}`,
+              points: [started.why, "Nothing was sent this time, so it used no credits.", ...first],
             }
           : {
-              text: "Aristotle doesn't show whether it started",
-              points: ["If it did start, it may have used credits."],
+              text: never
+                ? again
+                  ? `Aristotle has no project of the second send, which didn't start it${short}`
+                  : `Aristotle has no such project, so it didn't start${short}`
+                : started.state === "absent"
+                  ? "Aristotle doesn't show it yet, so it's looked for again"
+                  : "Aristotle doesn't show whether it started",
+              points: [
+                ...(started.said === undefined ? [] : [`The send failed with: ${started.said}`]),
+                ...(never
+                  ? [`Nothing ran${again ? " this time" : ""}, so it used no credits.`, ...first]
+                  : ["If it did start, it may have used credits."]),
+              ],
             };
+  };
 
 /**
  * How far a proof is, from how its project's properties stand, as `since` splits a result. `before`
@@ -848,6 +894,38 @@ const lasting = (ms: number) => {
         .slice(first, first + 2)
         .flatMap(([number, one, many]) => (number === 0 ? [] : [count(number, one, many)]))
         .join(" ");
+};
+
+/**
+ * An ISO time with its day, as "on Jan 1 at 7:40 AM" in the project's `zone`. Without one it is the
+ * server's own, which is then named, as is UTC: the owner's clock may show another time.
+ */
+const dayTime = (iso: string, zone: string | undefined) => {
+  const say = (options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat("en-US", { timeZone: zone, ...options })
+      .format(Date.parse(iso))
+      .replaceAll("\u202f", " ");
+  const named = zone === undefined || /^(Etc\/)?UTC$/i.test(zone);
+  return `on ${say({ month: "short", day: "numeric" })} at ${say({
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+    ...(named ? { timeZoneName: "short" } : {}),
+  })}`;
+};
+
+/**
+ * How far a run under way was when the loop last looked, as the card that asks whether to wait on
+ * says it: undefined where Aristotle gave no numbers.
+ */
+export const farNow = (progress: ProofProgress | undefined, zone: string | undefined) => {
+  if (progress === undefined) return undefined;
+  const { proved, refuted, unresolved, open, earlier, changed, at } = progress;
+  // With its day: the card stays as it was asked, and can be read days later.
+  const when = `O${dayTime(at, zone).slice(1)}`;
+  return proved + refuted + unresolved + open === 0
+    ? `${when}, Aristotle listed no property of this run yet.`
+    : `${farAs(when, proved, refuted, unresolved + open, earlier)}${changed === null ? "" : ` The numbers last changed ${dayTime(changed, zone)}.`}`;
 };
 
 /** The wait's row while it runs: how far the proof was when the run last looked. */

@@ -137,7 +137,7 @@ export const startDemo = Effect.fn("startDemo")(
     ] as const) {
       yield* start("loop-project-setup", { project, choices: {}, demo: { name, kind } }, kind);
     }
-    for (const kind of ["paused", "prove", "spec", "signed", "login", "key"]) {
+    for (const kind of ["late", "paused", "prove", "spec", "signed", "login", "key"]) {
       yield* ask(kind, kind);
     }
     yield* ask("merge", "merge");
@@ -151,7 +151,7 @@ export const startDemo = Effect.fn("startDemo")(
       "advised",
       "The reminder names no plant, so a bed with three kinds gets the same line three times.",
     ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
-    for (const name of ["paused", "prove", "spec", "login", "key", "setup"]) {
+    for (const name of ["late", "paused", "prove", "spec", "login", "key", "setup"]) {
       yield* askedLast(dbPath, name).pipe(
         Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }),
       );

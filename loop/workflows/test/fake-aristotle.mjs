@@ -85,12 +85,14 @@ const taskJson = (task, status) => ({
         ? task.script.result.summary
         : ""
       : (task.script.result?.summary ?? ""),
+  out_of_credits_scope: status === "PAUSED" ? (task.script.result.scope ?? null) : null,
 });
-/** The task's questions with no answer, less those it went on without. */
+/** The task's questions with no answer, less those it went on without or asks only later. */
 const openOf = (task) =>
   (task.script.questions ?? []).filter(
     (question) =>
       !(question.id in task.answers) &&
+      (task.looks ?? 0) >= (task.script.asksAtLook ?? 0) &&
       !(task.script.goesOnAfter !== undefined && task.watches > task.script.goesOnAfter),
   );
 /** Whether it has ended with its questions open, which its next watch or look then finds. */
@@ -257,16 +259,22 @@ if (command === "list") {
   // Newest first, a page at a time, the next page's key on stderr.
   const from = Number(option("--pagination-key") ?? 0);
   const size = state.pageSize ?? Number(option("--limit"));
+  const shows = (state.lookups ?? 0) >= (state.showsAtLookup ?? 0);
+  const created = (project) => project.created ?? "2026-01-01T00:00:00+00:00";
+  const listed = state.projects
+    .filter((project) => shows && (project.archived === true) === args.includes("--archived"))
+    .toSorted((a, b) => Date.parse(created(b)) - Date.parse(created(a)));
   print(
-    state.projects.slice(from, from + size).map((project) => ({
+    listed.slice(from, from + size).map((project) => ({
       project_id: project.id,
       name: project.name,
+      created_at: created(project),
       last_updated: changedLast(project),
       read_only: project.readOnly === true,
       has_files: Object.keys(project.files).length > 0,
     })),
   );
-  if (from + size < state.projects.length) {
+  if (from + size < listed.length) {
     process.stderr.write(`Pagination key for next page: ${from + size}\n`);
   }
   process.exit(0);
@@ -328,10 +336,64 @@ if (
   print({ outcome: "not_processed", error: state.refusesSends });
   process.exit(6);
 }
+if (["submit", "continue"].includes(command) && state.proxiedAfter !== undefined) {
+  process.stderr.write(`Retrying in 1.2 s after ${state.proxiedAfter}\n`);
+  process.stderr.write("Error: request blocked by a proxy (403 Forbidden, via proxy.test)\n");
+  delete state.proxiedAfter;
+  write(state);
+  process.exit(4);
+}
+/** A send that went in, whose reply the CLI then couldn't read, as behind a proxy. */
+const blockedAfter = (sent) => {
+  if (state.blockedAfter !== command) return;
+  delete state.blockedAfter;
+  write(state);
+  process.stderr.write(`${sent}\n`);
+  process.stderr.write("Error: request blocked by a proxy (403 Forbidden, via proxy.test)\n");
+  process.exit(4);
+};
+const wanting = state.outOfCredits;
+if (
+  ["submit", "continue"].includes(command) &&
+  (wanting?.sends ?? 0) > 0 &&
+  ownTasks(state).length >= (state.refusesAfter ?? 0)
+) {
+  // Refused for credits. An account of conversation projects says so on stderr alone.
+  wanting.sends--;
+  write(state);
+  const why =
+    wanting.scope === "member"
+      ? "You reached your monthly credit budget. An organization admin can raise it, or you can try again once the month ends in UTC."
+      : "Your organization needs credits to start a run. An admin of Acme Orchard can buy credits at https://aristotle.test/settings/billing?organization=1.";
+  if (wanting.again !== undefined) {
+    process.stderr.write(`Retrying in 1.2 s after ${wanting.again}\n`);
+  }
+  if (state.conversation === undefined) {
+    print({
+      outcome: "not_processed",
+      error: `${why} No run was started, so it is safe to submit it again.`,
+    });
+  } else {
+    process.stderr.write(`ERROR - ${why}\n`);
+    // Its notice of a newer version comes last.
+    process.stderr.write("A newer version of aristotlelib is out.\n");
+  }
+  process.exit(6);
+}
+if (command === "submit" && (state.dropSubmits ?? 0) > 0) {
+  // It never arrived, which the CLI can't know.
+  state.dropSubmits--;
+  write(state);
+  print({ outcome: "unknown", error: "Aristotle closed the connection.\nIt may have started." });
+  process.exit(7);
+}
 if (command === "submit") {
   const project = {
     id: `p-${state.projects.length + 1}`,
-    name: option("--name"),
+    // A conversation project gets its name only after it is made, unless the CLI is cut off first.
+    name: state.unnamed === true ? "Ring buffer bounds" : option("--name"),
+    created: new Date().toISOString(),
+    ...(state.archivesNew === true ? { archived: true } : {}),
     conversation: state.conversation === "new",
     files: filesOf(option("--project-dir")),
     tasks: [],
@@ -345,6 +407,7 @@ if (command === "submit") {
     process.exit(7);
   }
   write(state);
+  blockedAfter(`Project created: ${project.id}`);
   print({
     project: { project_id: project.id },
     task: taskJson(task, "QUEUED"),
@@ -388,6 +451,7 @@ if (command === "continue") {
     process.exit(7);
   }
   write(state);
+  blockedAfter(`Prompt submitted to project ${project.id}, task ${task.id}`);
   print({
     project_id: project.id,
     task: taskJson(task, "QUEUED"),
@@ -412,8 +476,17 @@ if (command === "tasks") {
 if (command === "show" && args[1] === "--json" && args[2] === "--") {
   // Rate limited, with nothing on stdout.
   if (state.lookupLimited === true) process.exit(6);
-  const project = state.projects.find((each) => each.name === args[3]);
-  if (project === undefined) process.exit(4);
+  if (state.lookupBlocked === true || state.lookups >= (state.blockedAfterLookups ?? Infinity)) {
+    process.stderr.write("Error: request blocked by a proxy (403 Forbidden, via proxy.test)\n");
+    process.exit(4);
+  }
+  state.lookups = (state.lookups ?? 0) + 1;
+  write(state);
+  const project = state.projects.find((each) => each.name === args[3] && each.archived !== true);
+  if (project === undefined || state.lookups < (state.showsAtLookup ?? 0)) {
+    process.stderr.write(`ERROR - No project is named '${args[3]}'.\n`);
+    process.exit(4);
+  }
   print({
     project_id: project.id,
     project: { project_id: project.id },
@@ -432,9 +505,20 @@ if (command === "show" && !args.includes("--non-interactive")) {
   if (state.looks === "limited") process.exit(6);
   const task = taskById(state, option("--task"));
   const project = state.projects.find((each) => each.id === task.project);
+  task.looks = (task.looks ?? 0) + 1;
+  const unread = task.script.lookExits?.[task.looks];
+  if (unread !== undefined) {
+    write(state);
+    process.stderr.write(unread === 5 ? "Not signed in\n" : "The server didn't answer\n");
+    process.exit(unread);
+  }
   const pause = pausedNow(state, task, task.watches);
-  if (endedAsking(task)) end(state, task);
+  if (endedAsking(task) || task.looks >= task.script.endsAtLook) end(state, task);
   write(state);
+  if (task.script.lookTakes !== undefined) {
+    release();
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, task.script.lookTakes);
+  }
   const limit = Number(option("--limit") ?? 0);
   print({
     project_id: project.id,
@@ -501,12 +585,13 @@ if (command === "show") {
   // Once ended, only a conversation project that completed still gives its questions, and then
   // without its properties. Any other end reads as if nothing had been asked.
   const { conversation } = state.projects.find((each) => each.id === task.project);
+  const over = task.ended && task.again !== true;
   const asksOn =
     conversation && ["COMPLETE", "COMPLETE_WITH_ERRORS"].includes(task.script.result?.status);
   const ask = () => {
     print({
       project_id: task.project,
-      task: endsAsking
+      task: over
         ? taskJson(task, task.script.result.status)
         : waits(task)
           ? waitingJson(task)
@@ -515,14 +600,14 @@ if (command === "show") {
         question_id: question.id,
         content: question.content,
         suggestions: question.suggestions ?? [],
-        state: "PENDING",
+        state: over && task.script.closes === true ? "UNANSWERED" : (question.state ?? "PENDING"),
       })),
     });
     process.exit(10);
   };
   // It asks only as the first watch's time runs out.
   const late = task.script.asksLate === true && task.watches === 1;
-  if (open.length > 0 && (!endsAsking || asksOn) && !late) ask();
+  if (open.length > 0 && (!over || asksOn) && !late) ask();
   if (task.watches === task.script.signedOutAt) {
     // The login is gone.
     process.stderr.write("Not signed in\n");
@@ -530,7 +615,7 @@ if (command === "show") {
   }
   const holding =
     late ||
-    ((task.script.hold === true || task.again === true) &&
+    (((task.script.hold === true && !task.ended) || task.again === true) &&
       (task.script.endOnWatch === undefined || task.watches < task.script.endOnWatch));
   if (holding) {
     release();
@@ -582,7 +667,7 @@ if (command === "show") {
   }
 }
 if (command === "questions" && !args.includes("--answer")) {
-  if (state.looks === "limited") process.exit(6);
+  if (["limited", "unasked"].includes(state.looks)) process.exit(6);
   const project = state.projects.find((each) => each.id === args[1]);
   const task =
     option("--task") === undefined ? project.tasks.at(-1) : taskById(state, option("--task"));
@@ -608,7 +693,7 @@ if (command === "questions" && !args.includes("--answer")) {
               ? "IGNORED"
               : task.ended && (!project.conversation || task.script.closes === true)
                 ? "UNANSWERED"
-                : "PENDING",
+                : (question.state ?? "PENDING"),
       })),
     ),
   });
