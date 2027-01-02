@@ -717,6 +717,22 @@ describe("fields that a switch turns on", () => {
     expect(shown(values({ agent: true, digest: true }))).toHaveLength(6);
   });
 
+  it("takes a choice for on at anything but its off", () => {
+    const prove = field("prove", "choice", {
+      default: "off",
+      options: ["off", "night"].map((value) => ({ value, label: value })),
+    });
+    const wait = field("wait", "span", { default: "6 hours", when: ["prove"] });
+    const placed = placedFields({ ...declaration, fields: [prove, wait] }, "garden");
+    const keys = (given: Record<string, string>) => {
+      const all = values({ wait: "6 hours", ...given });
+      return shownFields(placed, all, all, []).first.map((one) => one.field.key);
+    };
+    expect(keys({})).toEqual(["prove"]);
+    expect(keys({ prove: "off" })).toEqual(["prove"]);
+    expect(keys({ prove: "night" })).toEqual(["prove", "wait"]);
+  });
+
   it("still shows an edit not saved yet and a problem", () => {
     const off = values({ agent: true });
     expect(shown(off, values({ agent: true, time: "07:00" }))).toContain("time");

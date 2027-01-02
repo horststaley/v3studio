@@ -1,6 +1,7 @@
 // A dispatcher's daily digest and weekly report: when each is due, the facts V3 Studio writes in
 // it, the message that asks for it, and whether the reply kept every fact. Pure, as `wakes.ts` is.
 import { ENDINGS, going, type Listed, type Mark, quote, type Report } from "./wakes.ts";
+import { isNews } from "./night.ts";
 import type { WardenSettings } from "./warden.ts";
 
 export type Kind = Report["kind"];
@@ -132,6 +133,8 @@ export interface Held {
   readonly runs: ReadonlyArray<Listed>;
   /** Its dispatcher's own cards that are going, and the experiments it proposed. */
   readonly cards: ReadonlyArray<Listed>;
+  /** The runs that read Aristotle's nights, those that ended; none for a project without them. */
+  readonly nights?: ReadonlyArray<Listed>;
   /** The titles of the open tickets a run could take; undefined when they couldn't be read. */
   readonly ready: ReadonlyArray<string> | undefined;
   /** What the warden shows; null when it couldn't be asked. */
@@ -181,19 +184,25 @@ const dated = (at: number, zone: string) => {
   return `${say({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" })} on ${say({ weekday: "long", day: "numeric", month: "long" }).replace(",", "")}`;
 };
 
-/**
- * The facts of a digest or report, as finished lines; undefined when nothing waits for the owner,
- * nothing ended and nothing is being built. Text from tickets and agents is quoted.
- */
-export const factsOf = (held: Held): string | undefined => {
-  const { kind, from, upTo, runs, cards, ready } = held;
-  const waits = (run: Listed) => run.status === "waiting" && run.question !== null;
-  const ended = runs
+/** Those of `runs` that ended within the report's time, the first first. */
+const endedWithin = (runs: ReadonlyArray<Listed>, { from, upTo }: Held) =>
+  runs
     .filter((run) => !going(run) && run.endedAt !== null)
     .map((run) => ({ run, at: Date.parse(run.endedAt ?? "") }))
     .filter(({ at }) => at > from && at <= upTo)
     .toSorted((a, b) => a.at - b.at)
     .map(({ run }) => run);
+
+/**
+ * The facts of a digest or report, as finished lines; undefined when nothing waits for the owner,
+ * nothing ended and nothing is being built. Text from tickets and agents is quoted. A night of
+ * Aristotle's without a fault is a line, but by itself no reason for a digest.
+ */
+export const factsOf = (held: Held): string | undefined => {
+  const { kind, from, runs, cards, ready } = held;
+  const waits = (run: Listed) => run.status === "waiting" && run.question !== null;
+  const ended = endedWithin(runs, held);
+  const nights = endedWithin(held.nights ?? [], held).filter(({ status }) => status !== "skipped");
   const waiting = [
     ...runs
       .filter(waits)
@@ -225,7 +234,8 @@ export const factsOf = (held: Held): string | undefined => {
       (run) =>
         `${quote(run.title)}${run.status === "paused" ? " is paused, because a step failed" : ""} ${linked(run)}`,
     );
-  if ([waiting, ended, building].every((lines) => lines.length === 0)) return undefined;
+  if ([waiting, ended, building, nights.filter(isNews)].every((lines) => lines.length === 0))
+    return undefined;
   return [
     `As of ${dated(held.now, held.zone)}, ${held.zone} time. What ended is since ${dated(from, held.zone)}.`,
     "",
@@ -233,6 +243,16 @@ export const factsOf = (held: Held): string | undefined => {
     ...part("Merged", merged),
     ...part("Ended without a merge", unmerged),
     ...part("Being built", building),
+    ...part(
+      "Aristotle's nights",
+      // The newest first, as the one that makes a digest may follow weeks of nights that don't.
+      nights
+        .toReversed()
+        .map(
+          (run) =>
+            `${quote(run.title)}${run.status === "cancelled" ? " was cancelled before it was read" : ""}${run.detail === null ? "" : `: ${quote(run.detail)}`} ${linked(run)}`,
+        ),
+    ),
     ...part(
       "Next",
       (ready ?? []).map((title) => quote(title)),

@@ -34,6 +34,42 @@ const run = (id: string, status: string, more: Partial<Listed> = {}): Listed => 
 const busy = { now: false, number: 2, ready: [] };
 
 describe("waking a project's dispatcher", () => {
+  it("speaks of one fault of a night as one", () => {
+    const fault = { name: "a", at: null, states: "", why: "", before: [], near: "file" } as const;
+    const says = (all: number, first: number) => {
+      const night = { all, first, unsure: true, faults: [fault] };
+      const event = { id: "n", kind: "night", runId: null, title: "n", detail: null } as const;
+      const events = [{ ...event, status: null, pauses: 0, night }];
+      return wakeText("example", events, { going: 0, number: 1 });
+    };
+    expect(says(1, 1)).toContain("checked it, so it is only a claim, which may be wrong. (1) ");
+    expect(says(11, 11)).toContain(
+      "so each is only a claim, which may be wrong. Here is number 11. (11) ",
+    );
+  });
+
+  it("keeps the longest faults of a night within what the server takes, and tells them all", () => {
+    const long = '"'.repeat(1000);
+    const fault = { name: long, at: long, states: long, why: long, near: "file" as const };
+    const faults = Array.from({ length: 10 }, () => ({ ...fault, before: Array(5).fill(long) }));
+    let state = watch(undefined, [], undefined, 0).state;
+    for (let at = 0; at < 5; at++) {
+      const night = { all: 50, first: at * 10 + 1, unsure: true, faults };
+      const event = { id: `n/${at}`, kind: "night" as const, runId: "n", title: long };
+      state = queueOnce(state, { ...event, detail: null, status: null, pauses: 0, night });
+    }
+    let text = "";
+    for (let n = 1, more = true; more; n++) {
+      const taken = take(state, "d", n);
+      const message = wakeText("example", taken.events, { going: 0, number: 1 });
+      expect(message.length).toBeLessThan(120_000);
+      text += message;
+      more = taken.more;
+      state = sentAt(taken.state, 0, { run: "d", n });
+    }
+    for (let at = 1; at <= 50; at++) expect(text).toContain(` (${at}) "`);
+  });
+
   it("tells the end of a run seen late if messages were left with it", () => {
     const at = Date.parse("2026-12-27T12:00:00.000Z");
     const late = run("late", "cancelled", { endedAt: "2026-12-27T11:00:00.000Z" });

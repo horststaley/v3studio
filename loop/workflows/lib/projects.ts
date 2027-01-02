@@ -101,12 +101,13 @@ const Entry = Schema.Struct({
   checkout: Schema.optional(Schema.String),
   worktrees: Schema.optional(Schema.String),
   /**
-   * Offers to have Aristotle prove part of an approved PR: how long the run waits for a result
-   * before it asks the owner, how long one watch lasts, and the Aristotle project that proofs of a
-   * code folder's files go on in, for the folders that name one. Without it, nothing is proved.
+   * Has Aristotle prove part of an approved PR: how long the run waits for it before it asks the
+   * owner, how long one watch lasts, and the Aristotle project for a code folder's files. With `each`
+   * night, GitHub checks the base, and a PR gets only the proof its ticket asks for. Unset, nothing.
    */
   prove: Schema.optional(
     Schema.Struct({
+      each: Schema.optional(Schema.Literal("night")),
       wait: Span,
       watch: Schema.optional(Span),
       folders: Schema.optional(Schema.Array(FolderProject)),
@@ -308,6 +309,12 @@ const MERGE_METHODS = [
   { value: "merge", label: "Merge commit" },
   { value: "rebase", label: "Rebase and merge" },
 ];
+/** When Aristotle checks a project's code. */
+const PROVES = [
+  { value: "off", label: "Off" },
+  { value: "night", label: "Each night" },
+  { value: "pull", label: "On each pull request" },
+];
 const REVIEW_ORDERS = [
   { value: "turns", label: "One after another" },
   { value: "together", label: "All at once" },
@@ -357,6 +364,14 @@ const slotsIn = (value: unknown): ReadonlyArray<FileSlot> | undefined =>
     ? (value as ReadonlyArray<FileSlot>)
     : undefined;
 
+/** Proving as it was saved while it was a switch: on, it proved on each pull request. */
+const adoptProving = (entry: WorkflowSettingsValues["entries"][string]) => {
+  const { prove } = entry.values;
+  return typeof prove === "boolean"
+    ? { ...entry, values: { ...entry.values, prove: prove ? "pull" : "off" } }
+    : entry;
+};
+
 /**
  * Reviewers saved while `projects.json` said which there are, as the app holds them now: the
  * file's, each on the model the app had given it, and looking at pictures where the file said so.
@@ -368,7 +383,8 @@ const adopt = (
 ): WorkflowSettingsValues => ({
   ...values,
   entries: Object.fromEntries(
-    Object.entries(values.entries).map(([name, entry]) => {
+    Object.entries(values.entries).map(([name, saved]) => {
+      const entry = adoptProving(saved);
       const own = slotsIn(entry.values["reviewers"]);
       if (own?.every((slot) => typeof slot.images === "boolean")) return [name, entry];
       const file =
@@ -410,7 +426,7 @@ interface Fields {
   readonly brief_dispatch: string;
   readonly brief_builder: string;
   readonly brief_reviewer: string;
-  readonly prove: boolean;
+  readonly prove: "off" | "night" | "pull";
   readonly prove_wait: string;
   readonly prove_watch?: string;
   readonly prove_folders?: ReadonlyArray<typeof FolderProject.Type>;
@@ -498,7 +514,12 @@ const fieldsOf = (entry: FileEntry): Record<string, unknown> => {
     brief_dispatch: brief(entry.briefs, "dispatch"),
     brief_builder: brief(entry.briefs, "builder"),
     brief_reviewer: brief(entry.briefs, "reviewer"),
-    prove: entry.prove === undefined ? undefined : true,
+    prove:
+      entry.prove === undefined
+        ? undefined
+        : inside(entry.prove, "each") === "night"
+          ? "night"
+          : "pull",
     prove_wait: inside(entry.prove, "wait"),
     prove_watch: inside(entry.prove, "watch"),
     prove_folders: inside(entry.prove, "folders"),
@@ -561,7 +582,7 @@ const problems = (
           message: `Reviewers ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)} are ${others.length === 1 ? "both" : "all"} on ${nameOf(first.model)}. Each reviewer needs a model of its own.`,
         });
       }
-      if (fields.prove && machine !== undefined && machine.aristotle === undefined) {
+      if (fields.prove !== "off" && machine !== undefined && machine.aristotle === undefined) {
         found.push({
           field: "prove",
           message:
@@ -1011,10 +1032,11 @@ export const LOOP = {
       ...MERGING,
     },
     prove: {
-      kind: "switch",
+      kind: "choice",
       title: "Prove with Aristotle",
-      help: "Offers to have Aristotle, a proof service, prove part of an approved change in C, C++, Rust or Verilog. It asks you each time. Aristotle has to be set up on the server first.",
-      default: false,
+      help: "Aristotle is a proof service for code in C, C++, Rust and Verilog. Each night: GitHub has it review what changed on the branch, and the project dispatcher proposes a ticket for a new fault. No change waits for it. On each pull request: it offers to prove part of an approved change, and asks you each time. Aristotle has to be set up on the server first, and for each night in the repository too.",
+      options: PROVES,
+      default: "off",
       ...PROOFS,
     },
     prove_wait: {
@@ -1214,6 +1236,22 @@ export const projectsOn = (loop: Loop) =>
     ),
   );
 
+/**
+ * The projects turned on that Aristotle checks each night, each with its V3 Studio project and the
+ * branch it is checked on. None where the server has no Aristotle to read a night with.
+ */
+export const nightly = (loop: Loop) =>
+  Object.fromEntries(
+    Object.entries(loadMachine()?.aristotle === undefined ? {} : loop.now().entries).flatMap(
+      ([name, entry]) => {
+        const fields = entry.values as unknown as Fields;
+        return entry.on && fields.prove === "night"
+          ? [[name, { project: fields.project, repo: fields.repo, base: fields.base }]]
+          : [];
+      },
+    ),
+  );
+
 /** What a run calls its reviewer at `at`, in its review steps' names: "reviewer-1". */
 const runName = (at: number) => `reviewer-${at + 1}`;
 
@@ -1233,19 +1271,23 @@ export const readProject = (loop: Loop, name: string) =>
       if (entry === undefined) throw new Error(`${from} has no project ${name}`);
       // Proving is turned on in the app; where Aristotle is stays in the file.
       const { aristotle } = machine;
-      if (fields.prove && aristotle === undefined) {
+      if (fields.prove !== "off" && aristotle === undefined) {
         throw new Error(
           `${name} proves, but ${from} names no aristotle (its CLI and login folder)`,
         );
       }
-      const prove = fields.prove
-        ? {
-            wait: fields.prove_wait,
-            ...(fields.prove_watch === undefined ? {} : { watch: fields.prove_watch }),
-            // Left out where there are none, so a run's settings read as they did.
-            ...((fields.prove_folders ?? []).length === 0 ? {} : { folders: fields.prove_folders }),
-          }
-        : undefined;
+      const prove =
+        fields.prove !== "off"
+          ? {
+              ...(fields.prove === "night" ? { each: "night" as const } : {}),
+              wait: fields.prove_wait,
+              ...(fields.prove_watch === undefined ? {} : { watch: fields.prove_watch }),
+              // Left out where there are none, so a run's settings read as they did.
+              ...((fields.prove_folders ?? []).length === 0
+                ? {}
+                : { folders: fields.prove_folders }),
+            }
+          : undefined;
       const zone = zoneOf(fields);
       // The settings fill in the server's own where none is picked.
       const zoned = zone === SERVER_ZONE || !isZone(zone) ? {} : { zone };

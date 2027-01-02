@@ -9,7 +9,7 @@ import { verdictOutcome } from "./words.ts";
 const { store, signal } = T3;
 
 /** Queues `event` once for the dispatcher of project entry `name`: whether it did, and still waits. */
-const queue = Effect.fn("tellDispatcher.queue")(function* (
+export const queue = Effect.fn("tellDispatcher.queue")(function* (
   name: string,
   projectId: string,
   event: WakeEvent,
@@ -29,6 +29,12 @@ const queue = Effect.fn("tellDispatcher.queue")(function* (
   return { queued, waits };
 });
 
+/** Wakes the dispatcher with what is queued for it: once for the event `id`, however often it is called. */
+export const wake = (name: string, projectId: string, id: string) =>
+  signal({ workflow: "loop-dispatcher", channel: `events/${name}` }, null, {
+    id: `${name}/${projectId}/${id}`,
+  });
+
 /** Queues `event` once and wakes the dispatcher with it now; whether it queued it. */
 export const tell = Effect.fn("tellDispatcher.tell")(function* (
   name: string,
@@ -36,13 +42,8 @@ export const tell = Effect.fn("tellDispatcher.tell")(function* (
   event: WakeEvent,
 ) {
   const { queued, waits } = yield* queue(name, projectId, event);
-  // Also for one queued before that still waits: the run can have died before its signal. Its id
-  // wakes the dispatcher once.
-  if (waits) {
-    yield* signal({ workflow: "loop-dispatcher", channel: `events/${name}` }, null, {
-      id: `${name}/${projectId}/${event.id}`,
-    });
-  }
+  // Also for one queued before that still waits: the run can have died before its signal.
+  if (waits) yield* wake(name, projectId, event.id);
   return queued;
 });
 

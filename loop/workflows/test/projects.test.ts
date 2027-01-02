@@ -484,7 +484,7 @@ describe("readProject", () => {
     () =>
       Effect.gen(function* () {
         settingsWith({});
-        expect(declared().now().entries["example"]?.values["prove"]).toBe(false);
+        expect(declared().now().entries["example"]?.values["prove"]).toBe("off");
         const plain = yield* readProject(declared(), "example");
         expect(plain.prove).toBeUndefined();
         expect(plain.aristotle).toBeUndefined();
@@ -494,6 +494,9 @@ describe("readProject", () => {
         const proving = yield* readProject(declared(), "example");
         expect(proving.prove).toEqual({ wait: "6 hours", watch: "20 minutes" });
         expect(proving.aristotle).toEqual(aristotle);
+        settingsWith({ prove: { wait: "6 hours", each: "night" } }, {}, { aristotle });
+        const nights = yield* readProject(declared(), "example");
+        expect(nights.prove).toEqual({ each: "night", wait: "6 hours" });
       }),
   );
   it.effect("keeps a time zone other than the server's own, for a project that proves", () =>
@@ -556,7 +559,7 @@ describe("proving in the app", () => {
         return { prove, prove_wait, prove_watch, prove_folders };
       };
       const kept = {
-        prove: true,
+        prove: "pull",
         prove_wait: "6 hours",
         prove_watch: "20 minutes",
         prove_folders: folders,
@@ -586,15 +589,33 @@ describe("proving in the app", () => {
       const saved = yield* now;
       expect(proving(saved)).toEqual(kept);
       // Turned off, then that undone: it comes back as it was.
-      yield* change(saved, { prove: false });
+      yield* change(saved, { prove: "off" });
       const off = yield* now;
-      expect(example(off).values["prove"]).toBe(false);
+      expect(example(off).values["prove"]).toBe("off");
       yield* service.undo({ name: "loop", baseVersion: off.version, version: off.version }, owner);
       const back = yield* now;
       expect(proving(back)).toEqual(kept);
       expect(example(back).values["rounds"]).toBe(5);
       const project = yield* readProject(declare("loop", LOOP, registry.source).handle, "example");
       expect(project.prove).toEqual({ wait: "6 hours", watch: "20 minutes", folders });
+    }),
+  );
+
+  it.effect.each([
+    [true, "pull"],
+    [false, "off"],
+  ] as const)("settings saved with proving as a switch, %s, read as %s", ([was, now]) =>
+    Effect.gen(function* () {
+      settingsWith({ prove: { wait: "6 hours" } }, {}, { aristotle });
+      const { version: _, ...values } = declared().now();
+      const entry = values.entries["example"]!;
+      const example = { ...entry, values: { ...entry.values, prove: was } };
+      const stored = { version: 1, values: { ...values, entries: { example } } };
+      const loop = declare("loop", LOOP, { get: () => stored }).handle;
+      expect(loop.now().entries["example"]?.values["prove"]).toBe(now);
+      expect((yield* readProject(loop, "example")).prove).toEqual(
+        was ? { wait: "6 hours" } : undefined,
+      );
     }),
   );
 

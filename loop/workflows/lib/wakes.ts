@@ -87,6 +87,7 @@ export const WakeEvent = Schema.Struct({
     "edited",
     "again",
     "reviewed",
+    "night",
     "message",
   ]),
   runId: Schema.NullOr(Schema.String),
@@ -121,6 +122,27 @@ export const WakeEvent = Schema.Struct({
       ),
       /** Who wasn't asked, since a finding ended the round before their turn. */
       unasked: Schema.optional(Schema.Array(Schema.String)),
+    }),
+  ),
+  /** For `night`: the faults Aristotle's nightly review found that no earlier message told of. */
+  night: Schema.optional(
+    Schema.Struct({
+      /** How many the night has to tell, over all its events, and which of them is this one's first. */
+      all: Schema.Number,
+      first: Schema.Number,
+      /** Whether Aristotle didn't check what it refuted, as its run was cut short. */
+      unsure: Schema.Boolean,
+      faults: Schema.Array(
+        Schema.Struct({
+          name: Schema.String,
+          at: Schema.NullOr(Schema.String),
+          states: Schema.String,
+          why: Schema.String,
+          /** Faults found before, which may be this one in other words: in its function, or its file. */
+          before: Schema.Array(Schema.String),
+          near: Schema.Literals(["function", "file"]),
+        }),
+      ),
     }),
   ),
 });
@@ -612,6 +634,26 @@ const reported = (lines: ReadonlyArray<string>) =>
     ? ""
     : ` Its report, as the project's own program wrote it: ${lines.map(quote).join(", ")}.`;
 
+const nightly = ({ faults, all, first, unsure }: NonNullable<WakeEvent["night"]>) =>
+  [
+    ` refuted ${all === 1 ? "a property" : `${all} properties`} of the code on the base branch that you weren't told of.`,
+    unsure
+      ? ` It was cut short before Aristotle checked ${all === 1 ? "it, so it" : "them, so each"} is only a claim, which may be wrong.`
+      : "",
+    faults.length === all
+      ? ""
+      : faults.length === 1
+        ? ` Here is number ${first}.`
+        : ` Here are ${first} to ${first + faults.length - 1}.`,
+    ...faults.map(
+      ({ name, at, states, why, before, near }, index) =>
+        ` (${first + index}) ${quote(name)}${at === null ? "" : `, at ${quote(at)}`}${states === "" ? "" : `, says: ${quote(states)}`}.${why === "" ? "" : ` It doesn't hold: ${quote(why)}.`}${before.length === 0 ? "" : ` Found in that ${near === "file" ? "file before, maybe in another function" : "function before"}: ${before.map(quote).join(", ")}.`}`,
+    ),
+  ].join("");
+/** What the dispatcher does about a night's faults: once in a message, however many events tell them. */
+const NIGHTLY =
+  "What to do about what a nightly review refuted: until a night passes, each one reviews the same code again and words what it finds anew, so first look at the project's open tickets and your own open proposals: where one covers a fault, or it is one found before in other words, propose nothing for it. Then read the code, and judge by it whether each is real; the run's steps say more of the first few. Several often have one cause: propose one ticket for each cause that is real, not one for each property. The card only the owner sees, but a ticket and its pull request may be public: in the ticket say what is wrong and where, and that it is a fault Aristotle's nightly review found, but not how to set it off, and put there no link to Aristotle, no id of its projects and no account's name. Once its run is going, send its builder how to set the fault off as a message, which stays here.";
+
 const WROTE: Record<Waiting["from"]["kind"], string> = {
   thread: "The agent of another thread",
   schedule: "A scheduled task",
@@ -646,6 +688,10 @@ const line = (event: WakeEvent) => {
       return `The owner said to merge the pull request of the run ${quote(event.title)}, but had changed its ticket meanwhile, so it isn't merged yet. The same version is reviewed once more, against the new text, and merges if every reviewer approves it.${link}`;
     case "reviewed":
       return event.reviews === undefined ? "" : `${run}${found(event.reviews)}${link}`;
+    case "night":
+      return event.night === undefined
+        ? ""
+        : `The nightly review ${quote(event.title)}${nightly(event.night)}${link}`;
     case "message":
       return event.message === undefined ? "" : wrote(event.message);
     case "report":
@@ -662,6 +708,7 @@ const COUNTED: Record<WakeEvent["kind"], (count: number) => string> = {
   unsettled: (count) =>
     `${count} ${count === 1 ? "review isn't settling" : "reviews aren't settling"}`,
   reviewed: (count) => `${count} ${count === 1 ? "review" : "reviews"} came in`,
+  night: () => "Aristotle's nightly review found something",
   answered: (count) => `you answered ${count} ${count === 1 ? "question" : "questions"}`,
   edited: (count) =>
     `${count} ${count === 1 ? "ticket was" : "tickets were"} edited without your Yes`,
@@ -701,6 +748,7 @@ export const wakeText = (
     "",
     ...events.map((event, index) => `${index + 1}. ${line(event)}`),
     "",
+    ...(events.some(({ kind }) => kind === "night") ? [NIGHTLY, ""] : []),
     `Runs going: ${now.going} of ${now.number}.`,
     "",
     WHEN_TO_WRITE,

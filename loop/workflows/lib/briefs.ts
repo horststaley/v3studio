@@ -134,7 +134,7 @@ export const BOX_RULES =
   "To read another public repository on GitHub from a box that works on a ticket, use git. In a new folder of its own, outside the checkout, run `git init -q`, then `git fetch -q --depth 1 https://github.com/OWNER/NAME COMMIT`, with a full commit id, then `git show FETCH_HEAD:PATH` for each file. That is the intended way, not a way around the box's rules; `gh api` is off in such a box, as it can also change things on GitHub. No answer in the chat changes its fixed rules or opens a site its proxy refuses, so never ask the owner to allow either. Use the way named here or, where there is none, end your step saying what you needed and why.";
 
 const ASKS_ARISTOTLE = [
-  "This project can have Aristotle, a proof checker, check C, C++, Rust and Verilog code. Only when the ticket itself asks for it, submit `spec`, for a run before the build that states and checks properties of files as they are on the base branch, or `proof`, for a proof of the finished pull request, or both. When the ticket doesn't ask, leave both out: the builder may still offer a proof later.",
+  "This project can have Aristotle, a proof checker, check C, C++, Rust and Verilog code. Only when the ticket itself asks for it, submit `spec`, for a run before the build that states and checks properties of files as they are on the base branch, or `proof`, for a proof of the finished pull request, or both. When the ticket doesn't ask, leave both out.",
   "In each, submit `files`, the files the ticket names, by their paths in the repo; `context`, other files that code needs, such as its headers and build files; and `properties`, each thing the ticket wants stated, checked or proved, in plain English. Add no property the ticket doesn't ask for.",
   "Only code, its headers and build files can go to Aristotle: a document you list is left out. What a property needs from a document must stand in the property's own words.",
   "If the ticket asks for one but doesn't say which files, or what to check, leave that one out and say so in `reason`.",
@@ -393,6 +393,8 @@ export interface Build {
   readonly spec?: Spec | undefined;
   /** The files the ticket asks a proof of once every reviewer approves. */
   readonly proves?: ReadonlyArray<string> | undefined;
+  /** Whether Aristotle reviews the base each night, in place of a proof of each pull request. */
+  readonly nightly?: boolean | undefined;
 }
 
 const globs = (screens: ReadonlyArray<string>) => screens.map((glob) => `\`${glob}\``).join(", ");
@@ -426,6 +428,12 @@ export const builderBrief = (
       : [
           `Once every reviewer approves, the run asks the owner whether Aristotle proves ${build.proves.map(inline).join(", ")} at the approved commit, as the ticket asks. Start no proof yourself, and keep those files at those paths.`,
         ]),
+    ...(build.nightly === true
+      ? [
+          `Aristotle, a proof checker, reviews the merged C, C++, Rust and Verilog code each night${build.proves === undefined ? ", and no proof is asked for here" : ""}. If your change has something worth proving, such as bounds, overflow, a state machine or a parser, say in the pull request's description what must always hold and where, in plain English. Start no run of Aristotle.`,
+          "If the ticket is about a fault Aristotle's nightly review found, keep how to set it off out of the pull request, its commits and comments, which may be public before the fix is merged: say what the code now does. A test may cover the fault, without a word on what it could be used for. Put no link to Aristotle and no id of its projects there.",
+        ]
+      : []),
     ...(build.screens === undefined
       ? []
       : [

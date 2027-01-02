@@ -1,0 +1,28 @@
+[
+  {
+    "name": "prove-when",
+    "press": ["control:Workflows", "control:Workflow settings", "control:More settings"],
+    "shows": "control:Prove with Aristotle, On each pull request"
+  },
+  {
+    "name": "prove-choices",
+    "press": [
+      "control:Workflows",
+      "control:Workflow settings",
+      "control:More settings",
+      "control:Prove with Aristotle, On each pull request"
+    ],
+    "shows": "control:Each night"
+  },
+  {
+    "name": "prove-each-night",
+    "press": [
+      "control:Workflows",
+      "control:Workflow settings",
+      "control:More settings",
+      "control:Prove with Aristotle, On each pull request",
+      "control:Each night"
+    ],
+    "shows": "control:Prove with Aristotle, Each night"
+  }
+]
