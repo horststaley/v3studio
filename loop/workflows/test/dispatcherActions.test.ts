@@ -577,7 +577,7 @@ describe("a project's dispatcher proposing and starting", () => {
     ]);
     expect(cards[0]).toMatchObject({
       title: "Let example's dispatcher connect to git.example.com over SSH?",
-      choices: [{ value: "Allow this site" }, { value: "No" }],
+      choices: ["Allow this site", "No"],
       data: {
         body: expect.stringMatching(
           /^It can send and publish there with a key the site accepts\.\n\nIt says why: /,
