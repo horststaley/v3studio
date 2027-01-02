@@ -69,6 +69,8 @@ export const Verdict = Schema.Struct({
   verdict: Schema.Literals(["approve", "changes"]),
   head: CommitId,
   findings: Schema.Array(Finding),
+  /** What it saw in the pictures of a check, when there were any. */
+  saw: Schema.optional(Schema.String),
 });
 export type Verdict = typeof Verdict.Type;
 
@@ -178,6 +180,20 @@ export const PicturesCheck = Schema.Struct({
   points: Schema.Array(Schema.String),
 });
 export type PicturesCheck = typeof PicturesCheck.Type;
+
+/** What a project's check that takes pictures (`pictures.check`) has of a head. */
+export const CheckPictures = Schema.Struct({
+  /** Its page on GitHub; null when it has none of this head, or it couldn't be read: `why`. */
+  url: Schema.NullOr(Schema.String),
+  why: Schema.NullOr(Schema.String),
+  /** Set when what it has couldn't be read. */
+  unread: Schema.optional(Schema.Literal(true)),
+  /** How many of its pictures differ from the base's, and how many of those the run keeps. */
+  differ: Schema.Number,
+  kept: Schema.Number,
+});
+export type CheckPictures = typeof CheckPictures.Type;
+
 /** The builder's answer to whether an approved PR has a part worth proving. */
 export const Offer = Schema.Struct({
   worth: Schema.Boolean,

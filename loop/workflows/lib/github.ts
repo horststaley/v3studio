@@ -180,7 +180,7 @@ export const appOn = async (config: GitHubConfig, repo: string) => {
 };
 
 /** Runs `use` with a client for `repo` holding a fresh token, as one effect a step can run. */
-const withRepo = <A>(
+export const withRepo = <A>(
   config: GitHubConfig,
   repo: string,
   use: (
@@ -205,7 +205,8 @@ const withRepo = <A>(
     catch: (error) => (error instanceof Error ? error : new Error(String(error))),
   });
 
-const ok = async (
+/** What GitHub answers at `path`; any other answer than 200 fails. */
+export const ok = async (
   call: (method: string, path: string) => Promise<{ status: number; json: unknown }>,
   path: string,
 ) => {
@@ -291,6 +292,8 @@ export const ciOn = Effect.fn("ciOn")(function* (
   config: GitHubConfig,
   repo: string,
   number: number,
+  /** A check that answers every PR, so one that has no status yet is waited for. */
+  always?: string,
 ) {
   const read = yield* withRepo(config, repo, async (call): Promise<CiRead> => {
     const json = await readPullWith(call, number);
@@ -298,11 +301,7 @@ export const ciOn = Effect.fn("ciOn")(function* (
     if (pull.state !== "open") {
       return { ci: { head: pull.head, state: "closed", failing: [] }, failed: [] };
     }
-    const at = await ciAt(
-      call,
-      pull.head,
-      json.labels?.map((label) => label.name),
-    );
+    const at = await ciAt(call, pull.head, json.labels?.map((label) => label.name) ?? [], always);
     return at.ci.state === "pending" && json.mergeable_state === "dirty"
       ? { ...at, ci: { ...at.ci, state: "conflict" } }
       : at;
@@ -320,6 +319,7 @@ const ciAt = async (
   call: (method: string, path: string) => Promise<{ status: number; json: unknown }>,
   head: string,
   labels?: ReadonlyArray<string>,
+  always?: string,
 ): Promise<CiRead> => {
   const runs = (await ok(call, `/commits/${head}/check-runs?filter=latest&per_page=100`)) as {
     readonly total_count: number;
@@ -339,7 +339,7 @@ const ciAt = async (
     };
   }
   return {
-    ci: ciOf(head, runs.check_runs, combined.statuses, labels),
+    ci: ciOf(head, runs.check_runs, combined.statuses, labels, always),
     failed: failedJobs(runs.check_runs, combined.statuses),
   };
 };

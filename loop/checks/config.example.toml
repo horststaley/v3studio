@@ -26,3 +26,22 @@ lock = "~/.local/share/corncob-simulators/lock"
 [check.later]
 3 = "GitHub has no app built from this very commit (yet)"
 4 = "too little memory, disk or processors are free"
+
+# This repository's own: the iPhone app's pages on simulated phones, which GitHub asks of every pull request.
+# docs/operations/09_iphone-pictures.md tells how the phones are made.
+[[check]]
+name = "iPhone check"
+repo = "horststaley/v3studio"
+branch = "main"
+# Says of every pull request, without a label, whether it can change the apps.
+skip = ["scripts/iphone-pictures/pictures.sh", "skip", "{commit}"]
+command = ["scripts/iphone-pictures/pictures.sh", "run", "{commit}", "--out", "{out}"]
+minutes = 240
+wait_hours = 6
+finished = "status.txt"
+lock = "~/.local/share/iphone-pictures/lock"
+
+[check.later]
+3 = "GitHub has no simulator build of the app's native parts (yet)"
+4 = "too little memory is free, or its processors are busy"
+5 = "another run is going there"

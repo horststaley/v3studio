@@ -15,10 +15,14 @@ Put the label `loop-check:NAME` on the pull request, `NAME` being the check's na
 gh api repos/OWNER/REPO/issues/NUMBER/labels -f 'labels[]=loop-check:x86Sim'
 ```
 
-A box's builder can do that with its own token. The status has the check's name, and says:
+A box's builder can do that with its own token. A check with a `skip` command answers every pull request,
+also without the label: one that it has nothing to do for passes within minutes, and any other is told to
+add the label. The status has the check's name, and says:
 
 | Status  | Its words                           | What it means                                                                           |
 | ------- | ----------------------------------- | --------------------------------------------------------------------------------------- |
+| pending | Add the label loop-check:NAME: …    | The commit needs a run, and no one has asked for it. Only from a check with `skip`      |
+| success | Nothing to run: …                   | No file of it changes what the check looks at. Only from a check with `skip`            |
 | pending | Waiting for the test machine: …     | Another run is going, GitHub has no app of the commit, or the machine has no room       |
 | pending | Running on the test machine since … |                                                                                         |
 | success | Passed in 31 min                    | The command ended with 0 and left the file that says it came to its end                 |
@@ -29,6 +33,11 @@ A box's builder can do that with its own token. The status has the check's name,
 - Only the newest commit counts. A newer one takes the place of one that waits, and stops a run of an older one.
 - To have a commit checked again, push an empty commit on top. Taking the label off and putting it on again runs the
   check again too, but until the service has seen that, the old result still counts, and a ticket may go on with it.
+- A result stays once its label is taken off.
+- **A run started by hand counts.** If a commit has a status by the check's name that has no link, someone's
+  own run posted it, such as `pictures.sh gate`. The service then leaves that commit alone, whatever the
+  status says; its own statuses all have a link, to the pull request where there is no page. If a run by
+  hand broke off and left its status pending, run it again or push.
 - Bring the branch level with the main branch before you ask. GitHub builds a pull request merged with the main branch, and
   `x86sim.sh` takes only an app built from the very commit, so once the main branch has moved on, waiting doesn't help.
 - Only the repository's own branches. The label does nothing on a pull request from a fork, which is looked at again
@@ -42,6 +51,10 @@ the repository, which no branch has. The link ends with its id, so in a box, who
 git fetch origin COMMIT && git show --stat COMMIT && git show COMMIT:files/results.txt
 gh api -H 'Accept: application/vnd.github.raw' 'repos/OWNER/REPO/contents/files/home-screen.png?ref=COMMIT' > home.png
 ```
+
+A page can be large: the iPhone check's is up to about 150 MB, with 100 to 200 pictures. A box fetches the
+files it needs with the second command, not the whole commit. What would make a page larger than 300 MB is left out,
+and counted in `result.txt`.
 
 The commit is kept by the ref `refs/loop-checks/NAME/NUMBER`, one for each check and pull request, with the name in small
 letters and a `-` for anything but letters and digits. The next run takes its place, and it is deleted at the first run
@@ -62,6 +75,9 @@ owner's.
 - **The branch a check names,** such as Corncob's `master`. The command is taken from a clone of it that is brought up to
   date before each run, never from the pull request. What keeps the pull request's code away from the machine is that
   command: `x86sim.sh` runs it in a container without a network. Give the service no command that doesn't.
+
+The `skip` command comes from the same clone. It only reads which files the commit changes, and runs outside a
+container, so it must run nothing of the pull request's.
 
 Not trusted: the pull request. Of it, only its number and its commit's 40 digits are used, once each has the right
 shape, and only the commit goes into the command. Its title, branch and other labels go nowhere.
@@ -96,7 +112,12 @@ Tell the project's builder in its brief when to ask, for example:
 > to have it tried again.
 
 To have a merge need the check always, name it in the repository's rules or in the warden's `required_checks`. Then every
-pull request has to carry the label.
+pull request has to carry the label, unless the check has a `skip` command.
+
+**A check that takes pictures.** Name it in the project's `pictures.check` (`loop/workflows/README.md`), as the iPhone
+check is. The run then waits for its answer on every pull request, and sends the builder back if the label is missing.
+It brings the pictures that the page's `files/differs.txt` names, from `files/differs/`, to the reviewers and the merge
+card, and its briefs tell the builder about the label. A walk of some hours needs 180 looks or more.
 
 ## Settings
 
@@ -109,12 +130,15 @@ pull request has to carry the label.
 | `repo`       | The repository, as `OWNER/NAME`                                                                                        |
 | `branch`     | The branch the command is taken from                                                                                   |
 | `command`    | The program and its words. `{commit}` becomes the commit, `{out}` an empty folder for its files                        |
+| `skip`       | A command that says of every pull request's commit, `{commit}`, whether it needs a run: 0 for no, 3 for yes. Optional  |
 | `minutes`    | The time limit. Then it is told to stop, with 2 minutes to clean up                                                    |
 | `later`      | The exit statuses that mean "not now", each with its reason. It is tried again every 5 minutes                         |
 | `wait_hours` | How long that goes on, from the first try, before it couldn't run                                                      |
 | `finished`   | A file that a run leaves in `{out}` only when it came to its end. When it's missing, the check couldn't run. Optional  |
 | `private`    | The files in `{out}` that never leave the machine, as patterns in which `*` stands for anything, folders too. Optional |
 | `lock`       | The file the tool locks while it runs, so that a run started by hand or by loopd isn't taken for a slow one. Optional  |
+
+A `skip` command that ends any other way is tried again at the next look. Until then the commit has no status.
 
 The checks run one at a time, those of all repositories together, the longest waiting first. Whether the machine has room
 is the command's to say, by an exit status in `later`, as `x86sim.sh` does with 4. A second check, such as one for frame
@@ -156,6 +180,10 @@ folder it would send. It keeps that folder in `~/.local/state/loop-checks`, for 
 
 A restart of the service or of the machine stops a run and makes it again. A run that is cut short three times without the
 service being stopped properly couldn't run.
+
+**Updating it.** Install `loop_checks.py` again as above, and `systemctl --user restart loop-checks`. Statuses that a
+version from before `skip` posted have no link where there was no page, and would be taken for a run by hand: update
+while no check waits.
 
 To remove it: `systemctl --user disable --now loop-checks`, and delete the files above and `~/.local/state/loop-checks`.
 

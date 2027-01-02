@@ -97,8 +97,14 @@ export interface CommitStatus {
   readonly target_url?: string | null;
 }
 
-/** A PR's label that asks one of the owner's machines for the check it names: see `loop/checks`. */
-const ASKS_CHECK = /^loop-check:([A-Za-z0-9][A-Za-z0-9 ._-]{0,37})$/;
+/** The name of a check on one of the owner's machines: see `loop/checks`. */
+export const CHECK_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,37}$/;
+/** What a PR's label that asks for such a check starts with, before its name. */
+export const ASKS_CHECK = "loop-check:";
+
+/** Whether a check waits for the PR's label, which no one but the builder puts on. */
+const wantsLabel = ({ context, state, description }: CommitStatus) =>
+  state === "pending" && description?.startsWith(`Add the label ${ASKS_CHECK}${context}`) === true;
 
 // Any other conclusion, `stale` or one GitHub adds later among them, is a failure.
 const PASSED = new Set(["success", "neutral", "skipped"]);
@@ -120,30 +126,45 @@ export const failedJobs = (
 ];
 
 /**
- * Where CI stands from a head's check runs and the latest status of each context. Anything still
- * running is pending, so the failures sent back are all of them. `loop/gate` is the warden's, not
- * CI's. A head with nothing listed yet is pending: checks take a moment to appear after a push.
- * So is a check that one of the PR's `labels` asks for, until its machine has posted something.
+ * Where CI stands from a head's check runs and the latest status of each context. Pending while
+ * anything runs, so all its failures go back at once, and before anything is listed. `loop/gate`
+ * isn't CI's. A check that `labels` ask for, or `always` answers every PR, is waited for.
  */
 export const ciOf = (
   head: string,
   runs: ReadonlyArray<CheckRun>,
   statuses: ReadonlyArray<CommitStatus>,
-  labels: ReadonlyArray<string> = [],
+  /** Undefined when they weren't read. */
+  labels?: ReadonlyArray<string>,
+  always?: string,
 ): Ci => {
   const counted = statuses.filter((status) => status.context !== GATE_CONTEXT);
+  const asked = (labels ?? [])
+    .filter((label) => label.startsWith(ASKS_CHECK))
+    .map((label) => label.slice(ASKS_CHECK.length))
+    .filter((name) => CHECK_NAME.test(name));
+  const unlabelled = counted.filter(
+    (status) => labels !== undefined && wantsLabel(status) && !asked.includes(status.context),
+  );
+  const untaken = (name: string) => `${name}: Asked for, and not taken up yet`;
+  const said = ({ context, description }: CommitStatus) =>
+    description ? `${context}: ${description}` : context;
+  const unheard = (name: string) => !counted.some((status) => status.context === name);
   const waiting = [
     ...counted
-      .filter((status) => status.state === "pending")
-      .map(({ context, description }) => (description ? `${context}: ${description}` : context)),
-    ...labels
-      .flatMap((label) => ASKS_CHECK.exec(label)?.[1] ?? [])
-      .filter((name) => !counted.some((status) => status.context === name))
-      .map((name) => `${name}: Asked for, and not taken up yet`),
+      .filter((status) => status.state === "pending" && !unlabelled.includes(status))
+      .map((status) =>
+        wantsLabel(status) && labels !== undefined ? untaken(status.context) : said(status),
+      ),
+    ...asked.filter(unheard).map(untaken),
+    ...(always === undefined || asked.includes(always) || !unheard(always)
+      ? []
+      : [`${always}: No answer from its machine yet`]),
   ];
   const pending = runs.some((run) => run.status !== "completed") || waiting.length > 0;
   const failing = [
     ...runs.filter(runFailed).map((run) => `${run.name}: ${run.conclusion}`),
+    ...unlabelled.map(said),
     ...counted.filter(statusFailed).map((status) => {
       const more = [status.description, status.target_url].filter(Boolean).join(", ");
       return `${status.context}: ${status.state}${more === "" ? "" : ` (${more})`}`;
@@ -242,6 +263,16 @@ export const gateStatusProblem = (
 /** Why a change's screens weren't seen, as one line the merge question carries. */
 export const PHONE_LINE =
   "This changes the phone app, which no box can run: no one has seen it on a phone.";
+/** The same when the project's check has a page of the head. */
+const phoneLine = (
+  check: { readonly name: string; readonly differ: number; readonly kept: number },
+  seen: boolean,
+) =>
+  check.differ === 0
+    ? `This changes the phone app, and no picture of the ${check.name} looks different.`
+    : check.kept === 0
+      ? `This changes the phone app, and the ${check.name}'s pictures are only on its page.`
+      : `This changes the phone app: see the ${check.name}'s pictures below.${seen ? "" : " No reviewer set to look at pictures saw them."}`;
 export const NO_PICTURES_LINE = "It changes a screen, and no one took a picture of it.";
 export const NOT_LOOKED_LINE =
   "It changes a screen, and no reviewer set to look at pictures saw them.";
@@ -260,6 +291,7 @@ export const picturesHold = (input: {
   readonly complete: boolean;
   readonly paths: ReadonlyArray<string>;
   readonly phone: ReadonlyArray<string>;
+  /** How many its agents took. The check's don't count: they show no screen of `paths`. */
   readonly pictures: number;
   readonly viewed: ReadonlyArray<string>;
   readonly reviewers: ReadonlyArray<string>;
@@ -267,6 +299,10 @@ export const picturesHold = (input: {
   readonly seeing: ReadonlyArray<string>;
   readonly round: number;
   readonly who: (reviewer: string) => string;
+  /** What the project's check that takes pictures has of the head, when it has a page of it. */
+  readonly check?:
+    | { readonly name: string; readonly differ: number; readonly kept: number }
+    | undefined;
 }): { readonly hold: string | null; readonly points: ReadonlyArray<string> } => {
   const phone = input.files.some((file) => matches(file, input.phone));
   const screens = !input.complete || input.files.some((file) => matches(file, input.paths));
@@ -285,7 +321,7 @@ export const picturesHold = (input: {
     (reviewer) => input.seeing.includes(reviewer) && looked(reviewer),
   );
   const lines = [
-    ...(phone ? [PHONE_LINE] : []),
+    ...(phone ? [input.check === undefined ? PHONE_LINE : phoneLine(input.check, seen)] : []),
     ...(!screens ? [] : input.pictures === 0 ? [NO_PICTURES_LINE] : seen ? [] : [NOT_LOOKED_LINE]),
   ];
   return { hold: lines.length === 0 ? null : lines.join(" "), points };

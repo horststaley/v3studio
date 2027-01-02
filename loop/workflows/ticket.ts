@@ -20,6 +20,7 @@ import {
   written,
 } from "./lib/briefs.ts";
 import * as cards from "./lib/cards.ts";
+import { checkPictures } from "./lib/checkPictures.ts";
 import {
   afterReviews,
   approves,
@@ -66,6 +67,7 @@ import {
 } from "./lib/projects.ts";
 import {
   Built,
+  CheckPictures,
   Ci,
   Dispatch,
   Fixed,
@@ -96,6 +98,7 @@ const {
   store,
   issues,
   pictures,
+  keepPictures,
   every,
   Issue,
   Tick,
@@ -631,6 +634,7 @@ export const ticket = workflow(
       branch,
       plan: dispatch.value.plan,
       screens: p.pictures?.paths,
+      check: p.pictures?.check,
       spec,
       proves: proofs === undefined ? undefined : asksProof && proof.toldFiles(asksProof.files),
       nightly: p.prove?.each === "night",
@@ -742,13 +746,64 @@ export const ticket = workflow(
               bookkeeping: (read) => read.state === "pending",
             },
           },
-          github.ciOn(p.github, p.repo, number),
+          github.ciOn(p.github, p.repo, number, p.pictures?.check?.name),
         );
         if (ci.state !== "pending" || poll >= p.ci.polls) return ci;
         yield* sleep(`${name}/${poll}/wait`, span(p.ci.poll), {
           label: { title: words.ciWait(ci), group: words.round(round), ...kept },
         });
       }
+    });
+
+    // The heads that the project's check that takes pictures has a page of.
+    const checkPages = new Map<string, CheckPictures & { readonly url: string }>();
+    const checkLinks = (head: string) => {
+      const page = checkPages.get(head);
+      return page === undefined
+        ? []
+        : [{ label: `All pictures of the ${p.pictures?.check?.name}`, url: page.url }];
+    };
+    /**
+     * Brings into the run, before the reviews, the pictures of the project's check that aren't as
+     * the base's. They take the place of an earlier head's, also when this head has none. A page
+     * that can't be read is said, and holds nothing up.
+     */
+    const bringPictures = Effect.fn(function* (name: string, round: number, head: string) {
+      const check = p.pictures?.check;
+      if (check === undefined) return undefined;
+      const read = yield* step(
+        name,
+        {
+          returns: CheckPictures,
+          label: {
+            title: `Bringing the pictures of the ${check.name}`,
+            group: words.round(round),
+            outcome: words.checkPicturesOutcome(check.name, p.base),
+            bookkeeping: (page) => page.url === null && page.unread !== true,
+          },
+        },
+        checkPictures(p.github, p.repo, { name: check.name, head, base: p.base }).pipe(
+          Effect.retry({ times: 2, schedule: Schedule.exponential("1 second") }),
+          Effect.catch((error) =>
+            Effect.succeed({
+              url: null,
+              why: `they couldn't be read, as ${error.message}`,
+              unread: true as const,
+              differ: 0,
+              pictures: [],
+            }),
+          ),
+          Effect.flatMap(({ pictures: taken, ...page }) =>
+            Effect.map(
+              keepPictures({ from: check.name, commit: head, pictures: taken }),
+              (kept) => ({ ...page, kept }),
+            ),
+          ),
+        ),
+      );
+      if (read.url === null) return undefined;
+      checkPages.set(head, { ...read, url: read.url });
+      return read.kept === 0 ? undefined : { ...read, url: read.url, name: check.name, step: name };
     });
 
     // How often each head was asked about, as a question's name is used once in a run, and the
@@ -776,7 +831,7 @@ export const ticket = workflow(
           ticket: facts.displayKey,
           why,
           note: words.mergeNote(small, ticketText.changes !== undefined),
-          links: proving.mergeLinks(proofs, head),
+          links: [...proving.mergeLinks(proofs, head), ...checkLinks(head)],
           timeout: span(p.timeouts.question),
         },
         {
@@ -808,6 +863,7 @@ export const ticket = workflow(
     const screensSeen = Effect.fn(function* (round: number, head: string) {
       const screens = p.pictures;
       if (screens === undefined) return null;
+      const page = checkPages.get(head);
       const checked = yield* step(
         `pictures/${round}`,
         {
@@ -829,12 +885,13 @@ export const ticket = workflow(
               complete: !changed.cut,
               paths: screens.paths,
               phone: screens.phone ?? [],
-              pictures: seen.pictures.length,
+              pictures: seen.pictures.filter(({ role }) => role !== screens.check?.name).length,
               viewed: seen.viewed,
               reviewers: p.reviewers.map((reviewer) => reviewer.name),
               seeing: screens.seeing ?? [],
               round,
               who: (reviewer) => reviewerWord.get(reviewer) ?? reviewer,
+              check: screens.check && page && { name: screens.check.name, ...page },
             }),
           };
         }),
@@ -1163,6 +1220,7 @@ export const ticket = workflow(
       }
       // Once for all of the round's reviewers, so they judge by one text.
       yield* ticketChanged(`ticket/${round}`, round);
+      const checked = yield* bringPictures(`pictures/${round}/check`, round, head);
       const turns = p.review_order === "turns";
       const reviewing = Effect.fn("reviewing")(function* (
         reviewer: Project["reviewers"][number],
@@ -1186,6 +1244,7 @@ export const ticket = workflow(
               round,
               screens: p.pictures?.paths,
               seesImages: p.pictures?.seeing?.includes(reviewer.name),
+              checked,
               spec,
             },
             earlier,

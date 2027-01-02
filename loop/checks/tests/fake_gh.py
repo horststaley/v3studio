@@ -29,5 +29,13 @@ elif match := re.search(r"/statuses/([0-9a-f]{40})$", path):
     with (world / "posted.jsonl").open("a") as posted:
         posted.write(json.dumps({"commit": match[1], **fields}) + "\n")
     print("{}")
+elif match := re.search(r"/commits/([0-9a-f]{40})/status\?per_page=100$", path):
+    latest = {}
+    posted = world / "posted.jsonl"
+    for line in posted.read_text().splitlines() if posted.exists() else []:
+        status = json.loads(line)
+        if status["commit"] == match[1]:
+            latest[status["context"]] = {"target_url": None, **status}
+    print(json.dumps({"statuses": list(latest.values())}))
 else:
     sys.exit(f"The stand-in for GitHub doesn't know {args}")

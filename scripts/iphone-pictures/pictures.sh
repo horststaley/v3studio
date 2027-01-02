@@ -22,6 +22,9 @@ usage: pictures.sh setup phones|mac     download Apple's system and make the dev
        pictures.sh check COMMIT [--builds-of BRANCH]
                                         pictures of that commit's iPhone app
        pictures.sh gate PR              walk a pull request's iPhone app and post its "iPhone check"
+       pictures.sh skip COMMIT          ends with 0 if that commit can't change the apps, with 3 if it can
+       pictures.sh run COMMIT --out FOLDER
+                                        gate's walk for loop/checks, which posts how it ended
        pictures.sh mac COMMIT|vX.Y.Z    pictures of the Mac app of a release or a built commit
        pictures.sh remove               delete the devices, Apple's systems and the app builds
 USAGE
@@ -63,7 +66,7 @@ begin() { # [wait]
   trap 'exit 143' TERM HUP
   exec 9> "$home/lock"
   if ! flock --nonblock 9; then
-    [ "${1:-}" = wait ] || die "Another run is going on this machine. Wait for it to end."
+    [ "${1:-}" = wait ] || code=5 die "Another run is going on this machine. Wait for it to end."
     say "waiting for another run to end"
     waiting flock 9
   fi
@@ -204,6 +207,7 @@ prepare() { # MAIN COMMIT BRANCH...
   say "reading commit $commit"
   git -C "$root" archive --output "$work/tree.tar" "$commit" -- . ':(exclude).repos'
   contain "$PHONES" 10 -- prepare "${demo[@]}" < "$work/tree.tar" > "$work/fingerprint"
+  echo "$commit $(tail -n 1 "$work/fingerprint")" > "$home/fingerprint"
   find_build "$(tail -n 1 "$work/fingerprint")" "$@"
 }
 
@@ -220,23 +224,57 @@ post() { # STATE LINE
   gh api "repos/$REPO/statuses/$head" --silent -f state="$1" -f context="iPhone check" -f description="${2:0:140}"
 }
 
-# Waits, two hours at most, until the memory that the container may use is free. For the machine's load
+# The memory that the container may use.
+enough_memory() { [ "$(awk '/^MemAvailable:/ { print int($2 / 1048576) }' "$proc/meminfo")" -ge 20 ]; }
+
+# Waits, two hours at most, until that much is free. For the machine's load
 # x86Sim waits, by its own limit, each time a phone starts.
 quiet() {
   local tries=0
-  while [ "$(awk '/^MemAvailable:/ { print int($2 / 1048576) }' "$proc/meminfo")" -lt 20 ]; do
+  while ! enough_memory; do
     [ "$tries" -gt 0 ] || say "waiting for 20 GB of free memory"
     if [ "$tries" -ge 240 ]; then
       reason="The machine had too little free memory for two hours"
-      die "$reason. Start it again later."
+      code=4 die "$reason. Start it again later."
     fi
     tries=$((tries + 1))
     waiting sleep 30
   done
 }
 
+# Walks a pull request's head, with its own steps, and tries missed ones again once. Reads the caller's
+# `main`, and sets its `folder`, `status` and `line`.
+walk_pull() { # NUMBER HEAD BRANCH
+  local number=$1 head=$2 branch=$3 file
+  find "$home/pictures" "$home/builds" -mindepth 1 -maxdepth 1 \( -name '*-gate-*' -o -name '*.zip' \) \
+    -mtime +13 -exec rm -rf {} + 2> /dev/null || true
+  mkdir "$work/steps"
+  git -C "$root" diff -z --name-only --no-renames --diff-filter=d "$main...$head" -- \
+    ':(top,glob)scripts/iphone-pictures/steps/**' > "$work/own"
+  while IFS= read -r -d '' file; do
+    if [[ ! $file =~ ^scripts/iphone-pictures/steps/([a-z0-9-]+\.json)$ ]]; then
+      reason="A file of steps needs a plain name, such as steps/gen-1.json"
+      die "$reason"
+    fi
+    git -C "$root" show "$head:$file" > "$work/steps/${BASH_REMATCH[1]}"
+  done < "$work/own"
+
+  quiet
+  prepare "$main" "$head" main "$branch"
+  folder=$(new_folder "gate-pr$number-${head:0:10}")
+  walk check "$head" "$folder" --volume "$work/steps:/in/steps:ro" || status=$?
+  if [ "$status" = 4 ]; then
+    say "some steps were missed; trying those again alone"
+    quiet
+    status=0
+    walk again "$head" "$folder" --volume "$work/steps:/in/steps:ro" || status=$?
+  fi
+  collect "$PHONES" "$folder"
+  [ ! -f "$folder/status.txt" ] || line=$(head -n 1 "$folder/status.txt" | tr -cd '[:print:]')
+}
+
 gate() {
-  local pull state branch own main folder file status=0 started=$SECONDS line=''
+  local pull state branch own main folder status=0 started=$SECONDS line=''
   if [ $# -ne 1 ] || [[ ! $1 =~ ^[1-9][0-9]*$ ]]; then usage >&2; exit 2; fi
   pull=$(gh api "repos/$REPO/pulls/$1" \
     --jq '"\(.state) \(.head.sha) \(.head.repo.id == .base.repo.id) \(.head.ref)"')
@@ -257,31 +295,7 @@ gate() {
   reason="The check stopped before its end"
   post pending "Walking the app on simulated iPhones, once the machine is quiet"
   pending=true
-  find "$home/pictures" "$home/builds" -mindepth 1 -maxdepth 1 \( -name '*-gate-*' -o -name '*.zip' \) \
-    -mtime +13 -exec rm -rf {} + 2> /dev/null || true
-  mkdir "$work/steps"
-  git -C "$root" diff -z --name-only --no-renames --diff-filter=d "$main...$head" -- \
-    ':(top,glob)scripts/iphone-pictures/steps/**' > "$work/own"
-  while IFS= read -r -d '' file; do
-    if [[ ! $file =~ ^scripts/iphone-pictures/steps/([a-z0-9-]+\.json)$ ]]; then
-      reason="A file of steps needs a plain name, such as steps/gen-1.json"
-      die "$reason"
-    fi
-    git -C "$root" show "$head:$file" > "$work/steps/${BASH_REMATCH[1]}"
-  done < "$work/own"
-
-  quiet
-  prepare "$main" "$head" main "$branch"
-  folder=$(new_folder "gate-pr$1-${head:0:10}")
-  walk check "$head" "$folder" --volume "$work/steps:/in/steps:ro" || status=$?
-  if [ "$status" = 4 ]; then
-    say "some steps were missed; trying those again alone"
-    quiet
-    status=0
-    walk again "$head" "$folder" --volume "$work/steps:/in/steps:ro" || status=$?
-  fi
-  collect "$PHONES" "$folder"
-  [ ! -f "$folder/status.txt" ] || line=$(head -n 1 "$folder/status.txt" | tr -cd '[:print:]')
+  walk_pull "$1" "$head" "$branch"
   if [ "$status" = 0 ] && [ -n "$line" ]; then
     post success "$line"
     pending=
@@ -290,6 +304,73 @@ gate() {
     reason=${line:-The walk did not come to its end}
   fi
   finish "$folder" "$status" $((SECONDS - started))
+}
+
+# Ends with 3 if the commit can change the apps: 1 is also how this script ends when something goes wrong.
+skip() {
+  local commit main
+  [ $# -eq 1 ] || { usage >&2; exit 2; }
+  commit=$(commit_of "$1")
+  main=$(main_commit)
+  ! can_change_apps "$main" "$commit" || exit 3
+}
+
+# For the check service. Ends with 0 when every step passed, with 1 when the walk came to its end and steps
+# were missed, and "not now" with 3 while no build has the native parts, 4 without room, 5 during another run.
+run() {
+  local head out pull number branch main waits fingerprint folder status=0 started=$SECONDS line=''
+  if [ $# -ne 3 ] || [[ ! $1 =~ ^[0-9a-f]{40}$ ]] || [ "$2" != --out ] || [ ! -d "$3" ]; then usage >&2; exit 2; fi
+  head=$(commit_of "$1")
+  out=$(realpath "$3")
+  pull=$(gh api "repos/$REPO/commits/$head/pulls" --jq '.[] | select(.state == "open"
+    and .head.repo.id == .base.repo.id) | "\(.head.sha) \(.number) \(.head.ref)"' | grep "^$head " | head -n 1) ||
+    die "No open pull request from this repository's own branches has the head $head."
+  read -r _ number branch <<< "$pull"
+  begin
+  enough_memory || code=4 die "The machine has less than 20 GB of free memory."
+  # Tried again every few minutes until there is a build, which needs no preparing to look for.
+  read -r waits fingerprint 2> /dev/null < "$home/fingerprint" || true
+  [ "${waits:-}" != "$head" ] || find_build "$fingerprint" main "$branch"
+  main=$(main_commit)
+  walk_pull "$number" "$head" "$branch"
+  [[ $line != "The machine was too busy"* ]] || code=4 die "$line"
+  compare "$folder" || say "the pictures could not be compared with main's"
+  cp -r "$folder/." "$out"
+  [ "$status" != 0 ] || [ -n "$line" ] || status=1
+  finish "$out" "$status" $((SECONDS - started))
+}
+
+# Says in differs.txt which pictures aren't as in main's last walk, and puts those beside main's in differs.
+compare() { # FOLDER
+  keep_mains_walk
+  rm -rf "$1/differs" "$1/differs.txt"
+  podman run --rm --network none --cap-drop all --read-only --user sim --memory 4g --tmpfs /out:mode=1777 \
+    --volume "$here/compare.ts:/opt/compare.ts:ro" --volume "$1:/walk:ro" --volume "$home/main:/main:ro" \
+    --entrypoint sh "$IMAGE" -c 'node /opt/compare.ts /walk /main /out && tar --create --directory /out .' |
+    tar --extract --directory "$1" --no-same-owner --no-same-permissions
+}
+
+# Keeps main's last walk: the newest one, by `gate` or `run`, of a head that has merged into main by now.
+# GitHub says what merged, and the folder's name, which is this script's own, whose walk it is.
+keep_mains_walk() {
+  local walk name kept number commit merged
+  mkdir -p "$home/main"
+  kept=$(cat "$home/main/walk.txt" 2> /dev/null || true)
+  while IFS= read -r walk; do
+    name=${walk##*/}
+    [[ $name > $kept ]] || return 0
+    [[ $name =~ -gate-pr([0-9]+)-([0-9a-f]{10})$ ]] || continue
+    number=${BASH_REMATCH[1]} commit=${BASH_REMATCH[2]}
+    # Only a walk that came to its end has it.
+    [ -f "$walk/walked.json" ] || continue
+    merged=$(gh api "repos/$REPO/pulls/$number" \
+      --jq 'select(.merged_at != null and .base.ref == "main") | .head.sha') || continue
+    [[ $merged == "$commit"* ]] || continue
+    # The container reads them as another user. What is kept goes only once all of the new one is there.
+    rm -rf "$home/main.new" && cp -r "$walk" "$home/main.new" && echo "$name" > "$home/main.new/walk.txt" &&
+      chmod -R a+rX "$home/main.new" && rm -rf "$home/main" && mv "$home/main.new" "$home/main"
+    return
+  done < <(find "$home/pictures" -mindepth 1 -maxdepth 1 -name '*-gate-pr*' | sort --reverse)
 }
 
 # Whether HEAD has a change that MAIN doesn't, in a file that isn't listed as one that can't change
@@ -400,13 +481,13 @@ remove() {
     ! podman volume exists "$volume" || podman volume rm --force "$volume" > /dev/null
   done
   podman image rm --force --ignore "$IMAGE" > /dev/null
-  rm -rf "$home/builds"
+  rm -rf "$home/builds" "$home/main" "$home/fingerprint"
   say "removed. The pictures stay in $home/pictures until you delete them."
 }
 
 command=${1:-}
 [ $# -eq 0 ] || shift
 case $command in
-  setup | check | gate | mac | remove) "$command" "$@" ;;
+  setup | check | gate | skip | run | mac | remove) "$command" "$@" ;;
   *) usage >&2; exit 2 ;;
 esac

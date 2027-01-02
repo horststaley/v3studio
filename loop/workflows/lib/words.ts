@@ -3,7 +3,17 @@
 import { answersTo, inline, point, written, type SendBack, type TicketChange } from "./briefs.ts";
 import type { Message } from "./messages.ts";
 import type { Look } from "./ticketChange.ts";
-import type { Answer, Ci, Fixed, Gate, Landed, PicturesCheck, Pull, Verdict } from "./schemas.ts";
+import type {
+  Answer,
+  CheckPictures,
+  Ci,
+  Fixed,
+  Gate,
+  Landed,
+  PicturesCheck,
+  Pull,
+  Verdict,
+} from "./schemas.ts";
 
 type Model = { readonly model: string };
 
@@ -87,22 +97,23 @@ export const lasting = (seconds: number) =>
  * A reviewer's verdict on `head`, as the line under its step: what the round takes from it, as
  * `afterReviews` does, so a verdict on another commit is never read as this one's.
  */
-export const verdictOutcome = (who: string, head: string) => (verdict: Verdict) =>
-  verdict.head !== head
-    ? `${who} reviewed another commit, which counts as changes`
-    : verdict.verdict === "approve"
-      ? verdict.findings.length === 0
+export const verdictOutcome = (who: string, head: string) => (verdict: Verdict) => {
+  if (verdict.head !== head) return `${who} reviewed another commit, which counts as changes`;
+  const found = verdict.findings.length;
+  const text =
+    verdict.verdict === "approve"
+      ? found === 0
         ? `${who} approved`
-        : {
-            text: `${who} approved, with ${count(verdict.findings.length, "small point that doesn't", "small points that don't")} hold the merge`,
-            points: verdict.findings.map(point),
-          }
-      : verdict.findings.length === 0
+        : `${who} approved, with ${count(found, "small point that doesn't", "small points that don't")} hold the merge`
+      : found === 0
         ? `${who} asked for changes without naming any`
-        : {
-            text: `${who} asked for ${count(verdict.findings.length, "change", "changes")}`,
-            points: verdict.findings.map(point),
-          };
+        : `${who} asked for ${count(found, "change", "changes")}`;
+  const points = [
+    ...verdict.findings.map(point),
+    ...(verdict.saw === undefined ? [] : [`In the pictures: ${verdict.saw}`]),
+  ];
+  return points.length === 0 ? text : { text, points };
+};
 
 type Ticket = { readonly displayKey: string; readonly title: string };
 
@@ -411,6 +422,14 @@ export const picturesOutcome = (checked: PicturesCheck) =>
       : checked.points.length === 0
         ? "It changes no screen"
         : { text: "A reviewer looked at the pictures of its screens", points: checked.points };
+
+/** What came of looking for the pictures that the project's check, `name`, took of a head. */
+export const checkPicturesOutcome = (name: string, base: string) => (read: CheckPictures) =>
+  read.url === null
+    ? `No pictures from the ${name}${read.why === null ? "" : `: ${read.why}`}`
+    : read.differ === 0
+      ? `No picture of the ${name} looks different from ${base}'s`
+      : `Brought ${read.kept === read.differ ? "" : `${read.kept} of `}the ${count(read.differ, "picture", "pictures")} of the ${name} that ${read.differ === 1 ? "isn't" : "aren't"} as ${base}'s`;
 
 export const landedOutcome = (number: number, base: string) => (landed: Landed) => {
   switch (landed.outcome) {

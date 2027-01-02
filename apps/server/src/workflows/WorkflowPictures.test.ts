@@ -318,6 +318,73 @@ it.effect("keeps no picture sent to an address its step has ended since", () =>
   ),
 );
 
+it.effect("keeps a step's own pictures in place of those it kept from there before", () =>
+  withPictures(
+    Effect.gen(function* () {
+      const pictures = yield* WorkflowPictures.WorkflowPictures;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      yield* send(yield* slot(), makePng(2, 1));
+      const given = (commit: string, captions: ReadonlyArray<string>) => ({
+        from: "iPhone check",
+        commit,
+        pictures: captions.map((caption) => ({ caption, view: "dark", png: makePng(3, 2) })),
+      });
+      const first = { ...given(COMMIT, ["Chats", "Settings"]) };
+      const damaged = { caption: "Damaged", view: "dark", png: Buffer.from("not a picture") };
+      const big = { ...damaged, png: new Uint8Array(PICTURE_MAX_BYTES + 1) };
+      assert.strictEqual(
+        yield* pictures.keep("run-1", "pictures/1/check", {
+          ...first,
+          pictures: [damaged, big, ...first.pictures],
+        }),
+        2,
+      );
+      assert.deepInclude((yield* stepOf("run-1", "pictures/1/check"))?.pictures[0], {
+        caption: "Chats",
+        view: "dark",
+        role: "iPhone check",
+        commit: COMMIT,
+        width: 3,
+        height: 2,
+      });
+      const newer = "b".repeat(40);
+      yield* pictures.keep("run-1", "pictures/2/check", given(newer, ["Chats again"]));
+      assert.strictEqual(yield* stepOf("run-1", "pictures/1/check"), undefined);
+      assert.deepStrictEqual(
+        (yield* pictures.seen("run-1")).pictures.map(({ role, commit }) => [role, commit]),
+        [
+          ["builder", COMMIT],
+          ["iPhone check", newer],
+        ],
+      );
+      // The builder's, and the newest from the check.
+      assert.lengthOf(yield* fileSystem.readDirectory(attachmentsDir), 2);
+      assert.strictEqual(yield* pictures.keep("run-1", "pictures/3/check", given(newer, [])), 0);
+      assert.lengthOf((yield* pictures.seen("run-1")).pictures, 1);
+      const many = Array.from({ length: 30 }, (_, n) => `Page ${n}`);
+      assert.strictEqual(yield* pictures.keep("run-1", "pictures/4/check", given(newer, many)), 24);
+    }),
+  ),
+);
+
+it.effect("leaves no file of a step's own pictures behind when they can't be kept", () =>
+  withPictures(
+    Effect.gen(function* () {
+      const pictures = yield* WorkflowPictures.WorkflowPictures;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`DROP TABLE workflow_pictures`;
+      const png = makePng(1, 1);
+      const given = { from: "check", commit: COMMIT, pictures: [{ caption: "a", view: "b", png }] };
+      const kept = yield* Effect.exit(pictures.keep("run-1", "check", given));
+      assert.strictEqual(kept._tag, "Failure");
+      const files = yield* (yield* FileSystem.FileSystem).readDirectory(attachmentsDir);
+      assert.lengthOf(files, 0);
+    }),
+  ),
+);
+
 it.effect("shows a reviewer the run's other steps' pictures, newest first", () =>
   withPictures(
     Effect.gen(function* () {
