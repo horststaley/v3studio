@@ -155,8 +155,10 @@ const endOf = (part: Part, jobs: ReadonlyArray<Job>, whole: boolean): Ended => {
   if (ended(checks) === "skipped") return unfinished("its job failed before the check began");
   // As when GitHub lost the machine: it then names no end for the steps.
   if (ended(checks) !== "failure") return { ...lost("its job broke off on GitHub"), ...passes };
-  // GitHub's own line, the last of a step that failed.
-  const code = Number([...log.matchAll(/Process completed with exit code (\d+)/g)].at(-1)?.[1]);
+  // GitHub's own line, which only a step that failed has.
+  const code = Number(
+    [...log.matchAll(/##\[error\]Process completed with exit code (\d+)/g)].at(-1)?.[1],
+  );
   if (code === 1) return { state: "finished", passed: false, counted, ...passes };
   if (Number.isNaN(code)) return { state: "short", code: null, ...passes };
   const why = EXITS[code];

@@ -61,11 +61,12 @@ export const TIMES = {
    */
   tries: 3,
   bare: 96,
-  /** How often Aristotle is asked again when it doesn't answer. */
+  /** How often in a row Aristotle is asked again when it doesn't answer. */
   unread: 100,
-  /** The wait while the night's run is at work, and how often: as long as it may, and a day to stop it in. */
+  /** The wait while the night's run is at work or waits for its turn. */
   going: 15 * 60_000,
-  goings: (HOURS_MOST + 24) * 4,
+  /** How often V3 Studio tries to stop that run: for a day. */
+  stops: 24 * 4,
   /** How long that run may go on. */
   most: HOURS_MOST * 3_600_000,
   look: 15 * 60_000,
@@ -297,7 +298,7 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
         const ended = night.ends[part];
         if (ended.state !== "finished" && ended.state !== "short") return ended;
         const short = ended.state === "short" ? ended : undefined;
-        let [unread, going] = [0, 0];
+        let [unread, stops] = [0, 0];
         let stopped = false;
         /** Why its run couldn't be stopped, as last said. */
         let refused: string | undefined;
@@ -337,7 +338,9 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
           const again =
             looked.outcome === "done" && looked.value.state === "again" ? looked.value : undefined;
           const works = again?.going === true;
-          if (works ? ++going > times.goings : ++unread > times.unread) {
+          const late = again?.rest === 0;
+          if (works) unread = 0;
+          if (works ? late && ++stops > times.stops : ++unread > times.unread) {
             return {
               state: "unfinished",
               why: [
@@ -349,7 +352,6 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
               ...(ended.passes === true ? { passes: true } : {}),
             } as const;
           }
-          const late = again?.rest === 0;
           if (late) {
             const stopping = yield* step.try(
               `${part}/${nth}/stop`,

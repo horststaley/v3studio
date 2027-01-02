@@ -863,6 +863,8 @@ interface Past {
   readonly ended?: string;
   /** How often it is looked up while that run is still at work. */
   readonly works?: number;
+  /** How often it is looked up while that run still waits for its turn. */
+  readonly waits?: number;
   readonly task?: FakeProject["task"];
   /** How many hours ago its run on Aristotle began; just now by default. */
   readonly began?: number;
@@ -939,6 +941,7 @@ const studio = async () => {
           ended,
           created: hoursAgo(now, past.began ?? 0),
           ...(past.works === undefined ? {} : { endsAtLookup: lookups + past.works + 1 }),
+          ...(past.waits === undefined ? {} : { startsAtLookup: lookups + past.waits + 1 }),
           task,
           properties: found,
         });
@@ -1377,11 +1380,9 @@ describe("reading Aristotle's nights", () => {
           yield* begun(s);
           yield* s.w.serve(
             Effect.gen(function* () {
-              const task = { status: "QUEUED" };
-              yield* s.night(1, { how: "died", found: [], began: 9, task });
-              expect(ends(yield* s.w.nights)).toEqual([
-                "stopped: The night is incomplete. Changed code: not checked, as its job broke off on GitHub. V3 Studio couldn't read its run on Aristotle: it still waits for its turn on Aristotle",
-              ]);
+              // For longer than V3 Studio tries to stop one.
+              yield* s.night(1, { how: "died", found: PUSH, began: 9, waits: 3 });
+              expect(ends(yield* s.w.nights)[0]).toMatch(/^completed: 1 new fault\b/);
               expect(s.cancels()).toEqual([]);
             }),
           );

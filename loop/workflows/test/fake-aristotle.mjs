@@ -514,7 +514,12 @@ if (command === "show" && args[1] === "--json" && args[2] === "--") {
       project: { project_id: project.id, name: project.name, created_at: project.created },
       task: {
         agent_task_id: `${project.id}-run`,
-        status: state.lookups < (project.endsAtLookup ?? 0) ? "IN_PROGRESS" : project.ended,
+        status:
+          state.lookups < (project.startsAtLookup ?? 0)
+            ? "QUEUED"
+            : state.lookups < (project.endsAtLookup ?? 0)
+              ? "IN_PROGRESS"
+              : project.ended,
         created_at: project.created,
         ...project.task,
       },

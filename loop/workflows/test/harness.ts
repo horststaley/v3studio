@@ -402,6 +402,8 @@ export interface FakeProject {
   readonly ended?: string;
   /** Before this lookup by a name, of any project's, that run is still at work. */
   readonly endsAtLookup?: number;
+  /** The look-up from which its run no longer waits for its turn. */
+  readonly startsAtLookup?: number;
   /** When it was made, as an ISO time. */
   readonly created?: string;
   /** What else the CLI gives of that run. */
