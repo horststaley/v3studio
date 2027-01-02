@@ -33,10 +33,12 @@ project's dispatcher look at what it found ("Each night", in the [loop's guide](
 - **Aristotle can pause a run,** as when credits run out. V3 Studio then reports the night as incomplete and is done with
   it. If you resume that run, nothing stops it after 3 hours or reports it, and no night starts a review until it ends.
   While it is paused, nights go on.
-- **If someone writes in a night's project on Aristotle** or starts another run there, more than 10 minutes after the night
-  made it, V3 Studio leaves that project alone: it neither stops it nor reports what it found, and says so. For an account
-  with conversations it can't always tell: once that other run has taken several hundred steps, Aristotle's CLI no longer
-  says when it was asked for, and V3 Studio takes it for the night's.
+- **If someone writes in a night's project on Aristotle** or starts another run there, more than 10 minutes after the
+  night made it, V3 Studio leaves that project alone: it neither stops it nor reports what it found, and says so. But a
+  message sent while the night's run is still going joins that run, and V3 Studio goes on with it as the night's: it
+  stops it after 3 hours, and reports what it found. For an account with conversations each message counts as another
+  run, but V3 Studio can't always tell: once that one has taken several hundred steps, Aristotle's CLI no longer says
+  when it was asked for, and V3 Studio takes it for the night's.
 - **No night starts a review while an earlier one is still going.** It is red, and the next one covers its code. To review
   sooner, wait for V3 Studio's report or cancel the run on Aristotle, and then start the workflow by hand.
 - **It is red for more than one reason.** Exit code 1: Aristotle refuted a property, or stopped with a question. Code 8:

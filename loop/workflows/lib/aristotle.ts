@@ -1114,7 +1114,10 @@ export type Elsewhere =
   /** No project has the name, or more than one has. */
   | { readonly state: "none" }
   | { readonly state: "several" }
-  /** Someone wrote in it or ran it again since, which the CLI shows alike, as a later run. */
+  /**
+   * Someone wrote in it or ran it again since, which the CLI shows alike, as a later run. But a message to
+   * a run still at work joins that one, unless the project is a conversation.
+   */
   | { readonly state: "continued" }
   /** No answer, or, with `going`, none yet, as its run is still at work. */
   | {
