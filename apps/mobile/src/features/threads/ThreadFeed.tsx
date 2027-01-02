@@ -1,3 +1,4 @@
+import { isOpenLoginRequest } from "@t3tools/client-runtime/login-request";
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
@@ -91,6 +92,7 @@ import { LinkRequestCard } from "./LinkRequestCard";
 import { HandoffRequestCard } from "./HandoffRequestCard";
 import { createFieldRevealScroll, fieldRevealDelta } from "./fieldReveal";
 import { FLOATING_WORKING_CONTROL_COVERAGE } from "./floating-working-control";
+import { LoginRequestCard } from "./LoginRequestCard";
 import { SecretRequestCard, type FieldFocusChange } from "./SecretRequestCard";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -2640,6 +2642,16 @@ function renderFeedEntry(
   }
 
   if (entry.type === "activity-group" && isSecretRequestActivityGroup(entry)) {
+    const { item, visibility } = entry.activities[0]!.projectedItem;
+    if (item.type === "secret_request" && isOpenLoginRequest(item, visibility)) {
+      return (
+        <LoginRequestCard
+          environmentId={props.environmentId}
+          item={item}
+          onFieldFocusChange={props.onFieldFocusChange}
+        />
+      );
+    }
     return (
       <SecretRequestCard
         environmentId={props.environmentId}

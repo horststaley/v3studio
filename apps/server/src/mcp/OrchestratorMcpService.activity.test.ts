@@ -1625,6 +1625,26 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         yield* TestClock.adjust("500 millis");
         expect(yield* Fiber.join(answered)).toMatchObject({ status: "declined" });
 
+        // A login's card carries what the agent asked for, and then what the owner saved.
+        const login = { name: "Shop", sites: ["shop.example"], userName: "", needs: ["password"] };
+        const wanted = yield* service
+          .requestLogin(scope, { label: "Shop", reason: "Test", login }, 60_000)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const loginCard = yield* Queue.take(cards);
+        expect(loginCard).toMatchObject({ login, secretStatus: "pending" });
+        const saved = {
+          login: { id: 5, name: "My shop", sites: ["shop.example"], userName: "ana" },
+          signIn: true,
+        };
+        yield* threads.dispatch({
+          ...loginCard,
+          commandId: CommandId.make("command-mcp-login-wait-save"),
+          login: { ...login, saved },
+          secretStatus: "saved",
+        });
+        yield* TestClock.adjust("500 millis");
+        expect(yield* Fiber.join(wanted)).toEqual({ status: "saved", saved });
+
         const stopped = yield* ask("stopped");
         yield* Queue.take(cards);
         yield* store.apply({

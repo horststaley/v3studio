@@ -1,6 +1,6 @@
 # Logins
 
-A server can keep logins for its agents: a name, the sites it's for, a user name, a password or API key, and a 2-factor setup key if the site has one. They stay on that server, in one encrypted file. An agent can sign in with one after you say Yes on your phone, and never sees the password or the code.
+A server can keep logins for its agents: a name, the sites it's for, a user name, a password or API key, and a 2-factor setup key if the site has one. They stay on that server, in one encrypted file. An agent can sign in with one after you say Yes on your phone, and never sees the password or the code. It can also ask you for a login that isn't there yet.
 
 ## Set up the store
 
@@ -18,6 +18,24 @@ The setup shows a **recovery key**, once. Keep it somewhere other than the serve
 - Your password manager can fill in the user name and the password, on the web and above the phone's keyboard. Filling never saves the form.
 - For 2-factor codes, paste the setup key the site shows as text, or its `otpauth://` link.
 - Only a device you confirmed as your own can change logins: one in `gate.confirmed_sessions` of the loop's [warden](../../loop/warden/README.md). Other devices of yours see the list and are refused a change.
+
+## When an agent asks for a login
+
+An agent that needs a login you haven't saved, or a new account, can ask for it. You get a card in its chat and in **Needs you**, with a notification. It says which thread and project ask, for which site, and why, in the agent's own words.
+
+1. Check what the agent filled in: the name, the sites and the user name. Change what isn't right.
+2. Type the password or key, or let your password manager fill it in. For a new account, **Make a strong password** makes one on your device, which you can change.
+3. Choose **Save login**, or **Decline**.
+
+- The password goes from your device to the server's store, as from **Settings → Logins**. The agent hears that the login was saved, with its name, sites and user name, or that you said no. It never gets the password or key.
+- On a phone that can sign, the card may also offer **Save, and let it sign in once**. One confirmation then saves the login and says **Yes, once** to the sign-in the card names. Any other use is asked as below.
+- If you already have a login for the same site and user name, the card says so. **Replace its password or key** changes only that; **Save a second login** keeps both.
+- As on the Logins page, only a device you confirmed as your own can save. On another device the card refuses the save and says why, and you can still decline there.
+- In **Needs you**, **Skip** leaves the card waiting, but what you typed on it isn't kept: a password stays only on the open card.
+- The card goes after 30 minutes, or when the agent stops waiting. If that happens just as you save, the login may be saved without the agent hearing of it. You see it in **Settings → Logins**, where you can delete it.
+- An app that hasn't been updated shows the request with a single field, and can't save it. Decline there, or open it on an updated device.
+
+On a sign-up page, V3 Studio types the saved login into the fields for a new password too, also where the page wants it twice. It asks you and checks the site as for a sign-in, and the agent presses the page's button.
 
 ## Let an agent sign in
 

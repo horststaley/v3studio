@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 
 import {
   fillLogin,
+  fillStoredLogin,
   loginOrigin,
   loginPlace,
   loginValues,
@@ -17,6 +18,7 @@ import {
   watchLoginScrolls,
   type LoginFieldKind,
   type LoginFrameView,
+  type LoginValues,
 } from "./LoginFill.ts";
 import { SNAPSHOT_WORLD } from "./ServerBrowserPage.ts";
 
@@ -278,6 +280,162 @@ describe("sign-in fill", () => {
     );
     expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({ outcome: "noField" });
     expect(await value("[name=again]")).toBe("");
+  });
+
+  it("types a stored login into a sign-up page's fields for a new password, its repeat too", async () => {
+    const fill = async (values: LoginValues = { username: USERNAME, password: PASSWORD }) => {
+      const { frameTree } = await cdp.send("Page.getFrameTree");
+      return fillStoredLogin(cdp, frameTree.frame.loaderId, SITE, values);
+    };
+    const fresh = (name: string, more = "") =>
+      `<input name="${name}" type="password" autocomplete="new-password" ${more}>`;
+    const user = `<input name="user" type="email" autocomplete="email">`;
+    const both = { outcome: "filled", filled: ["username", "password"] };
+    await open(`${SITE}/new`, `<form>${user}${fresh("new")}${fresh("again")}</form>`);
+    expect(await fill()).toEqual(both);
+    for (const name of ["new", "again"]) expect(await value(`[name=${name}]`)).toBe(PASSWORD);
+    expect(await events()).not.toContain("submit");
+    await open(`${SITE}/new-alone`, `<form>${user}${fresh("new")}</form>`);
+    expect(await fill()).toEqual(both);
+
+    // Nothing for the password where it isn't clear that the second field is its repeat.
+    for (const body of [
+      `<form>${user}${fresh("new")}<input name="again" type="password"></form>`,
+      `<form>${user}${fresh("new")}${fresh("again")}${fresh("third")}</form>`,
+      `<form>${user}${fresh("new")}</form><form>${fresh("again")}</form>`,
+      `<form>${user}${fresh("new")}<input name="again" type="password" autocomplete="current-password new-password"></form>`,
+    ]) {
+      await open(`${SITE}/unclear`, body);
+      await fill();
+      for (const name of ["new", "again"]) {
+        expect(await value(`[name=${name}]`), body).toBe("");
+      }
+    }
+    // A page for a new password that also asks for the current one gets it there alone.
+    await open(
+      `${SITE}/change-stored`,
+      `<form><input name="old" type="password" autocomplete="current-password">${fresh("new")}${fresh("again")}</form>`,
+    );
+    expect(await fill()).toEqual({ outcome: "filled", filled: ["password"] });
+    expect(await value("[name=old]")).toBe(PASSWORD);
+    expect(await value("[name=new]")).toBe("");
+    // A repeat the page turns into another field takes nothing, and the first is emptied again.
+    await open(
+      `${SITE}/tricky-repeat`,
+      `<form>${user}${fresh("new")}${fresh("again", `onfocus="this.type = 'text'"`)}</form>`,
+    );
+    expect(await fill()).toEqual({
+      outcome: "filled",
+      filled: ["username"],
+      refused: ["password"],
+    });
+    for (const name of ["new", "again"]) expect(await value(`[name=${name}]`)).toBe("");
+    // A repeat that the page brings up only now is filled as well, on whichever side it comes.
+    const added = fresh("again").replaceAll('"', "&quot;");
+    for (const [on, where] of [
+      ["focus", "afterend"],
+      ["input", "afterend"],
+      ["input", "beforebegin"],
+    ]) {
+      const more = `on${on}="this.on${on} = null; this.insertAdjacentHTML('${where}', '${added}')"`;
+      await open(`${SITE}/late-repeat`, `<form>${user}${fresh("new", more)}</form>`);
+      expect(await fill()).toEqual(both);
+      for (const name of ["new", "again"]) {
+        expect(await value(`[name=${name}]`), `${on} ${where}`).toBe(PASSWORD);
+      }
+    }
+    // So is one that the page puts in the place of the repeat it had.
+    const renewed = `oninput="const again = this.form.elements.again; again.replaceWith(again.cloneNode())"`;
+    await open(
+      `${SITE}/renewed-repeat`,
+      `<form>${user}${fresh("new", renewed)}${fresh("again")}</form>`,
+    );
+    expect(await fill()).toEqual(both);
+    for (const name of ["new", "again"]) expect(await value(`[name=${name}]`)).toBe(PASSWORD);
+    // And one put in the place of the field typed into, whether empty or a copy with the value.
+    for (const copy of [
+      "const next = this.cloneNode(); next.value = '';",
+      "const next = this.cloneNode();",
+    ]) {
+      const swap = (once: string) => `oninput="${copy} ${once} this.replaceWith(next)"`;
+      const once = swap("next.oninput = null; next.removeAttribute('oninput');");
+      for (const names of [["new"], ["new", "again"]]) {
+        for (const swapped of names) {
+          const inputs = names.map((name) => fresh(name, name === swapped ? once : "")).join("");
+          await open(`${SITE}/swapped`, `<form>${user}${inputs}</form>`);
+          expect(await fill(), inputs).toEqual(both);
+          for (const name of names) expect(await value(`[name=${name}]`), inputs).toBe(PASSWORD);
+        }
+      }
+    }
+    // A page that empties it every time, or keeps only a part, takes none in either field: the
+    // account would get another password than the stored one.
+    for (const change of [
+      "const next = this.cloneNode(); next.value = ''; this.replaceWith(next)",
+      "this.value = ''",
+      "this.value = this.value.slice(0, 4)",
+      "const next = this.cloneNode(); next.value = this.value.slice(0, 4); this.replaceWith(next)",
+    ]) {
+      const on = `oninput="${change}"`;
+      for (const inputs of [
+        fresh("new", on) + fresh("again"),
+        fresh("new") + fresh("again", on),
+        fresh("new", on) + fresh("again", on),
+        fresh("new", on),
+      ]) {
+        await open(`${SITE}/changed-new`, `<form>${user}${inputs}</form>`);
+        expect(await fill(), inputs).toEqual({
+          outcome: "filled",
+          filled: ["username"],
+          refused: ["password"],
+        });
+        for (const name of inputs.includes("again") ? ["new", "again"] : ["new"]) {
+          expect(await value(`[name=${name}]`), inputs).toBe("");
+        }
+      }
+    }
+    // So with a sign-in page that puts a field with a part of it in the place of each.
+    const part = `oninput="const next = this.cloneNode(); next.value = this.value.slice(0, 4); this.replaceWith(next)"`;
+    await open(
+      `${SITE}/part-sign-in`,
+      `<form>${user}<input name="old" type="password" ${part}></form>`,
+    );
+    expect(await fill()).toEqual({
+      outcome: "filled",
+      filled: ["username"],
+      refused: ["password"],
+    });
+    expect(await value("[name=old]")).toBe("");
+    // The refusal is told as one where the login has no user name too.
+    await open(`${SITE}/part-alone`, `<form>${fresh("new", part)}</form>`);
+    expect(await fill({ password: PASSWORD })).toEqual({
+      outcome: "filled",
+      filled: [],
+      refused: ["password"],
+    });
+    // What a sign-in page does to the password in its field is the page taking it.
+    await open(
+      `${SITE}/masks`,
+      `<form>${user}<input name="old" type="password" oninput="this.value = ''"></form>`,
+    );
+    expect(await fill()).toEqual(both);
+    // A sign-in page that swaps its field gets the password in the new one.
+    await open(
+      `${SITE}/swapped-sign-in`,
+      `<form>${user}<input name="old" type="password" oninput="const next = this.cloneNode(); next.value = ''; next.removeAttribute('oninput'); this.replaceWith(next)"></form>`,
+    );
+    expect(await fill()).toEqual(both);
+    expect(await value("[name=old]")).toBe(PASSWORD);
+    // One that goes on to ask for a new password doesn't get the old one there.
+    await open(
+      `${SITE}/goes-on`,
+      `<form>${user}<input name="old" type="password" oninput="this.outerHTML = '${fresh("new").replaceAll('"', "&quot;")}'"></form>`,
+    );
+    expect(await fill()).toEqual(both);
+    expect(await value("[name=new]")).toBe("");
+    // The owner's own fill leaves a new password to them, as before.
+    await open(`${SITE}/own`, `<form>${fresh("new")}${fresh("again")}</form>`);
+    expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({ outcome: "noField" });
   });
 
   it("checks a field again after the page's focus handlers run, and skips one they changed", async () => {

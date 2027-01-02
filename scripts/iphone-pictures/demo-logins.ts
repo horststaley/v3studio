@@ -87,14 +87,15 @@ const answer = ({ logins, yeses }: Kept, { op, id, login }: Asked): object => {
   } else if (login !== undefined) {
     const { setup_key: key, name, sites, user_name } = login;
     const has_code = key === undefined ? (logins[at]?.has_code ?? false) : key !== null;
-    const next = Math.max(0, ...logins.map((stored) => stored.id)) + 1;
+    const stays = id ?? Math.max(0, ...logins.map((stored) => stored.id)) + 1;
     logins.splice(at < 0 ? logins.length : at, at < 0 ? 0 : 1, {
-      id: id ?? next,
+      id: stays,
       name,
       sites,
       user_name,
       has_code,
     });
+    return { ok: true, id: stays };
   }
   return { ok: true };
 };

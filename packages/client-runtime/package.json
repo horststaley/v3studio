@@ -101,6 +101,7 @@
     "./provider-status": "./src/providerStatus.ts",
     "./providers-matrix": "./src/providersMatrix.ts",
     "./secret-request": "./src/secretRequest.ts",
+    "./login-request": "./src/loginRequest.ts",
     "./handoff-request": "./src/handoffRequest.ts",
     "./environment-access": "./src/environmentAccess.ts",
     "./qr-code-path": "./src/qrCodePath.ts",

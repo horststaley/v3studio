@@ -30,6 +30,7 @@ import { environmentThreadDetails, threadEnvironment } from "../../state/threads
 import { useAtomCommand } from "../../state/use-atom-command";
 import { textDirection } from "../../textDirection";
 import { ThreadApprovalCard } from "../chat/ChildThreadApprovals";
+import { LoginRequestCard } from "../chat/LoginRequestCard";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 
@@ -47,6 +48,8 @@ export function NeedsYouThreadCard({
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(ref));
   const approval = requests?.approvals[0];
   const input = requests?.userInputs[0];
+  const login = useAtomValue(environmentThreadDetails.pendingLoginRequestAtom(ref));
+  const [, setDraft] = useAtom(needsYouDraftAtom(item.key));
   const openThread = (
     <Button size="sm" variant="outline" onClick={onOpenThread}>
       <T>Open thread</T>
@@ -86,6 +89,23 @@ export function NeedsYouThreadCard({
         openThread={openThread}
         onAnswered={onAnswered}
       />
+    );
+  }
+  if (login !== null) {
+    return (
+      <div className="space-y-3">
+        <LoginRequestCard
+          key={login.id}
+          environmentId={item.environmentId}
+          item={login}
+          onBegun={() => setDraft({ kind: "login" })}
+          onAnswered={() => {
+            setDraft(null);
+            onAnswered();
+          }}
+        />
+        {openThread}
+      </div>
     );
   }
   return (

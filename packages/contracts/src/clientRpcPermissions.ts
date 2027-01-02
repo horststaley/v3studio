@@ -63,6 +63,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.issueTrackersImportAct]: AuthSettingsWriteScope,
   // The store itself also asks that the owner confirmed this session.
   [WS_METHODS.loginsSave]: AuthSettingsWriteScope,
+  [WS_METHODS.loginsAnswerRequest]: AuthSettingsWriteScope,
   [WS_METHODS.loginsDelete]: AuthSettingsWriteScope,
   [WS_METHODS.loginsEndYeses]: AuthSettingsWriteScope,
   // Writing a guide runs a model on this environment's providers, which reading one does not.

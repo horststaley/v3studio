@@ -112,7 +112,7 @@ const issues = (origin: string, prefix: string, tickets: ReadonlyArray<Ticket>) 
   });
 
 /** The server's own API, signed in through its command line. */
-const connect = Effect.fn("demoLinear.connect")(function* (baseDir: string, port: number) {
+export const connect = Effect.fn("demoLinear.connect")(function* (baseDir: string, port: number) {
   const { stdout } = yield* run("node", [
     "apps/server/src/bin.ts",
     "auth",

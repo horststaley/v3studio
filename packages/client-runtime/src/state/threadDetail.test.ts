@@ -978,6 +978,35 @@ it("keeps pending requests through streamed text and follows an edit to the pend
   registry.dispose();
 });
 
+it("finds the login a run waits for, until it is answered", () => {
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+  const login = { name: "Seeds", sites: ["seeds.example"], userName: "", needs: ["password"] };
+  const show = (card: object, visibility = "local") => {
+    const item = { ...assistant, type: "secret_request", secretStatus: "pending", login, ...card };
+    return AsyncResult.success({
+      ...EMPTY_ENVIRONMENT_THREAD_STATE,
+      data: Option.some({
+        ...v2Projection,
+        visibleTurnItems: [{ item, visibility }],
+      } as unknown as OrchestrationV2ThreadProjection),
+    });
+  };
+  const stateAtom = Atom.make(show({}));
+  const pending = createEnvironmentThreadDetailAtoms(() => stateAtom).pendingLoginRequestAtom(ref);
+  const registry = AtomRegistry.make();
+  registry.mount(pending);
+  expect(registry.get(pending)?.login.name).toBe("Seeds");
+  for (const gone of [
+    show({ secretStatus: "declined" }),
+    show({ login: undefined }),
+    show({}, "inherited"),
+  ]) {
+    registry.set(stateAtom, gone);
+    expect(registry.get(pending)).toBeNull();
+  }
+  registry.dispose();
+});
+
 it("keeps unchanged history rows out of structural updates during a turn", () => {
   const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
   let reads = 0;

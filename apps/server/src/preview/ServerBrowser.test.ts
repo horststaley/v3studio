@@ -4067,7 +4067,11 @@ it.live("a page that took a part of a stored code stays closed to the agent's sc
           });
         </script>`;
       yield* open(`${SIGN_IN_SITE}/code`, codePage(""));
-      expect(yield* fill({ oneTimeCode: SIGN_IN.code })).toEqual({ outcome: "failed" });
+      expect(yield* fill({ oneTimeCode: SIGN_IN.code })).toEqual({
+        outcome: "filled",
+        filled: [],
+        refused: ["oneTimeCode"],
+      });
       expect(yield* value("[name=n0]")).toBe("");
       expect(yield* value("[name=all]")).toBe("");
       const refused = yield* Effect.flip(ask("evaluate", { expression: "globalThis.kept" }));

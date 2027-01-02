@@ -4,7 +4,13 @@
  */
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, PositiveInt } from "./baseSchemas.ts";
+import {
+  IsoDateTime,
+  PositiveInt,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TurnItemId,
+} from "./baseSchemas.ts";
 
 /** What the store tells about a login. It never tells the password or the 2-factor key. */
 export const LoginSummary = Schema.Struct({
@@ -56,6 +62,61 @@ export const LoginSaveInput = Schema.Struct({
 });
 export type LoginSaveInput = typeof LoginSaveInput.Type;
 
+/** What an agent can say a login needs: a password or else a key, and a 2-factor setup key. */
+export const LoginNeed = Schema.Literals(["password", "key", "setupKey"]);
+export type LoginNeed = typeof LoginNeed.Type;
+
+/** A login as it was saved on an agent's card: what the agent hears of it, which is no value. */
+export const LoginSaved = Schema.Struct({
+  id: PositiveInt,
+  name: Schema.String,
+  sites: Schema.Array(Schema.String),
+  userName: Schema.String,
+});
+export type LoginSaved = typeof LoginSaved.Type;
+
+/** A login an agent asks the owner to save, in the agent's words. A card holds no value. */
+export const LoginRequest = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  sites: Schema.Array(Schema.String),
+  /** Empty for a key, or when the agent doesn't know it. */
+  userName: Schema.String,
+  /** `LoginNeed`s. Any string, so a card still shows in an app that doesn't know a newer one. */
+  needs: Schema.Array(Schema.String),
+  /** The open tab the agent wants to sign in with it once it is saved. */
+  signIn: Schema.optionalKey(Schema.Struct({ tab: Schema.String, site: Schema.String })),
+  /** Once it is saved: as what, and whether the owner chose to be asked for that sign-in right away. */
+  saved: Schema.optionalKey(Schema.Struct({ login: LoginSaved, signIn: Schema.Boolean })),
+});
+export type LoginRequest = typeof LoginRequest.Type;
+
+const typed = Schema.RedactedFromValue(Schema.String);
+
+/** The owner's answer to that card, from the app to the store. A No goes the way of any private card. */
+export const LoginRequestAnswerInput = Schema.Struct({
+  threadId: ThreadId,
+  turnItemId: TurnItemId,
+  login: Schema.Union([
+    /** Only the values of a login that is there: its name, sites and user name stay. */
+    Schema.Struct({
+      replace: PositiveInt,
+      password: Schema.optionalKey(typed),
+      setupKey: Schema.optionalKey(typed),
+    }),
+    Schema.Struct({
+      name: Schema.String,
+      sites: Schema.Array(Schema.String),
+      userName: Schema.String,
+      password: typed,
+      setupKey: Schema.optionalKey(typed),
+      /** The owner saw that there is one for the same site and user name, and wants a second. */
+      second: Schema.optionalKey(Schema.Literal(true)),
+    }),
+  ]),
+  signIn: Schema.Boolean,
+});
+export type LoginRequestAnswerInput = typeof LoginRequestAnswerInput.Type;
+
 export const LoginDeleteInput = Schema.Struct({ id: PositiveInt });
 export type LoginDeleteInput = typeof LoginDeleteInput.Type;
 
@@ -72,6 +133,7 @@ export const LOGIN_FAILURE_MESSAGES = {
   invalid_password: "Give a password or key of at most 4096 characters, on one line.",
   invalid_setup_key:
     "That is no 2-factor setup key. Paste the key a site shows, or its otpauth:// link.",
+  exists: "There is already a login for this site and user name.",
   not_found: "This login is no longer in the store.",
   full: "The login store is full. Delete a login first.",
   damaged: "The login store can't read its file. Put a downloaded copy back on the server.",

@@ -13,7 +13,9 @@ export type NeedsYouDraft =
       readonly kind: "answers";
       readonly requestId: string;
       readonly answers: Readonly<Record<string, PendingUserInputDraftAnswer>>;
-    };
+    }
+  // A login's card was begun. What was typed there stays in the card, which holds a password.
+  | { readonly kind: "login" };
 
 interface Kept {
   readonly draft: NeedsYouDraft;
@@ -138,7 +140,7 @@ export const answerStarted = (
 
 /** What has been typed in a started answer, to keep in sight when its card is gone. */
 export const draftWords = (draft: NeedsYouDraft | null): string =>
-  draft === null
+  draft === null || draft.kind === "login"
     ? ""
     : draft.kind === "reason"
       ? draft.text.trim()

@@ -14,7 +14,14 @@ import { startLogins } from "./demo-logins.ts";
 import { adviseOn, askedLast, encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
 import { giveChat, startWork } from "./demo-dispatcher.ts";
 import { lengthenChats } from "./demo-long-chats.ts";
-import { addSeedOrder, addThread, askForLogin } from "./demo-secret.ts";
+import {
+  addLoginThreads,
+  addSeedOrder,
+  addThread,
+  askForLogin,
+  askToSave,
+  declineToSave,
+} from "./demo-secret.ts";
 import { waterTicket } from "./demo-tickets.ts";
 
 export interface Demo {
@@ -28,7 +35,7 @@ export interface Demo {
   readonly askMerge: (
     key: string,
   ) => Effect.Effect<unknown, ScenarioError, ChildProcessSpawner.ChildProcessSpawner>;
-  /** Takes back every question, so that nothing waits. */
+  /** Takes back every question and declines the logins asked for, so that nothing waits. */
   readonly withdrawAll: Effect.Effect<void, ScenarioError, ChildProcessSpawner.ChildProcessSpawner>;
   /** Brings back the logins that the walk deleted. */
   readonly refillLogins: Effect.Effect<void>;
@@ -130,6 +137,7 @@ export const startDemo = Effect.fn("startDemo")(
       // Below the seed order, which an open Duo's list has no room for further down.
       minutes: 1510,
     });
+    yield* addLoginThreads(dbPath, garden);
     yield* lengthenChats(dbPath);
     yield* serve;
     yield* askForLogin(dbPath);
@@ -181,6 +189,7 @@ export const startDemo = Effect.fn("startDemo")(
         Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }),
       );
     }
+    yield* askToSave(dbPath);
 
     const withdraw = (which: (name: string) => boolean) =>
       run("node", cli("workflow", "questions", "--json", "--base-dir", baseDir)).pipe(
@@ -208,7 +217,9 @@ export const startDemo = Effect.fn("startDemo")(
       }),
       askMerge: (key) =>
         withdraw((name) => name === mergeOf(12)).pipe(Effect.andThen(ask("merge", key))),
-      withdrawAll: withdraw(() => true),
+      withdrawAll: Effect.all([withdraw(() => true), declineToSave(baseDir, port)], {
+        discard: true,
+      }).pipe(Effect.mapError((error) => new ScenarioError({ message: String(error) }))),
       refillLogins: loginStore.refill,
     } satisfies Demo;
   },

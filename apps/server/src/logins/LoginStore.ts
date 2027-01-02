@@ -6,7 +6,7 @@
  */
 import * as NodeNet from "node:net";
 
-import type { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import { type AuthSessionId, PositiveInt } from "@t3tools/contracts/baseSchemas";
 import {
   LoginFailureReason,
   type LoginDeleteInput,
@@ -77,12 +77,14 @@ const Used = Schema.Struct({
 });
 export type UsedLogin = typeof Used.Type;
 const Done = Schema.Struct({ ok: Schema.Literal(true) });
+const Added = Schema.Struct({ ok: Schema.Literal(true), id: PositiveInt });
 const File = Schema.Struct({ ok: Schema.Literal(true), file: Schema.String });
 
 const encodeRequest = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeListed = Schema.decodeEffect(Schema.fromJsonString(Schema.Union([Listed, Refusal])));
 const decodeUsed = Schema.decodeEffect(Schema.fromJsonString(Schema.Union([Used, Refusal])));
 const decodeDone = Schema.decodeEffect(Schema.fromJsonString(Schema.Union([Done, Refusal])));
+const decodeAdded = Schema.decodeEffect(Schema.fromJsonString(Schema.Union([Added, Refusal])));
 const decodeFile = Schema.decodeEffect(Schema.fromJsonString(Schema.Union([File, Refusal])));
 const isRefusal = Schema.is(Refusal);
 const isReason = Schema.is(LoginFailureReason);
@@ -178,11 +180,14 @@ export class LoginStore extends Context.Service<
   LoginStore,
   {
     readonly list: Effect.Effect<LoginList, LoginStoreError>;
-    /** `session` is the signed-in app that asks; without one the store is not even asked. */
+    /**
+     * The saved login's number. `session` is the signed-in app that asks; without one the store is not
+     * even asked.
+     */
     readonly save: (
       input: LoginSaveInput,
       session: AuthSessionId | undefined,
-    ) => Effect.Effect<void, LoginStoreError>;
+    ) => Effect.Effect<number, LoginStoreError>;
     readonly delete: (
       input: LoginDeleteInput,
       session: AuthSessionId | undefined,
@@ -234,15 +239,16 @@ export const make = Effect.gen(function* () {
   const present = <A>(asked: Effect.Effect<A, LoginStoreError | NoStore>) =>
     asked.pipe(Effect.catchTags({ NoStore: () => Effect.fail(failed("unreachable")) }));
 
-  const change = Effect.fnUntraced(function* (
+  const change = Effect.fnUntraced(function* <A, E>(
     session: AuthSessionId | undefined,
+    decode: (text: string) => Effect.Effect<A | typeof Refusal.Type, E>,
     request: (id: string) => object,
   ) {
     if (session === undefined) return yield* failed("unconfirmed");
     const id = yield* newNumber;
-    yield* Effect.acquireUseRelease(
+    return yield* Effect.acquireUseRelease(
       Effect.sync(() => changes.set(id, session)),
-      () => ask(decodeDone, request(id)).pipe(present),
+      () => ask(decode, request(id)).pipe(present),
       () => Effect.sync(() => changes.delete(id)),
     );
   });
@@ -286,23 +292,27 @@ export const make = Effect.gen(function* () {
               NoStore: () => Effect.succeed<LoginList>({ store: "missing", logins: [] }),
             }),
           ),
-    save: Effect.fn("LoginStore.save")((input, session) =>
-      change(session, (id) => ({
-        ...(input.id === undefined ? { op: "add" } : { op: "change", id: input.id }),
-        change: id,
-        login: {
-          name: input.name,
-          sites: input.sites,
-          user_name: input.userName,
-          ...(input.password === undefined ? {} : { password: Redacted.value(input.password) }),
-          ...(input.setupKey === undefined
-            ? {}
-            : { setup_key: input.setupKey === null ? null : Redacted.value(input.setupKey) }),
-        },
-      })),
-    ),
+    save: Effect.fn("LoginStore.save")(function* (input, session) {
+      const { id, name, sites, userName, password, setupKey } = input;
+      const login = {
+        name,
+        sites,
+        user_name: userName,
+        ...(password === undefined ? {} : { password: Redacted.value(password) }),
+        ...(setupKey === undefined
+          ? {}
+          : { setup_key: setupKey === null ? null : Redacted.value(setupKey) }),
+      };
+      if (id === undefined) {
+        return (yield* change(session, decodeAdded, (change) => ({ op: "add", change, login }))).id;
+      }
+      yield* change(session, decodeDone, (change) => ({ op: "change", id, change, login }));
+      return id;
+    }),
     delete: Effect.fn("LoginStore.delete")((input, session) =>
-      change(session, (id) => ({ op: "delete", change: id, id: input.id })),
+      change(session, decodeDone, (id) => ({ op: "delete", change: id, id: input.id })).pipe(
+        Effect.asVoid,
+      ),
     ),
     file: ask(decodeFile, { op: "file" }).pipe(
       present,

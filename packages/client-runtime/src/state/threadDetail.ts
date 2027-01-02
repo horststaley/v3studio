@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { isOpenLoginRequest, type LoginRequestItem } from "../loginRequest.ts";
 import { runAtomCommand } from "./runtime.ts";
 import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
@@ -136,6 +137,24 @@ function isPendingRequestItem(item: TurnItem, pendingIds: ReadonlySet<string>): 
     (item.type === "approval_request" || item.type === "user_input_request") &&
     pendingIds.has(item.requestId)
   );
+}
+
+/** The login a run of this thread waits for, asked for here and not in a thread it was forked from. */
+function makePendingLoginRequestSelector() {
+  let previous: OrchestrationV2ThreadProjection["visibleTurnItems"] | null = null;
+  let value: LoginRequestItem | null = null;
+  return (state: EnvironmentThreadState): LoginRequestItem | null => {
+    const rows = Option.getOrNull(state.data)?.visibleTurnItems ?? null;
+    if (rows === previous) return value;
+    previous = rows;
+    value = null;
+    for (const { item, visibility } of rows ?? []) {
+      if (item.type !== "secret_request" || !isOpenLoginRequest(item, visibility)) continue;
+      value = item;
+      break;
+    }
+    return value;
+  };
 }
 
 // Queued text, attachments and attribution all come from the message, so its identity covers them.
@@ -1078,6 +1097,11 @@ export function createEnvironmentThreadDetailAtoms<E>(
     makePendingRequestsSelector,
   );
 
+  const pendingLoginRequestAtomFamily = stateFamily(
+    "environment-thread-pending-login-request",
+    makePendingLoginRequestSelector,
+  );
+
   const statusAtomFamily = Atom.family((key: string) =>
     Atom.make((get) => get(threadStateValueAtomFamily(key)).status).pipe(
       Atom.setIdleTTL(0),
@@ -1126,6 +1150,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
     updatedAtAtom: (ref: ScopedThreadRef) => updatedAtAtomFamily(threadKey(ref)),
     lastVisitedAtAtom: (ref: ScopedThreadRef) => lastVisitedAtAtomFamily(threadKey(ref)),
     pendingRequestsAtom: (ref: ScopedThreadRef) => pendingRequestsAtomFamily(threadKey(ref)),
+    pendingLoginRequestAtom: (ref: ScopedThreadRef) =>
+      pendingLoginRequestAtomFamily(threadKey(ref)),
     queueWorkflowAtom: (ref: ScopedThreadRef) => queueWorkflowAtomFamily(threadKey(ref)),
     queuedCountAtom: (ref: ScopedThreadRef) => queuedCountAtomFamily(threadKey(ref)),
     runStopAtom: (ref: ScopedThreadRef) => runStopAtomFamily(threadKey(ref)),

@@ -1,3 +1,4 @@
+import { isOpenLoginRequest } from "@t3tools/client-runtime/login-request";
 import { useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { WorkLogBlock } from "./WorkLog";
@@ -5,6 +6,7 @@ import { use } from "react";
 import { V2LifecycleRow } from "./V2LifecycleRow";
 import { HandoffRequestCard } from "./HandoffRequestCard";
 import { LinkRequestCard } from "./LinkRequestCard";
+import { LoginRequestCard } from "./LoginRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { TimelineRowCtx, type TimelineRow } from "./timelineRowContext";
 
@@ -49,6 +51,9 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     );
   }
   if (item.type === "secret_request") {
+    if (isOpenLoginRequest(item, visibility)) {
+      return <LoginRequestCard environmentId={ctx.activeThreadEnvironmentId} item={item} />;
+    }
     return (
       <SecretRequestCard
         environmentId={ctx.activeThreadEnvironmentId}

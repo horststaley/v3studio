@@ -8,6 +8,7 @@ import {
   answerStarted,
   draftAfterAnswer,
   draftIsResolved,
+  draftWords,
 } from "./needsYouDrafts.ts";
 
 const question = (runId: string, asking: string) => ({
@@ -154,6 +155,12 @@ describe("a started answer in Needs you", () => {
     const next = { kind: "answers", requestId: "r2", answers: {} } as const;
     expect(draftAfterAnswer(next, "r1")).toBe(next);
     expect(draftAfterAnswer(next, "r2")).toBeNull();
+  });
+
+  it("is started on a login's card, with nothing of what was typed there to show", () => {
+    const login = { kind: "login" } as const;
+    expect(answerStarted({ kind: "thread", request: "input" }, login)).toBe(true);
+    expect(draftWords(login)).toBe("");
   });
 
   it("isn't started on a thread that now shows an approval", () => {
