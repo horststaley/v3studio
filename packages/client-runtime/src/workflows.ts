@@ -6,6 +6,7 @@ import { PROJECT_SETUP_WORKFLOW } from "@t3tools/contracts/projectSetup";
 import {
   PROOF_TURNS,
   WorkflowIssueAddress,
+  WorkflowMergeChange,
   WorkflowPullRequestAddress,
   WorkflowReferenceKind,
   type WorkflowQuestion,
@@ -63,6 +64,11 @@ export interface WorkflowQuestionView {
    * with `data.advice`. Null when it named none.
    */
   readonly adviceChoice: string | null;
+  /**
+   * What a merge question says of the change, which the card shows above `body`'s small line: the
+   * workflow gave it as `data.change`. Null when it gave none.
+   */
+  readonly change: WorkflowMergeChange | null;
 }
 
 function field(value: unknown, key: string): unknown {
@@ -73,6 +79,8 @@ function field(value: unknown, key: string): unknown {
 
 const text = (value: unknown): string | null =>
   typeof value === "string" && value.trim() !== "" ? value : null;
+
+const readMergeChange = Schema.decodeUnknownOption(WorkflowMergeChange);
 
 /**
  * What a question shows. `request` is whatever the workflow handed `ask`, so a part that is
@@ -127,6 +135,7 @@ export function readWorkflowQuestion(question: WorkflowQuestion): WorkflowQuesti
         : null,
     adviceChoice:
       Array.isArray(choices) && choices.includes(adviceChoice) ? text(adviceChoice) : null,
+    change: Option.getOrNull(readMergeChange(field(field(question.request, "data"), "change"))),
   };
 }
 
@@ -155,6 +164,43 @@ export function workflowPicturedSteps(
         : [{ name: step.name, label: workflowStepLabel(step), pictures, picturesRefused }];
     })
     .reverse();
+}
+
+const PAIRED_CAPTION = /^(before|after):\s*(.+)$/is;
+
+/**
+ * A step's pictures in the rows they show in: one alone, or a screen before the change and the same
+ * screen after it, which the loop's builder sends with one view and one caption after "Before: " and
+ * "After: ".
+ */
+export function workflowPictureRows(
+  pictures: ReadonlyArray<WorkflowStepPicture>,
+): ReadonlyArray<
+  readonly [WorkflowStepPicture] | readonly [WorkflowStepPicture, WorkflowStepPicture]
+> {
+  const left = [...pictures];
+  const rows: Array<
+    readonly [WorkflowStepPicture] | readonly [WorkflowStepPicture, WorkflowStepPicture]
+  > = [];
+  for (let picture = left.shift(); picture !== undefined; picture = left.shift()) {
+    const one = picture;
+    const [, when, what] = PAIRED_CAPTION.exec(one.caption) ?? [];
+    const other = left.findIndex((candidate) => {
+      const [, otherWhen, otherWhat] = PAIRED_CAPTION.exec(candidate.caption) ?? [];
+      return (
+        when !== undefined &&
+        otherWhen !== undefined &&
+        candidate.view === one.view &&
+        otherWhat === what &&
+        otherWhen.toLowerCase() !== when.toLowerCase()
+      );
+    });
+    const pair = other === -1 ? undefined : left.splice(other, 1)[0];
+    rows.push(
+      pair === undefined ? [one] : when?.toLowerCase() === "before" ? [one, pair] : [pair, one],
+    );
+  }
+  return rows;
 }
 
 /** What a question says of a picture not taken at the commit it asks about. */
