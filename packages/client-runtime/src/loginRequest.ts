@@ -10,11 +10,12 @@ import type {
   LoginSummary,
 } from "@t3tools/contracts/login";
 import { LoginStoreError } from "@t3tools/contracts/login";
+import { SecretRequestError } from "@t3tools/contracts/secretRequest";
 import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
 import { LOGIN_ONCE, loginsAlike, loginShown, loginTabCard } from "@t3tools/shared/logins";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { mSource, type M } from "gt-i18n";
+import { msg, mSource, type M } from "gt-i18n";
 
 import { readSignedQuestion, type SignedQuestion } from "./signedAnswer.ts";
 import { secretRequestFailureMessage, type SecretRequestItem } from "./secretRequest.ts";
@@ -87,12 +88,23 @@ export function loginRequestAnswer(
 }
 
 const isStoreError = Schema.is(LoginStoreError);
+const isRequestError = Schema.is(SecretRequestError);
+
+/** True of a save and of a no alike. After a save, the card then finds the login and offers to replace it. */
+const REQUEST_PROBLEMS: Partial<Record<SecretRequestError["reason"], string>> = {
+  already_answered: msg("This request was already answered."),
+  record_failed: msg("The agent couldn't be told your answer. Try again."),
+};
 
 /** What the card shows, and at which field, when the login wasn't saved. Never what was typed. */
 export const loginRequestProblem = (failure: unknown, resolve: M = mSource): LoginProblem =>
   isStoreError(failure)
     ? loginProblem(failure, resolve)
-    : { text: secretRequestFailureMessage(failure, resolve) };
+    : {
+        text:
+          (isRequestError(failure) && resolve(REQUEST_PROBLEMS[failure.reason])) ||
+          secretRequestFailureMessage(failure, resolve),
+      };
 
 /** The open tab the login could sign in on right away, while the sites typed still have its site. */
 export const loginRequestSignIn = (

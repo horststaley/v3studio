@@ -28,6 +28,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { KeyRoundIcon } from "lucide-react";
 import { type ComponentProps, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { loginEnvironment } from "../../state/logins";
 import { useProject } from "../../state/entities";
@@ -36,7 +37,7 @@ import { serverEnvironment } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
-import { SecretRequestField } from "./SecretRequestCard";
+import { SecretRequestField, useFillFromPaste } from "./SecretRequestCard";
 
 const SILENT = {
   // The failure's cause holds the request; keep it out of the console.
@@ -74,6 +75,17 @@ export function LoginRequestCard(props: {
     setProblem(null);
     setDraft((current) => ({ ...current, ...patch }));
   };
+  const setPassword = (password: string, made = false) => {
+    setIsMade(made);
+    update({ password });
+  };
+  const formRef = useRef<HTMLFormElement>(null);
+  useFillFromPaste(environmentId, item.threadId, (value) => {
+    if (inFlight.current || draft.password !== "") return false;
+    flushSync(() => setPassword(value));
+    formRef.current?.ownerDocument.getElementById(`${id}-password`)?.focus();
+    return true;
+  });
 
   const send = async (run: () => ReturnType<typeof answer | typeof answerSecret>) => {
     if (inFlight.current) return;
@@ -131,8 +143,8 @@ export function LoginRequestCard(props: {
         invalid={problem?.field === key}
         describedBy={`${id}-note ${id}-problem`}
         onChange={(value) => {
-          if (key === "password") setIsMade(false);
-          update({ [key]: value });
+          if (key === "password") setPassword(value);
+          else update({ [key]: value });
         }}
       />
       {problem?.field === key ? <Problem id={`${id}-problem`} text={problem.text} /> : null}
@@ -141,6 +153,7 @@ export function LoginRequestCard(props: {
 
   return (
     <form
+      ref={formRef}
       data-v2-item-type={item.type}
       data-login-request
       className="flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1"
@@ -189,10 +202,7 @@ export function LoginRequestCard(props: {
               size="xs"
               variant="outline"
               disabled={busy}
-              onClick={() => {
-                update({ password: makePassword(randomBytes) });
-                setIsMade(true);
-              }}
+              onClick={() => setPassword(makePassword(randomBytes), true)}
             >
               <T>Make a strong password</T>
             </Button>

@@ -75,6 +75,13 @@ function answerValues(
 
 type Threads = ThreadManagementService.ThreadManagementService["Service"];
 
+const answerLock = Semaphore.makeUnsafe(1);
+/**
+ * One answer at a time to any private card, a login's too. Two racing answers could otherwise each
+ * keep some of their values, or a login could be stored while the agent is told of a no.
+ */
+export const oneAnswerAtATime = answerLock.withPermits(1);
+
 /** A card that still waits for its answer, in a run that still goes on. */
 export const pendingCard = Effect.fn("SecretRequests.pendingCard")(function* (
   threads: Threads,
@@ -212,9 +219,6 @@ const make = Effect.gen(function* () {
     return value;
   });
 
-  // One answer at a time: fields are stored one by one, so two racing answers could otherwise
-  // each keep some of their values on one card.
-  const answerLock = yield* Semaphore.make(1);
   const answer: SecretRequests["Service"]["answer"] = Effect.fn("SecretRequests.answer")(function* (
     input,
   ) {
@@ -228,7 +232,7 @@ const make = Effect.gen(function* () {
     if (item.login !== undefined && input.answer.type !== "decline") {
       return yield* new SecretRequestError({ reason: "fields_mismatch" });
     }
-    // Overwrite before recording under answerLock so retries replace stale values from failed attempts.
+    // Overwrite before recording under the answer lock so retries replace stale values from failed attempts.
     const values =
       input.answer.type === "decline"
         ? undefined
@@ -293,7 +297,7 @@ const make = Effect.gen(function* () {
       yield* removeAnswered(input.threadId, item);
       return yield* new SecretRequestError({ reason: "agent_stopped" });
     }
-  }, answerLock.withPermits(1));
+  }, oneAnswerAtATime);
 
   const savedRef: SecretRequests["Service"]["savedRef"] = Effect.fn("SecretRequests.savedRef")(
     function* (input) {

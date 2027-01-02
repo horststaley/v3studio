@@ -32,6 +32,8 @@ import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
@@ -48,6 +50,8 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as LoginRequests from "../logins/LoginRequests.ts";
+import * as LoginStore from "../logins/LoginStore.ts";
 import * as SecretRequests from "./SecretRequests.ts";
 
 const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
@@ -120,6 +124,7 @@ const withService = <A, E>(
     readonly storedValues: Effect.Effect<ReadonlyArray<string>>;
     readonly storedNames: Effect.Effect<ReadonlyArray<string>>;
     readonly dispatched: Array<OrchestrationV2ServerCommand>;
+    readonly threads: ThreadManagementService.ThreadManagementService["Service"];
   }) => Effect.Effect<A, E>,
   options: {
     readonly threadId?: ThreadId;
@@ -411,7 +416,8 @@ const withService = <A, E>(
         Effect.map((entries) => entries.map(([name]) => name)),
         Effect.orDie,
       );
-      return yield* body({ service, storedValues, storedNames, dispatched });
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      return yield* body({ service, storedValues, storedNames, dispatched, threads });
     }).pipe(Effect.provide(layerAll));
   }).pipe(Effect.provide(NodeServices.layer));
 
@@ -475,6 +481,64 @@ it.effect("a login asked for is stored nowhere here, and a no to it is told", ()
         assert.deepInclude(firstSecretRecord(dispatched), { secretStatus: "declined", login });
       }),
     { login },
+  ),
+);
+
+it.effect("a login's save and a no from two devices leave the store and the card agreed", () =>
+  Effect.forEach(["save", "decline"], (first) =>
+    withService(
+      ({ service, threads }) =>
+        Effect.gen(function* () {
+          const stored: Array<string> = [];
+          const logins = yield* LoginRequests.LoginRequests.pipe(
+            Effect.provide(
+              LoginRequests.layer.pipe(
+                Layer.provide(
+                  Layer.mergeAll(
+                    Layer.succeed(ThreadManagementService.ThreadManagementService, threads),
+                    Layer.succeed(LoginStore.LoginStore, {
+                      list: Effect.succeed({ store: "ready", logins: [] }),
+                      // Long enough for the other device's answer to come in meanwhile.
+                      save: ({ name }) =>
+                        Effect.forEach(Array.from({ length: 200 }), () => Effect.yieldNow).pipe(
+                          Effect.andThen(Effect.sync(() => stored.push(name))),
+                        ),
+                    } as Partial<LoginStore.LoginStore["Service"]> as never),
+                  ),
+                ),
+              ),
+            ),
+          );
+          const { needs: _needs, ...typed } = login;
+          const save = logins.answer(
+            {
+              threadId,
+              turnItemId,
+              login: { ...typed, password: Redacted.make("Winter-Kettle-41") },
+              signIn: false,
+            },
+            undefined,
+          );
+          const decline = service.answer({ threadId, turnItemId, answer: { type: "decline" } });
+          const answers = yield* Effect.forEach(
+            first === "save" ? [save, decline] : [decline, save],
+            (answer) => Effect.result(Effect.asVoid(answer)),
+            { concurrency: 2 },
+          );
+          assert.deepEqual(
+            answers.map((answer) => (Result.isFailure(answer) ? answer.failure.reason : "taken")),
+            ["taken", "already_answered"],
+          );
+          const { turnItems } = yield* threads.getThreadRecords(threadId, ["turnItems"], {
+            turnItemTypes: ["secret_request"],
+            messageRoles: [],
+          });
+          const [card] = turnItems;
+          assert.deepInclude(card, { secretStatus: first === "save" ? "saved" : "declined" });
+          assert.deepEqual(stored, first === "save" ? [login.name] : []);
+        }),
+      { login },
+    ),
   ),
 );
 

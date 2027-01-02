@@ -91,6 +91,11 @@ describe("the card's answer", () => {
     );
     const gone = loginRequestProblem(new SecretRequestError({ reason: "agent_stopped" }));
     expect(gone.text).toContain("has stopped");
+    // Said after a save and after a no, neither of which is a "secret" here.
+    for (const reason of ["record_failed", "already_answered"] as const) {
+      const { text } = loginRequestProblem(new SecretRequestError({ reason }));
+      expect(text).not.toMatch(/secret|saved/i);
+    }
     expect(loginRequestProblem(new Error("Winter-Kettle")).text).not.toContain("Winter");
   });
 });

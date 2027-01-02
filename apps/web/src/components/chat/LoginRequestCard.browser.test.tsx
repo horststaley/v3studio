@@ -17,6 +17,7 @@ import "~/index.css";
 import { act, render } from "../../../test/render";
 import { loginEnvironment } from "../../state/logins";
 import { LoginRequestCard } from "./LoginRequestCard";
+import { fillPendingSecretRequest } from "./SecretRequestCard";
 
 const item = {
   id: TurnItemId.make("card-1"),
@@ -123,6 +124,18 @@ it("says that the login is there, and replaces its password only by its own butt
   await userEvent.click(button("Replace its password or key"));
   await vi.waitFor(() => expect(sent).toHaveLength(1));
   expect(values(sent[0]!.login)).toEqual({ replace: 3, password: "made-up" });
+});
+
+it("takes a key pasted in the composer, while its own field is empty", async () => {
+  const { card } = await open({ login: { needs: ["key"] } });
+  await using _card = card;
+  const paste = (key: string) =>
+    act(() => fillPendingSecretRequest(EnvironmentId.make("env-garden"), item.threadId, key));
+  expect(await paste("made-up")).toBe(true);
+  const key = input("Password or key");
+  expect([key.value, document.activeElement]).toEqual(["made-up", key]);
+  expect(await paste("another")).toBe(false);
+  expect(key.value).toBe("made-up");
 });
 
 it("keeps what was typed when this device isn't one that may save", async () => {

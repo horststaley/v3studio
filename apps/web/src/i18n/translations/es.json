@@ -187,6 +187,8 @@
   "961568ec31c542e9": [["first"], " y ", ["second"]],
   "ece098da718ddc46": [["first"], " y ", ["last"]],
   "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
+  "653d148492ea23c3": "Esta solicitud ya fue respondida.",
+  "63e39cf4242dc337": "No se pudo comunicar tu respuesta al agente. Inténtalo de nuevo.",
   "02e51bc910b0155a": "Todos los agentes de este entorno lo reciben.",
   "bf4c74081225126d": "Solo los agentes que trabajan en este proyecto lo reciben.",
   "c11300489c517d29": "T3 Code ya tiene un servidor con este nombre.",

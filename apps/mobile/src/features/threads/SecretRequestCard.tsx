@@ -66,6 +66,22 @@ export function fillPendingSecretRequest(
   return requests ? [...requests].reverse().some((fill) => fill(value)) : false;
 }
 
+/** Takes a lone key pasted in the thread's composer; `fill` says whether the card had a field for it. */
+export function useFillFromPaste(environmentId: EnvironmentId, threadId: string, fill: FillSecret) {
+  const onPaste = useEffectEvent(fill);
+  const requestKey = `${environmentId}\u0000${threadId}`;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register the mounted request as a paste target for this thread
+  useEffect(() => {
+    const requests = pendingRequests.get(requestKey) ?? new Set<FillSecret>();
+    const take = (value: string) => onPaste(value);
+    pendingRequests.set(requestKey, requests.add(take));
+    return () => {
+      requests.delete(take);
+      if (!requests.size) pendingRequests.delete(requestKey);
+    };
+  }, [requestKey]);
+}
+
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
 const EMPTY_SECRET_PROVIDERS: ServerSettings["secretProviders"] = {};
 
@@ -175,7 +191,7 @@ function PendingSecretRequestForm(props: {
   // Submit then a tap can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
   const inputRefs = useRef<Array<SecretTextInputHandle | null>>([]);
-  const fill = useEffectEvent((value: string) => {
+  useFillFromPaste(props.environmentId, item.threadId, (value) => {
     if (inFlight.current || source !== null) return false;
     const input = inputs.find(
       (candidate) => candidate.secret && !secretRequestValue(values, candidate.key).trim(),
@@ -185,17 +201,6 @@ function PendingSecretRequestForm(props: {
     setValues((current) => ({ ...current, [input.key]: value }));
     return true;
   });
-  const requestKey = `${props.environmentId}\u0000${item.threadId}`;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register the mounted request as a paste target for this thread
-  useEffect(() => {
-    const requests = pendingRequests.get(requestKey) ?? new Set<FillSecret>();
-    const take = (value: string) => fill(value);
-    pendingRequests.set(requestKey, requests.add(take));
-    return () => {
-      requests.delete(take);
-      if (!requests.size) pendingRequests.delete(requestKey);
-    };
-  }, [requestKey]);
 
   const send = async (reply: SecretRequestReply) => {
     const input = secretRequestAnswerInput(item, reply);

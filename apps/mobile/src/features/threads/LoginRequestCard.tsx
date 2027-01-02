@@ -43,7 +43,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { phoneKeyAtom, readPhoneKeyAgain } from "../signed-yes/phoneKey";
 import { signLoginOnce } from "../signed-yes/signLoginOnce";
-import { type FieldFocusChange, SecretRequestField } from "./SecretRequestCard";
+import { type FieldFocusChange, SecretRequestField, useFillFromPaste } from "./SecretRequestCard";
 
 const SILENT = {
   // The failure's cause holds the request; keep it out of the console.
@@ -85,15 +85,29 @@ export function LoginRequestCard(props: {
   const inFlight = useRef(false);
   const asks = loginRequestAsks(item.login);
   const match = loginRequestMatch(draft, logins?.logins ?? []);
-  // Offered only where this phone can sign that Yes itself.
+  // Offered only where this phone can sign that Yes itself, for which it must know who asks.
   const signIn =
-    AsyncResult.isSuccess(key) && key.value !== null && canAnswer && !asks.isKey
+    thread &&
+    project &&
+    AsyncResult.isSuccess(key) &&
+    key.value !== null &&
+    canAnswer &&
+    !asks.isKey
       ? loginRequestSignIn(item.login, match?.sites ?? typedLoginSites(draft.sites))
       : undefined;
   const update = (patch: Partial<LoginDraft>) => {
     setProblem(null);
     setDraft((current) => ({ ...current, ...patch }));
   };
+  const setPassword = (password: string, made = false) => {
+    setIsMade(made);
+    update({ password });
+  };
+  useFillFromPaste(environmentId, item.threadId, (value) => {
+    if (inFlight.current || draft.password !== "") return false;
+    setPassword(value);
+    return true;
+  });
 
   const send = async (run: () => ReturnType<typeof answer | typeof answerSecret>) => {
     if (inFlight.current) return;
@@ -151,8 +165,8 @@ export function LoginRequestCard(props: {
         value={draft[name]}
         editable={!busy}
         onChangeText={(value) => {
-          if (name === "password") setIsMade(false);
-          update({ [name]: value });
+          if (name === "password") setPassword(value);
+          else update({ [name]: value });
         }}
         onSubmitEditing={() => {}}
         onFieldFocusChange={props.onFieldFocusChange ?? NO_FOCUS_CHANGE}
@@ -197,10 +211,12 @@ export function LoginRequestCard(props: {
             size="compact"
             label={gt`Make a strong password`}
             disabled={busy}
-            onPress={() => {
-              update({ password: makePassword((count) => ExpoCrypto.getRandomBytes(count)) });
-              setIsMade(true);
-            }}
+            onPress={() =>
+              setPassword(
+                makePassword((count) => ExpoCrypto.getRandomBytes(count)),
+                true,
+              )
+            }
           />
           {isMade ? (
             <Text accessibilityLiveRegion="polite" className="text-xs text-foreground-muted">
@@ -221,17 +237,22 @@ export function LoginRequestCard(props: {
       {canSave ? null : <Problem text={loginProblem("unconfirmed", m).text} />}
       <View className="gap-2">
         {signIn === undefined ? null : (
-          <Button
-            fullWidth
-            tone="primary"
-            label={
-              match === undefined
-                ? gt`Save, and let it sign in once`
-                : gt`Replace, and let it sign in once`
-            }
-            disabled={disabled}
-            onPress={() => save(match === undefined ? "new" : { replace: match }, signIn)}
-          />
+          <>
+            <Text className="text-sm leading-5 text-foreground-muted">
+              {gt`Signing in once is for ${{ site: signIn.site }}, in the tab the agent has open there.`}
+            </Text>
+            <Button
+              fullWidth
+              tone="primary"
+              label={
+                match === undefined
+                  ? gt`Save, and let it sign in once`
+                  : gt`Replace, and let it sign in once`
+              }
+              disabled={disabled}
+              onPress={() => save(match === undefined ? "new" : { replace: match }, signIn)}
+            />
+          </>
         )}
         <Button
           fullWidth

@@ -14,10 +14,9 @@ import { loginsAlike } from "@t3tools/shared/logins";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Semaphore from "effect/Semaphore";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { pendingCard, recordAnswer } from "../secrets/SecretRequests.ts";
+import { oneAnswerAtATime, pendingCard, recordAnswer } from "../secrets/SecretRequests.ts";
 import * as LoginStore from "./LoginStore.ts";
 
 const failed = (reason: LoginStoreError["reason"]) => new LoginStoreError({ reason });
@@ -36,8 +35,6 @@ export class LoginRequests extends Context.Service<
 const make = Effect.gen(function* () {
   const store = yield* LoginStore.LoginStore;
   const threads = yield* ThreadManagementService.ThreadManagementService;
-  // One at a time, or a card answered on two devices at once would save its login twice.
-  const lock = yield* Semaphore.make(1);
 
   const toSave = Effect.fnUntraced(function* ({
     login,
@@ -74,7 +71,7 @@ const make = Effect.gen(function* () {
         });
         return saved;
       }).pipe(Effect.uninterruptible);
-    }, lock.withPermits(1)),
+    }, oneAnswerAtATime),
   });
 });
 

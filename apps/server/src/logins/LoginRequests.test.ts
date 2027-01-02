@@ -97,6 +97,8 @@ const bench = (
             Effect.suspend(() => {
               if (options.cantRecord === true) return Effect.fail("no database");
               seen.records.push(command);
+              // As the orchestrator does: a card takes one answer, and lets a later one pass by.
+              if (card.secretStatus !== "pending") return Effect.void;
               Object.assign(card, { login: command.login, secretStatus: command.secretStatus });
               return Effect.void;
             }),
