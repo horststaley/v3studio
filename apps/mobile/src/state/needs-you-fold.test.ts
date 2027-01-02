@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { goesOnFromBeside } from "./needs-you-fold";
 
 describe("the card beside the list as the phone folds", () => {
-  const open = { wide: true, cardPageOpen: false, underWay: true };
+  const open = { wide: true, cardPageOpen: false, underWay: true, reading: false };
   const closed = { ...open, wide: false };
 
   it("goes on when the phone closes, and until Back uncovers the list", () => {
@@ -29,5 +29,10 @@ describe("the card beside the list as the phone folds", () => {
     const folded = goesOnFromBeside(unfolded, { ...closed, ...page });
     expect(goesOnFromBeside(folded, closed)).toBe(false);
     expect(goesOnFromBeside(true, { ...closed, ...page })).toBe(false);
+  });
+
+  it("stays in the list when a message was open in its place", () => {
+    const reading = goesOnFromBeside(goesOnFromBeside(false, open), { ...open, reading: true });
+    expect(goesOnFromBeside(reading, closed)).toBe(false);
   });
 });

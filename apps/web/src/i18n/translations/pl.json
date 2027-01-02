@@ -137,6 +137,7 @@
   "2138a7cb544bfd26": "Odpowiedziano tutaj lub gdzie indziej albo to już nie czeka.",
   "5fc4feddc4a0242a": "To, co było już napisane:",
   "6d86065d1127537c": "Następna karta",
+  "15590d9616cabe07": "Otwarta wiadomość",
   "d07e2b7e8fb4477a": "Nie udało się wczytać pliku. Połącz się ponownie i spróbuj jeszcze raz.",
   "efae3b7c2acd13c8": "Anulowano podgląd.",
   "3e707505cd7d6d4c": "Strumieniowe podglądy plików są niedostępne w tym środowisku uruchomieniowym.",
@@ -13284,6 +13285,30 @@
   "0dba2de5d251a13e": [{ "i": 1, "v": "v" }, " wymaga powodu. Wpisz go, a potem naciśnij"],
   "6e6338dff630da85": ["Wysłać odpowiedź ", { "i": 1, "v": "v" }, "? Naciśnij"],
   "5dcc608130058a91": "Możesz przeczytać to pytanie, ale nie możesz tu na nie odpowiedzieć.",
+  "c1c96f145d27305b": ["i jeszcze ", ["count"]],
+  "b10c9e2c9b89082b": "Do przeczytania",
+  "1dfeb1a828e27ff4": "Oznacz wszystko jako przeczytane",
+  "0eccf0a55b25a53d": "Nie udało się oznaczyć jako przeczytane",
+  "8d5b2021b0d70b99": "Ten wątek czeka na Ciebie. Na jego prośbę odpowiadasz w wątku.",
+  "cd95fa8d448cef0a": "Nie udało się wysłać wiadomości.",
+  "bdcd7011861f209a": "Odpisz",
+  "7a23901780b87494": "Cała wiadomość jest w swoim czacie.",
+  "74ac5260b5c32434": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wcześniejsza nieprzeczytana odpowiedź jest w czacie."],
+        "few": [["count"], " wcześniejsze nieprzeczytane odpowiedzi są w czacie."],
+        "many": [["count"], " wcześniejszych nieprzeczytanych odpowiedzi jest w czacie."],
+        "other": [["count"], " wcześniejszej nieprzeczytanej odpowiedzi jest w czacie."]
+      }
+    ]
+  ],
+  "23d2a660fee957e4": "Wyślij",
+  "41d78ce8c11471fa": "Twoja prośba",
+  "e2c159056f66c492": "Otwórz czat",
+  "e90fd09bbedf4077": "Tę wiadomość przeczytano tutaj lub na innym urządzeniu albo w jej czacie wydarzyło się coś nowego.",
   "5a67b54b4d3b5e88": "Wybierz numerem i zatwierdź Enterem albo kliknij opcję.",
   "2c88228dcf68136f": "Kliknij opcję albo naciśnij Esc i wybierz numerem.",
   "a0853e7a9b995cd3": "Wróć do decyzji",
@@ -14307,7 +14332,9 @@
   "923df20950842c00": [["place"], " z ", ["total"]],
   "703b05c595a6ff1e": "Czeka na Twoje zatwierdzenie",
   "5d535e73a72f02ae": "Czeka na Twoją odpowiedź",
+  "261814ca1b7d1de0": "Nic nie czeka na Twoją odpowiedź.",
   "782a38c756719220": "Potrzebuje Ciebie",
+  "ec636140993b5b6f": "Wybierz wiadomość, aby przeczytać ją tutaj.",
   "ad5d0ff0c5b4309a": "Teraz nic na Ciebie nie czeka.",
   "39725e84262b8683": "Do decyzji",
   "fb06dc44f02ae7dc": "Tylko Ty możesz to zrobić",

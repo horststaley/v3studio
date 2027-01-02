@@ -124,6 +124,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   group: "keep",
   toolOverrides: "keep",
   lastResultAt: "null",
+  unreadAnswer: "null",
   lastVisitedAt: "null",
   opens: "null",
   titleRegeneration: "null",

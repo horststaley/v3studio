@@ -653,13 +653,30 @@ export const layerExecutor: Layer.Layer<
                 ),
               );
           case "checkpoint.capture":
-            return runFinalization
-              .finalize({
+            // First, so an answer shows at once and a capture that fails doesn't lose it.
+            return threads
+              .dispatch({
+                type: "thread.answer.note",
+                commandId: CommandId.make(`command:answer:${effect.request.runId}`),
                 threadId: effect.threadId,
                 runId: effect.request.runId,
-                scopeId: effect.request.scopeId,
               })
               .pipe(
+                Effect.catchCauseIf(
+                  (cause) => !Cause.hasInterruptsOnly(cause),
+                  (cause) =>
+                    Effect.logWarning("Failed to note an answer for the owner to read", {
+                      effectId: effect.id,
+                      cause,
+                    }),
+                ),
+                Effect.andThen(
+                  runFinalization.finalize({
+                    threadId: effect.threadId,
+                    runId: effect.request.runId,
+                    scopeId: effect.request.scopeId,
+                  }),
+                ),
                 // Completion bookkeeping must survive a missed live run update, including capture retries.
                 Effect.andThen(
                   threads.recoverDelegatedTask(effect.threadId, {

@@ -193,6 +193,7 @@ import { isPresentedRoute } from "./native/workspace-stack-projection";
 import { workspaceDetailRouter } from "./features/layout/workspace/workspace-detail-selection";
 import { IssueNewScreen } from "./features/issues/IssueNewScreen";
 import { NeedsYouItemRouteScreen } from "./features/needs-you/NeedsYouItemRouteScreen";
+import { UnreadAnswerRouteScreen } from "./features/needs-you/UnreadAnswerRouteScreen";
 import { ProjectSetupRouteScreen } from "./features/workflows/setup/ProjectSetupRouteScreen";
 import { ProjectSetupToolsRouteScreen } from "./features/workflows/setup/ProjectSetupTools";
 import { WorkflowSettingsBriefRouteScreen } from "./features/workflows/settings/WorkflowSettingsBriefRouteScreen";
@@ -275,6 +276,9 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
   NeedsYouItem: msg({ context: "the page listing everything waiting on the user" })`Needs you`,
+  UnreadAnswer: msg({
+    context: "heading over the agents' answers that the user hasn't read",
+  })`To read`,
   ProjectTickets: msg("Tickets"),
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
   WorkflowSettings: msg("Workflow settings"),
@@ -947,6 +951,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
     NeedsYouItem: createNativeStackScreen({
       screen: NeedsYouItemRouteScreen,
       linking: { path: "needs-you/:item" },
+      options: pageRoute(),
+    }),
+    UnreadAnswer: createNativeStackScreen({
+      screen: UnreadAnswerRouteScreen,
+      linking: { path: "needs-you/read/:read" },
       options: pageRoute(),
     }),
     WorkflowRun: createNativeStackScreen({

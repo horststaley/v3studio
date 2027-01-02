@@ -54,7 +54,9 @@ import { workflowSubjectProject } from "../workflows/WorkflowMarkdown";
 import { WorkflowQuestionCard } from "../workflows/WorkflowQuestionCard";
 import { useWorkflowSubjectOpener } from "../workflows/WorkflowSubject";
 
-export function useNeedsYouProjectTitle(item: NeedsYouItem): string | null {
+export function useNeedsYouProjectTitle(
+  item: Pick<NeedsYouItem, "projectId" | "projectEnvironmentId">,
+): string | null {
   const index = useAtomValue(
     environmentProjects.environmentProjectIndexAtom(item.projectEnvironmentId),
   );

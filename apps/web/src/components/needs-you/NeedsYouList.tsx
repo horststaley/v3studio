@@ -75,6 +75,7 @@ function ItemRow({
 export function NeedsYouList({
   items,
   unlisted,
+  toRead = false,
   openKey,
   project,
   serverLabel,
@@ -83,6 +84,8 @@ export function NeedsYouList({
   readonly items: ReadonlyArray<NeedsYouItem>;
   /** Open workflow questions the servers leave out of their lists. */
   readonly unlisted: number;
+  /** Whether there is something to read below: then it can't say that nothing needs the user. */
+  readonly toRead?: boolean;
   readonly openKey: string | undefined;
   readonly project: (item: NeedsYouItem) => ReactNode;
   readonly serverLabel: (item: NeedsYouItem) => string | null;
@@ -106,7 +109,7 @@ export function NeedsYouList({
   if (items.length === 0) {
     return (
       <p className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
-        <T>Nothing needs you right now.</T>
+        {toRead ? <T>Nothing waits for your answer.</T> : <T>Nothing needs you right now.</T>}
       </p>
     );
   }

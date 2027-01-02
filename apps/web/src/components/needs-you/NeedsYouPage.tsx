@@ -14,12 +14,13 @@ import {
   needsYouWalkFrom,
   needsYouWalkOver,
 } from "@t3tools/client-runtime/state/needs-you-walk";
+import type { UnreadAnswer } from "@t3tools/client-runtime/state/unread-answers";
 import { workflowPicturedSteps, workflowStepTitle } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useLocation, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ArrowLeftIcon, ExternalLinkIcon, PanelsTopLeftIcon } from "lucide-react";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { isElectron } from "~/env";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
@@ -31,6 +32,7 @@ import {
   needsYouBegunAtom,
   needsYouDraftAtom,
   needsYouWalkAtom,
+  unreadAnswersAtom,
 } from "../../state/needsYou";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -49,18 +51,24 @@ import {
   useNeedsYouStood,
 } from "./NeedsYouOpenCard";
 import { NeedsYouThreadCard } from "./NeedsYouThreadCard";
+import { ToReadList } from "./ToReadList";
+import { ReadAnswerPane, UnreadAnswerPane, useMarkAnswersRead } from "./UnreadAnswerPane";
 import { useNeedsYouProjectTitle } from "./useNeedsYouProjectTitle";
 
 export interface NeedsYouSearch {
   /** The open card's item; the first one when it names none or one no longer waiting. */
   readonly item?: string | undefined;
+  /** The open message of To read, which is no part of the walk from card to card. */
+  readonly read?: string | undefined;
 }
 
-function ProjectTitle({ item }: { readonly item: NeedsYouItem }) {
+type Listed = NeedsYouItem | UnreadAnswer;
+
+function ProjectTitle({ item }: { readonly item: Listed }) {
   return useNeedsYouProjectTitle(item);
 }
 
-const projectOf = (item: NeedsYouItem) => <ProjectTitle item={item} />;
+const projectOf = (item: Listed) => <ProjectTitle item={item} />;
 
 function QuestionPane({
   item,
@@ -173,18 +181,31 @@ export function NeedsYouPage() {
   const gt = useGT();
   const navigate = useNavigate();
   const router = useRouter();
-  const searched = useSearch({ from: "/_chat/needs-you" }).item;
+  const { item: searched, read: searchedRead } = useSearch({ from: "/_chat/needs-you" });
   // The route's own search comes a moment after the walk has moved, which would show the card before once more.
   const address = useLocation({
     select: ({ pathname, search }) =>
       pathname !== "/needs-you" ? null : typeof search.item === "string" ? search.item : undefined,
   });
   const named = address === null ? searched : address;
+  const readAddress = useLocation({
+    select: ({ pathname, search }) =>
+      pathname !== "/needs-you" ? null : typeof search.read === "string" ? search.read : undefined,
+  });
+  const readKey = readAddress === null ? searchedRead : readAddress;
+  const reading = readKey !== undefined;
+  const answers = useAtomValue(unreadAnswersAtom);
+  const unread = answers.find((answer) => answer.key === readKey);
+  // The open message stays when another device reads it or its chat has a newer one.
+  const [opened, setOpened] = useState(unread);
+  if (unread !== undefined && unread !== opened) setOpened(unread);
+  const message = unread ?? (opened?.key === readKey ? opened : undefined);
+  const markRead = useMarkAnswersRead();
   const items = useAtomValue(needsYou.itemsAtom);
   const unlisted = useAtomValue(needsYou.unlistedAtom);
   const [walk, step] = useAtom(needsYouWalkAtom);
   const { presentationById } = useEnvironments();
-  const servers = new Set(items.map((item) => item.environmentId));
+  const servers = new Set([...items, ...answers].map((item) => item.environmentId));
   // Wide, a card is always open beside the list; narrow, the list shows until a row is picked.
   const wide = useMediaQuery("md");
   const walkKey = needsYouOpenKey(walk);
@@ -196,8 +217,9 @@ export function NeedsYouPage() {
   // A card opened from elsewhere, whose answer was begun here when it went away.
   const begun = useAtomValue(needsYouBegunAtom(named ?? ""));
   const held = linked === undefined && named !== walkKey && begun !== null ? named : undefined;
+  // A message that is read leaves the walk where it stands.
   const first =
-    wide && linked === undefined && held === undefined && needsYouWalkOver(walk)
+    !reading && wide && linked === undefined && held === undefined && needsYouWalkOver(walk)
       ? needsYouFirst(items, walk)?.key
       : undefined;
   const begin = useEffectEvent((key: string) => step({ type: "open", key, byItself: true }));
@@ -221,7 +243,7 @@ export function NeedsYouPage() {
       : first === undefined
         ? walk
         : needsYouWalkFrom(items, first, true, walk);
-  const openKey = linked?.key ?? held ?? needsYouOpenKey(walking);
+  const openKey = reading ? undefined : (linked?.key ?? held ?? needsYouOpenKey(walking));
   const open = items.find((item) => item.key === openKey);
   const show = (key: string | undefined, replace = false) =>
     void navigate({ to: "/needs-you", search: key === undefined ? {} : { item: key }, replace });
@@ -233,7 +255,8 @@ export function NeedsYouPage() {
   // Beside the list, a card that nobody picked gets into the address once it is past the first or begun.
   const catchUp =
     behind ||
-    (wide &&
+    (!reading &&
+      wide &&
       linked === undefined &&
       held === undefined &&
       named !== walkKey &&
@@ -247,15 +270,15 @@ export function NeedsYouPage() {
   const skip = () => step({ type: "next" });
   const stood = useNeedsYouStood(walking);
   const place = walking === null || openKey === undefined ? null : needsYouPlace(walking);
+  const serverLabel = ({ environmentId }: Listed) =>
+    servers.size > 1 ? (presentationById.get(environmentId)?.entry.target.label ?? null) : null;
   const listProps = {
     items,
     unlisted,
+    toRead: answers.length > 0,
     openKey,
     project: projectOf,
-    serverLabel: (item: NeedsYouItem) =>
-      servers.size > 1
-        ? (presentationById.get(item.environmentId)?.entry.target.label ?? null)
-        : null,
+    serverLabel,
     onSelect: (key: string) => {
       step({ type: "open", key });
       if (!followed) show(key);
@@ -274,8 +297,12 @@ export function NeedsYouPage() {
   const leaveHeld = (key: string) => {
     if (!goBack(key)) show(undefined, true);
   };
-  const openThread = (environmentId: EnvironmentId, threadId: string) =>
-    void navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
+  const openThread = (environmentId: EnvironmentId, threadId: string, replace = false) =>
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId, threadId },
+      replace,
+    });
   const card =
     open === undefined ? null : open.kind === "question" ? (
       <QuestionPane
@@ -298,6 +325,21 @@ export function NeedsYouPage() {
         onAnswered={() => answered(open)}
       />
     );
+  const leaveRead = () => show(undefined, true);
+  /** Once a message is sent, the person can have opened something else meanwhile. */
+  const sent = (answer: UnreadAnswer) => {
+    void markRead([answer]);
+    const { pathname, search } = router.state.location;
+    if (pathname === "/needs-you" && search.read === answer.key) leaveRead();
+  };
+  const back = (
+    <div className="-ms-2.5 md:hidden">
+      <Button size="compact" variant="ghost" onClick={() => show(undefined, true)}>
+        <ArrowLeftIcon aria-hidden />
+        <T context="back to the Needs you list">Needs you</T>
+      </Button>
+    </div>
+  );
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
@@ -306,21 +348,63 @@ export function NeedsYouPage() {
             <T context="the page listing everything waiting on the user">Needs you</T>
           </h1>
         </WorkspacePageHeader>
-        {items.length === 0 && openKey === undefined ? (
+        {items.length === 0 && openKey === undefined && answers.length === 0 && !reading ? (
           <NeedsYouList {...listProps} />
         ) : (
           <div className="flex min-h-0 flex-1">
             <div
               className={cn(
                 "flex min-h-0 w-full shrink-0 flex-col md:w-96 md:border-e",
-                openKey !== undefined && "max-md:hidden",
+                (openKey !== undefined || reading) && "max-md:hidden",
               )}
             >
               <ScrollArea className="min-h-0 flex-1">
                 <NeedsYouList {...listProps} />
+                <ToReadList
+                  answers={answers}
+                  openKey={readKey}
+                  project={projectOf}
+                  serverLabel={serverLabel}
+                  onSelect={(key) => void navigate({ to: "/needs-you", search: { read: key } })}
+                  onMarkAll={() => void markRead(answers)}
+                />
               </ScrollArea>
             </div>
-            {openKey === undefined ? null : (
+            {reading ? (
+              <section
+                aria-label={gt`The open message`}
+                className="flex min-h-0 min-w-0 flex-1 flex-col"
+              >
+                <div className="px-5 pt-3 md:hidden">{back}</div>
+                <ScrollArea key={readKey} className="min-h-0 flex-1">
+                  <div className="max-w-[72ch] px-5 py-4">
+                    {message !== undefined ? (
+                      <UnreadAnswerPane
+                        item={message}
+                        onDone={() => {
+                          void markRead([message]);
+                          leaveRead();
+                        }}
+                        // Its chat reads it, so Back goes to the list, but not past what is written here.
+                        onOpenThread={(written) =>
+                          openThread(message.environmentId, message.thread.id, !written)
+                        }
+                        onSent={() => sent(message)}
+                      />
+                    ) : (
+                      <ReadAnswerPane
+                        itemKey={readKey}
+                        onOpenThread={(chat) => openThread(chat.environmentId, chat.threadId)}
+                      />
+                    )}
+                  </div>
+                </ScrollArea>
+              </section>
+            ) : openKey === undefined ? (
+              <p className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground max-md:hidden">
+                <T>Pick a message to read it here.</T>
+              </p>
+            ) : (
               <section
                 aria-label={gt`The open card`}
                 className="flex min-h-0 min-w-0 flex-1 flex-col"
@@ -328,12 +412,7 @@ export function NeedsYouPage() {
                 <div
                   className={cn("flex items-center gap-2 px-5 pt-3", place === null && "md:hidden")}
                 >
-                  <div className="-ms-2.5 md:hidden">
-                    <Button size="compact" variant="ghost" onClick={() => show(undefined, true)}>
-                      <ArrowLeftIcon aria-hidden />
-                      <T context="back to the Needs you list">Needs you</T>
-                    </Button>
-                  </div>
+                  {back}
                   {place === null ? null : (
                     <p className="text-xs text-muted-foreground tabular-nums">
                       {gt({

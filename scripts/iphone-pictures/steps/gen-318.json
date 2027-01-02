@@ -1,0 +1,27 @@
+[
+  {
+    "name": "to-read",
+    "press": ["control:Needs you"],
+    "shows": "control:Mark all as read",
+    "on": ["duo-folded", "pro-upright"]
+  },
+  {
+    "name": "to-read-message",
+    "press": ["control:Needs you", "every machine like it is right here in the room"],
+    "shows": "You asked",
+    "on": ["duo-folded", "pro-upright"]
+  },
+  {
+    "name": "to-read-news",
+    "press": ["control:Needs you", "DEMO-9 is merged"],
+    "shows": "1 earlier answer that you haven't read is in the chat.",
+    "on": ["duo-folded", "pro-upright"]
+  },
+  {
+    "name": "to-read-none",
+    "press": ["control:Needs you", "control:Mark all as read"],
+    "shows": "Merge DEMO-12",
+    "gone": "control:Mark all as read",
+    "on": ["duo-folded", "pro-upright"]
+  }
+]

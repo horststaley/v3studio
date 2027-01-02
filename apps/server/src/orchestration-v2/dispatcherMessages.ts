@@ -6,7 +6,7 @@ import type {
   OrchestrationV2AppThread,
   OrchestrationV2Command,
 } from "@t3tools/contracts/orchestrationV2";
-import { DISPATCHER_WORKFLOW } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import { isDispatcherThread } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -18,10 +18,6 @@ import { KeyValues, layerKeyValues } from "../workflows/stepServices.ts";
 import * as WorkflowSettings from "../workflows/WorkflowSettings.ts";
 
 type Dispatched = Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
-
-/** The thread of a project's dispatcher: the server alone writes which step a thread runs as. */
-const isDispatcherThread = (thread: Pick<OrchestrationV2AppThread, "workflowRun">) =>
-  thread.workflowRun?.role === "dispatcher" && thread.workflowRun.workflow === DISPATCHER_WORKFLOW;
 
 /** What the server alone sends, to carry on or report work of the thread. */
 const isServerWork = (message: Partial<Dispatched>) =>

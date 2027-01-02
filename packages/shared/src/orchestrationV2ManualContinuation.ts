@@ -12,17 +12,24 @@ export const AGENT_MESSAGE_ID_PREFIX = "workflow:";
 export const DISPATCHER_WORKFLOW = "loop-dispatcher";
 
 /**
+ * The thread of a project's dispatcher: the server alone writes which step a thread runs as. Another
+ * workflow's step can have the same role, so the workflow counts too.
+ */
+export const isDispatcherThread = ({
+  workflowRun,
+}: Pick<OrchestrationV2AppThread, "workflowRun">) =>
+  workflowRun?.role === "dispatcher" && workflowRun.workflow === DISPATCHER_WORKFLOW;
+
+/**
  * Whether `run` is a dispatcher's wake whose turn never started. Its workflow sends the news again
- * itself: resumed, or carried into a later turn, it would be told twice. Another workflow's step
- * can have the same role and send nothing again, so the workflow counts too.
+ * itself: resumed, or carried into a later turn, it would be told twice.
  */
 export function isSentAgain(
   thread: Pick<OrchestrationV2AppThread, "workflowRun">,
   run: Pick<OrchestrationV2Run, "promptNeverSent" | "userMessageId">,
 ): boolean {
   return (
-    thread.workflowRun?.role === "dispatcher" &&
-    thread.workflowRun.workflow === DISPATCHER_WORKFLOW &&
+    isDispatcherThread(thread) &&
     run.promptNeverSent === true &&
     run.userMessageId.startsWith(AGENT_MESSAGE_ID_PREFIX)
   );
