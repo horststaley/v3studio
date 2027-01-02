@@ -1,13 +1,14 @@
-import { useAtomValue } from "@effect/atom-react";
-import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { useAtom, useAtomValue } from "@effect/atom-react";
+import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   type NeedsYouQuestion,
   needsYouQuestionItem,
 } from "@t3tools/client-runtime/state/needs-you";
+import { needsYouWalkOver } from "@t3tools/client-runtime/state/needs-you-walk";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -18,19 +19,87 @@ import { KeyboardScrollView } from "../../components/ui/KeyboardScrollView";
 import { ScreenNotice } from "../../components/ui/ScreenNotice";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironments } from "../../state/environments";
-import { needsYou } from "../../state/needs-you";
+import { needsYou, needsYouWalkAtom } from "../../state/needs-you";
 import { serverEnvironment } from "../../state/server";
 import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { NeedsYouCard } from "./NeedsYouCard";
+import { NeedsYouWalkCard, NeedsYouWritten, useNeedsYouWalkCard } from "./NeedsYouWalkCard";
 
 export type NeedsYouItemParams = {
   /** The item's key, as the Needs you list names it, or a question's asking ID from a push. */
   readonly item: string;
+  /** Opened from the list, so the next card follows an answer. */
+  readonly walk?: boolean;
 };
 
 /** One waiting item's card as a page of its own, where the list and the card don't fit side by side. */
-export function NeedsYouItemRouteScreen({ route }: StaticScreenProps<NeedsYouItemParams>) {
+export function NeedsYouItemRouteScreen(props: StaticScreenProps<NeedsYouItemParams>) {
+  const walk = useAtomValue(needsYouWalkAtom);
+  return props.route.params.walk === true && walk !== null ? (
+    <WalkScreen />
+  ) : (
+    // A second push gives this page another card, which must not show what was written on the first.
+    <ItemScreen key={props.route.params.item} {...props} />
+  );
+}
+
+/** One card after the other. After the last, the list, which says what still waits. */
+function WalkScreen() {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
+  const [walk, step] = useAtom(needsYouWalkAtom);
+  const open = useNeedsYouWalkCard(walk);
+  const selectTab = useSelectWorkspaceTab();
+  // A card can also be the last to go while a page opened from it covers this one.
+  const focused = useIsFocused();
+  const leave = focused && needsYouWalkOver(walk);
+  const showList = useEffectEvent(() => selectTab("needsYou"));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the last card can be answered on another device, with no press here to leave the page from
+  useEffect(() => {
+    if (leave) showList();
+  }, [leave]);
+  return (
+    <View className="flex-1 bg-screen">
+      <AppBar
+        title={
+          open?.place ??
+          gt({ context: "the page listing everything waiting on the user" })`Needs you`
+        }
+        onBack={() => {
+          if (navigation.canGoBack()) navigation.goBack();
+        }}
+        actions={
+          open !== null && open.canSkip
+            ? [
+                {
+                  accessibilityLabel: gt({ context: "button, goes to the next card" })`Skip`,
+                  icon: "arrow.right",
+                  showsLabel: true,
+                  disabled: open.resting,
+                  onPress: () => step({ type: "next" }),
+                },
+              ]
+            : []
+        }
+      />
+      {open === null ? null : (
+        <KeyboardScrollView
+          key={open.key}
+          contentInsetAdjustmentBehavior="automatic"
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
+        >
+          <NeedsYouWalkCard open={open} shown={focused} />
+        </KeyboardScrollView>
+      )}
+    </View>
+  );
+}
+
+/** A card opened from a notification or another page, where its answer goes back to. */
+function ItemScreen({ route }: StaticScreenProps<NeedsYouItemParams>) {
   const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
@@ -89,6 +158,9 @@ export function NeedsYouItemRouteScreen({ route }: StaticScreenProps<NeedsYouIte
   const looking = lookupFor !== null && lookup?.for !== lookupFor;
   const item =
     listed ?? (lookup !== null && lookup.for === lookupFor ? lookup.item : null) ?? undefined;
+  // A push names a question by its asking ID, and what was typed on it is kept by its key.
+  const [itemKey, setItemKey] = useState(route.params.item);
+  if (item !== undefined && item.key !== itemKey) setItemKey(item.key);
   const waiting = useAtomValue(needsYou.countAtom);
   // Hidden from navigation, the list has no tab to open.
   const hasList = useEnabledNavigationTabs().includes("needsYou");
@@ -99,8 +171,8 @@ export function NeedsYouItemRouteScreen({ route }: StaticScreenProps<NeedsYouIte
   const leaveAnswered = () => {
     // The answer can land after the user has gone elsewhere, which must not pull them back.
     if (!navigation.isFocused()) return;
-    if (hasList) selectTab("needsYou");
-    else goBack();
+    if (navigation.canGoBack()) navigation.goBack();
+    else if (hasList) selectTab("needsYou");
   };
   return (
     <View className="flex-1 bg-screen">
@@ -123,6 +195,7 @@ export function NeedsYouItemRouteScreen({ route }: StaticScreenProps<NeedsYouIte
             actionLabel={waiting > 0 && hasList ? gt`See what still waits` : undefined}
             onAction={() => selectTab("needsYou")}
           />
+          <NeedsYouWritten itemKey={itemKey} />
         </ScreenNotice>
       ) : (
         <KeyboardScrollView

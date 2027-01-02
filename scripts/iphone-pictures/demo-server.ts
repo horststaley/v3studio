@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -20,17 +21,29 @@ export interface Demo {
   readonly address: string;
   /** A new one-time code; its failure never says what the command printed. */
   readonly pairingCode: Effect.Effect<string, ScenarioError>;
-  /** Asks the question that the walk answers; each key asks it once. */
+  /**
+   * Asks the question that the walk answers; each key asks it once. It takes back one that still waits,
+   * as after a missed step: with two, the next card after the one would be the other.
+   */
   readonly askMerge: (
     key: string,
   ) => Effect.Effect<unknown, ScenarioError, ChildProcessSpawner.ChildProcessSpawner>;
+  /** Takes back every question, so that nothing waits. */
+  readonly withdrawAll: Effect.Effect<void, ScenarioError, ChildProcessSpawner.ChildProcessSpawner>;
   /** Brings back the logins that the walk deleted. */
   readonly refillLogins: Effect.Effect<void>;
 }
 
+/** What the loop names the demo's merge question about this pull request: by its made-up commit. */
+const mergeOf = (pull: number) => `merge/${String(pull).repeat(20)}`;
+
+const decodeQuestions = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Array(Schema.Struct({ runId: Schema.String, name: Schema.String }))),
+);
+
 /**
  * A server with made-up projects, threads and tickets, a dispatcher with its background runs, and
- * sixteen questions waiting, until the scope closes.
+ * fifteen questions waiting, until the scope closes.
  */
 export const startDemo = Effect.fn("startDemo")(
   function* (port: number) {
@@ -148,7 +161,7 @@ export const startDemo = Effect.fn("startDemo")(
     ] as const) {
       yield* start("loop-project-setup", { project, choices: {}, demo: { name, kind } }, kind);
     }
-    for (const kind of ["late", "paused", "prove", "spec", "signed", "login", "key"]) {
+    for (const kind of ["late", "paused", "prove", "spec", "signed", "login", "key", "access"]) {
       yield* ask(kind, kind);
     }
     yield* ask("merge", "merge");
@@ -159,15 +172,45 @@ export const startDemo = Effect.fn("startDemo")(
     // A command returns once its run is there, which may be before its question.
     yield* adviseOn(
       dbPath,
-      // The loop names a merge question by the commit it is about.
-      `merge/${"24".repeat(20)}`,
+      mergeOf(24),
       "The reminder names no plant, so a bed with three kinds gets the same line three times.",
     ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
-    for (const name of ["late", "paused", "prove", "spec", "login", "key", "setup", "update"]) {
+    // The walk asks DEMO-12 again after each answer: below all of these, a Duo's list has no room for it.
+    for (const name of [
+      "design",
+      "naming",
+      mergeOf(21),
+      "update",
+      mergeOf(24),
+      "late",
+      "paused",
+      "prove",
+      "spec",
+      "login",
+      "key",
+      "setup",
+    ]) {
       yield* askedLast(dbPath, name).pipe(
         Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }),
       );
     }
+
+    const withdraw = (which: (name: string) => boolean) =>
+      run("node", cli("workflow", "questions", "--json", "--base-dir", baseDir)).pipe(
+        Effect.flatMap(({ stdout }) => decodeQuestions(stdout)),
+        Effect.flatMap((waiting) =>
+          Effect.forEach(
+            waiting.filter(({ name }) => which(name)),
+            ({ runId, name }) =>
+              run(
+                "node",
+                cli("workflow", "withdraw", "--run", runId, "--wait", name, "--base-dir", baseDir),
+              ),
+            { concurrency: 4, discard: true },
+          ),
+        ),
+        Effect.mapError((error) => new ScenarioError({ message: String(error) })),
+      );
 
     return {
       address: `127.0.0.1:${port}`,
@@ -176,7 +219,9 @@ export const startDemo = Effect.fn("startDemo")(
         // Not the cause, which may hold the code.
         catch: () => new ScenarioError({ message: "The demo server gave no pairing code." }),
       }),
-      askMerge: (key) => ask("merge", key),
+      askMerge: (key) =>
+        withdraw((name) => name === mergeOf(12)).pipe(Effect.andThen(ask("merge", key))),
+      withdrawAll: withdraw(() => true),
       refillLogins: loginStore.refill,
     } satisfies Demo;
   },
