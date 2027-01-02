@@ -11,8 +11,8 @@ project's dispatcher look at what it found ("Each night", in the [loop's guide](
 - **No night covers again what an earlier one did,** whether that one passed, found faults, was still going when its job
   ended, or was stopped. Code that a night doesn't finish is not reviewed again unless it changes or someone starts a run
   by hand. So no later night finds a fault again either: V3 Studio keeps each one until the project's dispatcher settles it.
-- A night doesn't count if it started no review, if its review broke off before its job's time was up, or if its job was
-  stopped or broke off on GitHub. The next one covers its code.
+- A night doesn't count if it had code to review but started no review, if its review broke off before its job's time was
+  up, or if its job was stopped or broke off on GitHub. The next one covers its code.
 - **It asks for few properties, the most important first:** at most `PROPERTIES`, and only of functions that changed and of
   callers whose use of them did. It tells Aristotle the changed lines, as git has them. **That is a request, not a limit:**
   Aristotle can state more, or of other code, so nothing else may count on it. Each night says how many it stated.
@@ -321,10 +321,11 @@ jobs:
           id=$(sed -nE 's!^(Run submitted|[^ ].*the run carries on): .*/projects/([^ /?]+).*!\2!p' "$out/log" | tail -n 1)
           [ -n "$id" ] || id=$(sed -nE 's/^[^ ].*by the name it was uploaded under, (.+)\.$/\1/p' "$out/log" | tail -n 1)
           id=${id:-$project}
+          cancel() { docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle cancel "$id" > /dev/null 2>&1; }
           rename() { docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle rename "$id" "$project" > /dev/null 2>&1; }
           if [ -n "${stopped:-}" ]; then
             # One it can't cancel gets its name at least, by which V3 Studio finds it.
-            docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle cancel "$id" > /dev/null 2>&1 || rename || true
+            cancel || rename || true
             [ "$code" != 8 ] || code=130
           fi
           # With any code but 0 and 1 Aristotle has to say how the run stands, as the CLI can have lost sight of it.
@@ -338,7 +339,7 @@ jobs:
               # It has reviewed nothing, so it goes, and the next night covers its code.
               QUEUED)
                 code=6
-                docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle cancel "$id" > /dev/null 2>&1 || true
+                cancel || true
                 ;;
               # It ended or paused since, and 8 is only for one that still goes.
               *) [ "$code" != 8 ] || code=3 ;;
@@ -356,7 +357,7 @@ jobs:
               0 | 1 | *COMPLETE*) ;;
               *) # Aristotle may not have said that it still goes.
                 [ "$code" != 8 ] || code=3
-                docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle cancel "$id" > /dev/null 2>&1 || true
+                cancel || true
                 ;;
             esac
           fi
