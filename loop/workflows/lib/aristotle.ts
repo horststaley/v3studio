@@ -1114,7 +1114,7 @@ export type Elsewhere =
   /** No project has the name, or more than one has. */
   | { readonly state: "none" }
   | { readonly state: "several" }
-  /** Its latest run isn't the one it was made for, whose results can't be told from that one's. */
+  /** Someone wrote in it or ran it again since, which the CLI shows alike, as a later run. */
   | { readonly state: "continued" }
   /** No answer, or, with `going`, none yet, as its run is still at work. */
   | {
@@ -1268,7 +1268,7 @@ export const stopNamed = (config: AristotleConfig, name: string) =>
     if (status === "CANCELED") return { state: "stopped" };
     if (ENDED.has(status)) return { state: "over" };
     if (!(madeAfter(reply) <= FIRST_MS)) {
-      return refused("someone has started another run in its project since");
+      return refused("someone has written or started another run in its project since");
     }
     const cancelled = await exec(config, ["cancel", "--json", "--", id], LOOK_MS, signal);
     if (cancelled.code === 0) return { state: "stopped" };

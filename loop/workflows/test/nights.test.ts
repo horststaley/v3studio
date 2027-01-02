@@ -422,6 +422,7 @@ const review = (code: number, xml?: string, prints = "", attempt = "1", now = "C
     `case "$*" in
   *--dry-run*) exit 2 ;;
   *"aristotle cancel"*) echo "$@" > "${folder}/cancelled"; exit 0 ;;
+  *"aristotle rename"*) echo "$@" > "${folder}/renamed"; exit ${prints.includes("no rename") ? 3 : 0} ;;
   *"aristotle show"*) echo '{"task":{"status":"${now}"}}'; exit 0 ;;
 esac
 echo "$@" > "${folder}/asked"
@@ -436,6 +437,9 @@ exit ${code}
     public: `${ran.public}${NodeFS.readFileSync(summary, "utf8")}${ran.output}`,
     asked: NodeFS.readFileSync(NodePath.join(folder, "asked"), "utf8"),
     cancelled: NodeFS.existsSync(NodePath.join(folder, "cancelled")),
+    /** What its other calls of the CLI were given last. */
+    gave: (call: "cancelled" | "renamed") =>
+      NodeFS.readFileSync(NodePath.join(folder, call), "utf8"),
     // What the apps' reader makes of the job, with the line GitHub adds to a step that failed.
     end: endsOf([
       {
@@ -512,6 +516,19 @@ describe("what a night's job shows", () => {
     expect(ran.end).toEqual({ state: "short", code: 3 });
   });
 
+  it("leaves no run going that has no name to find it by", () => {
+    const named = (more = "") =>
+      `\nRun submitted: ${LINK}\nWARNING - Could not name the project "x", so it keeps the name "y 1"${more}`;
+    const ran = review(8, undefined, named(), "1", "IN_PROGRESS");
+    expect(ran.end).toMatchObject({ left: true, passes: true });
+    expect(ran.gave("renamed")).toContain(`aristotle rename p-7 ${projectName(REPO, 7, 1)}\n`);
+    expect(ran.cancelled).toBe(false);
+    const gone = review(8, undefined, named("\nno rename"), "1", "IN_PROGRESS");
+    expect([gone.code, gone.output]).toEqual([3, ""]);
+    expect(gone.gave("cancelled")).toContain("aristotle cancel p-7\n");
+    expect(gone.end).toEqual({ state: "short", code: 3 });
+  });
+
   it("takes the CLI's word that its run still goes where Aristotle doesn't answer", () => {
     expect(review(8, undefined, "", "1", "").end).toMatchObject({ left: true, passes: true });
   });
@@ -571,14 +588,14 @@ for one in "$@"; do case "$one" in ARISTOTLE_INSTRUCTIONS=*) echo "$one" > "${fo
     expect(asked.slice(asked.indexOf("Changed lines:"))).toBe(
       `Changed lines:\nsrc/${odd}: 2, 9, 19-20\nsrc/new.c: 1-2\n`,
     );
-    // A name it can't list whole would leave out the files after it.
-    NodeFS.writeFileSync(
-      NodePath.join(folder, "dry"),
-      `Verifying 3 file(s):\n  src/new.c\n  src/line\nbreak.c\n  src/${odd}\n`,
-    );
-    runs(REVIEWS, folder, { ...reviewing(folder), BASE: base });
-    const unsure = NodeFS.readFileSync(NodePath.join(folder, "asked"), "utf8");
-    expect(unsure.slice(unsure.indexOf("Changed lines:"))).toBe("Changed lines:\n(not known)\n");
+    // A name it can't list whole would leave out the files after it, or its own lines.
+    for (const broken of ["line\nbreak.c", "line\n break.c", "line\n  break.c", "line\n"]) {
+      const listed = `Verifying 3 file(s):\n  src/new.c\n  src/${broken}\n  src/${odd}\n`;
+      NodeFS.writeFileSync(NodePath.join(folder, "dry"), listed);
+      runs(REVIEWS, folder, { ...reviewing(folder), BASE: base });
+      const unsure = NodeFS.readFileSync(NodePath.join(folder, "asked"), "utf8");
+      expect(unsure.slice(unsure.indexOf("Changed lines:"))).toBe("Changed lines:\n(not known)\n");
+    }
     expect(NodeFS.existsSync(NodePath.join(folder, "loop/owned"))).toBe(false);
     expect(NodeFS.existsSync(NodePath.join(folder, "owned"))).toBe(false);
   });
@@ -623,7 +640,8 @@ for one in "$@"; do case "$one" in ARISTOTLE_INSTRUCTIONS=*) echo "$one" > "${fo
       `cd "${folder}"
 if [ "$1" = kill ]; then echo "$2" >> signals; echo > killing; exit 0; fi
 case "$*" in *--dry-run*) exit 2 ;; *"aristotle cancel"*) echo "$@" > cancelled; exit 0 ;; esac
-echo > up; read -r _ < go; exit 8
+echo > up; read -r _ < go
+echo "WARNING - Found it; the run carries on: ${LINK}"; exit 8
 `,
     );
     NodeFS.writeFileSync(at("output"), "");
@@ -647,9 +665,8 @@ echo > up; read -r _ < go; exit 8
     await NodeFSP.writeFile(at("go"), "\n");
     expect(over).toBe(false);
     expect(await ended).toBe(130);
-    expect(NodeFS.readFileSync(at("cancelled"), "utf8")).toContain(
-      `aristotle cancel ${projectName(REPO, 7, 1)}\n`,
-    );
+    // By its id, as it can be stopped before the project has its name.
+    expect(NodeFS.readFileSync(at("cancelled"), "utf8")).toContain("aristotle cancel p-7\n");
     expect(NodeFS.readFileSync(at("output"), "utf8")).not.toContain("reviewed");
     expect(NodeFS.readFileSync(at("signals"), "utf8")).toBe("--signal=INT\n");
     expect(printed).toContain("(exit code 130)");
@@ -1174,7 +1191,7 @@ describe("reading Aristotle's nights", () => {
               const task = { created_at: hoursAgo(yield* Clock.currentTimeMillis, 9) };
               yield* s.night(1, { how: "left", found: PROVED, works: 99, began: 30, task });
               expect((yield* last).detail).toContain(
-                "not checked, as someone has started another run in its project on Aristotle since, so V3 Studio can't tell what the night's own run found",
+                "not checked, as someone has written or started another run in its project on Aristotle since. V3 Studio can't tell that from the night's own run, so it neither reads nor stops it",
               );
               expect(s.cancels()).toEqual([]);
               s.change((state) => void (state.refusesCancels = 99));

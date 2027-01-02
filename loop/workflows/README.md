@@ -319,7 +319,7 @@ one at a time for a project and the oldest first, which is the night's page unde
   Aristotle refuses, it tries again every quarter of an hour for about a day, with that in the run's title, and then ends
   the night as incomplete and says that its run may still use credits.
 - **A fault** goes to the project's dispatcher with a number, once for the same words at the same function, and is kept until
-  the dispatcher settles it: as a ticket, as turned down by you, or as no fault. No later night finds it again, so one
+  the dispatcher settles it: as a ticket, as turned down by you, or as no fault. Later nights skip code that one has reviewed, so one
   that isn't settled is told again every three days, also when no dispatcher was there to tell at first. A
   night that passes settles nothing. One that finds a settled fault again, as after a run by hand, tells it anew,
   with what it was settled as. The message also names what was found in that function before.

@@ -144,7 +144,7 @@ export const cameOf = (
   }
   if (found.state === "continued") {
     return unfinished(
-      "someone has started another run in its project on Aristotle since, so V3 Studio can't tell what the night's own run found",
+      "someone has written or started another run in its project on Aristotle since. V3 Studio can't tell that from the night's own run, so it neither reads nor stops it",
     );
   }
   // Without a result of its own and with no run to read, it says why its job ended.

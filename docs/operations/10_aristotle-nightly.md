@@ -26,6 +26,8 @@ project's dispatcher look at what it found ("Each night", in the [loop's guide](
   going uses credits until it ends, or someone cancels it with `aristotle cancel "<project's name>"`.
 - **Aristotle can pause a run,** as when credits run out. V3 Studio then reports the night as incomplete and is done with
   it. If you resume that run, nothing stops it after 3 hours or reports it, and no night starts a review until it ends.
+- **If someone writes in a night's project on Aristotle** or starts another run there, more than 10 minutes after the night
+  made it, V3 Studio leaves that project alone: it neither stops it nor reports what it found, and says so.
 - **No night starts a review while an earlier one is still going.** It is red, and the next one covers its code. To review
   sooner, wait for V3 Studio's report or cancel the run on Aristotle, and then start the workflow by hand.
 - **It is red for more than one reason.** Exit code 1: Aristotle refuted a property, or stopped with a question. Code 8:
@@ -259,7 +261,7 @@ jobs:
           # which a dry run lists, and in each the lines that are new, or that stand before some that are gone.
           changed=
           if docker run --rm "${given[@]}" "$IMAGE" "${cli[@]}" --dry-run > "$out/dry" 2>&1; then
-            mapfile -t files < <(sed -n '/^Verifying /,/^[^ ]/s/^  //p' "$out/dry")
+            mapfile -t files < <(awk '/^Verifying /{on=1;next} on&&!/^  /{exit} on{print substr($0,3)}' "$out/dry")
             # None if they aren't as many as it says, as with a line break in a name.
             if [ "${#files[@]}" = "$(sed -n 's/^Verifying \([0-9]*\) file.*/\1/p' "$out/dry")" ]; then
               changed=$(cd "$FOLDER" && git -c core.quotePath=false --literal-pathspecs diff --relative --no-renames \
@@ -305,14 +307,17 @@ jobs:
             code=0
             wait "$review" || code=$?
           fi
+          # The CLI makes the project first and names it then, which can fail or be cut short, so by its id if it gave one.
+          id=$(sed -nE 's!.*(Run submitted|the run carries on): .*/projects/([^ /?]+).*!\2!p' "$out/log" | tail -n 1)
+          id=${id:-$project}
           if [ -n "${stopped:-}" ]; then
-            docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle cancel "$project" > /dev/null 2>&1 || true
+            docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle cancel "$id" > /dev/null 2>&1 || true
             [ "$code" != 8 ] || code=130
           fi
           # With any code but 0 and 1 Aristotle has to say how the run stands, as the CLI can have lost sight of it.
           now=
           if [[ "$code" != [01] ]] && [ -z "${stopped:-}" ]; then
-            now=$(docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle show --json -- "$project" 2> /dev/null |
+            now=$(docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle show --json -- "$id" 2> /dev/null |
               jq -r '.task.status') || now=
             case "$now" in
               IN_PROGRESS) code=8 ;;
@@ -320,11 +325,18 @@ jobs:
               # It has reviewed nothing, so it goes, and the next night covers its code.
               QUEUED)
                 code=6
-                docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle cancel "$project" > /dev/null 2>&1 || true
+                docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle cancel "$id" > /dev/null 2>&1 || true
                 ;;
               # It ended or paused since, and 8 is only for one that still goes.
               *) [ "$code" != 8 ] || code=3 ;;
             esac
+          fi
+          # Without its name nobody would find a run that goes on, to stop it or to wait for it: so it gets that, or ends.
+          if [ "$code" = 8 ] && grep -q 'Could not name the project' "$out/log" &&
+            ! docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle rename "$id" "$project" > /dev/null 2>&1; then
+            code=3
+            docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle cancel "$id" > /dev/null 2>&1 || true
+            now=
           fi
           # With no code to review the CLI starts no run, exits with 0 all the same, and writes an empty report.
           empty=
