@@ -67,13 +67,19 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  /** The thread a run is making, once its first message is in it: without one, it isn't kept. */
+  /** A run, with the thread it made once its first message is in it: without one, it isn't kept. */
+  const look = Effect.fn("StudioChat.look")(function* (runId: string) {
+    const { run, steps } = yield* workflows.get(runId).pipe(Effect.mapError(() => fail(NOT_NOW)));
+    const id = steps.find(({ threadId }) => threadId !== null)?.threadId;
+    const shell = id == null ? undefined : yield* here(id);
+    return { run, shell: shell?.latestRunId == null ? undefined : shell };
+  });
+
+  /** The thread a run is making. */
   const made = Effect.fn("StudioChat.made")(function* (runId: string) {
     for (;;) {
-      const { run, steps } = yield* workflows.get(runId).pipe(Effect.mapError(() => fail(NOT_NOW)));
-      const id = steps.find(({ threadId }) => threadId !== null)?.threadId;
-      const shell = id == null ? undefined : yield* here(id);
-      if (shell !== undefined && shell.latestRunId !== null) return shell;
+      const { run, shell } = yield* look(runId);
+      if (shell !== undefined) return shell;
       if (run.endedAt !== null || run.status === "paused") {
         return yield* fail(`The Studio chat couldn't be opened: ${run.detail ?? "it was stopped"}`);
       }
@@ -139,36 +145,52 @@ const make = Effect.gen(function* () {
     return runId;
   });
 
+  /** The chat as it is opened, taken out of the archive. */
+  const shown = Effect.fn("StudioChat.shown")(function* (
+    shell: Effect.Success<ReturnType<typeof made>>,
+  ) {
+    if (shell.archivedAt !== null) {
+      const id = yield* Effect.sync(SecureRandom.uuidV4Unsafe);
+      yield* threads
+        .dispatch({
+          type: "thread.unarchive",
+          commandId: CommandId.make(`studio-open:${id}`),
+          threadId: shell.id,
+        })
+        .pipe(Effect.mapError(() => fail(NOT_NOW)));
+    }
+    return { threadId: shell.id };
+  });
+
   return StudioChat.of({
     open: Effect.gen(function* () {
       // Its workflow keeps the thread only once the first turn is over, and then ends: read in this
       // order, one that ends in between is found as the thread it kept.
-      // One that has only just begun has no tag yet, so those at work are read first, whatever their tag.
+      // One that has only just begun has no tag yet, so those at work or paused are read whatever their tag.
       const runs = (yield* Effect.forEach(
-        [{ status: "running" as const }, { tag: STUDIO_WORKFLOW }],
+        [{ status: "running" as const }, { status: "paused" as const }, { tag: STUDIO_WORKFLOW }],
         (which) => workflows.list(which),
       ).pipe(Effect.mapError(() => fail(NOT_NOW))))
         .flat()
-        .filter(({ workflow }) => workflow === STUDIO_WORKFLOW);
+        .filter(({ workflow, endedAt }) => workflow === STUDIO_WORKFLOW && endedAt === null);
       const held = yield* known;
-      if (held !== undefined) {
-        if (held.archivedAt !== null) {
-          const id = yield* Effect.sync(SecureRandom.uuidV4Unsafe);
-          yield* threads
-            .dispatch({
-              type: "thread.unarchive",
-              commandId: CommandId.make(`studio-open:${id}`),
-              threadId: held.id,
-            })
+      if (held !== undefined) return yield* shown(held);
+      const opening = runs.find(({ status }) => status !== "paused");
+      if (opening === undefined) {
+        // A paused one may have made the chat already. If not, it is stopped: resumed after another
+        // was started, it would make a second chat.
+        for (const runId of new Set(runs.map((run) => run.runId))) {
+          const { shell } = yield* look(runId);
+          if (shell !== undefined) return yield* shown(shell);
+          yield* workflows
+            .cancel(runId, "The Studio chat was opened again")
             .pipe(Effect.mapError(() => fail(NOT_NOW)));
         }
-        return { threadId: held.id };
       }
-      const opening = runs.find(({ endedAt, status }) => endedAt === null && status !== "paused");
       const shell = yield* made(opening?.runId ?? (yield* Effect.uninterruptible(start))).pipe(
         Effect.timeoutOrElse({ duration: OPENS_WITHIN, orElse: () => Effect.fail(fail(NOT_NOW)) }),
       );
-      return { threadId: shell.id };
+      return yield* shown(shell);
     }).pipe(inTurn),
   });
 });

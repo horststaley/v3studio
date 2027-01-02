@@ -17,7 +17,7 @@ import { StudioToolkit } from "./tools.ts";
 const STUDIO_CHANGE = "loop-studio-change";
 /** How long a card is waited for to reach the owner. */
 const ASK_WAITS = "1 minute";
-/** How many of this chat's cards may wait for the owner at once. */
+/** How many of this chat's cards may wait for the owner at once, with those still on their way. */
 const OPEN_MOST = 5;
 
 const invalid = (message: string) =>
@@ -44,6 +44,21 @@ const openCards = (workflows: Workflows.Workflows["Service"], threadId: string) 
     Effect.mapError(refused),
   );
 
+/** How many of this chat's changes haven't got as far as their card: each can still put one up. */
+const gettingReady = Effect.fn("studio.gettingReady")(function* (
+  workflows: Workflows.Workflows["Service"],
+  threadId: string,
+) {
+  const runs = yield* Effect.forEach(["running", "paused"] as const, (status) =>
+    workflows.list({ subject: threadId, status }),
+  );
+  const asked = yield* Effect.forEach(
+    runs.flat().filter(({ workflow }) => workflow === STUDIO_CHANGE),
+    ({ runId }) => workflows.get(runId),
+  );
+  return asked.filter(({ steps }) => !steps.some(({ kind }) => kind === "ask")).length;
+}, Effect.mapError(refused));
+
 /** One at a time, each until its card is up: cards asked for together are then counted too. */
 const askInTurn = Semaphore.makeUnsafe(1).withPermits(1);
 
@@ -55,9 +70,14 @@ const ask = Effect.fn("studio.ask")(function* (
   const studio = yield* StudioSettings.StudioSettings;
   const workflows = yield* Workflows.Workflows;
   const asked = yield* studio.asked({ project, changes }).pipe(Effect.mapError(refused));
-  if ((yield* openCards(workflows, threadId)).length >= OPEN_MOST) {
+  // Those on their way first: one whose card comes up in between is counted twice, not missed.
+  const coming = yield* gettingReady(workflows, threadId);
+  const open = (yield* openCards(workflows, threadId)).length;
+  if (coming + open >= OPEN_MOST) {
     return yield* invalid(
-      `The owner has ${OPEN_MOST} of your cards open, the most at once. Ask them to answer one first.`,
+      coming === 0
+        ? `The owner has ${OPEN_MOST} of your cards open, the most at once. Ask them to answer one first.`
+        : `The owner has ${open} of your cards open and ${coming} on the way, and ${OPEN_MOST} is the most at once. Ask them to answer one first, or to look on the Workflows page if none comes up.`,
     );
   }
   const key = yield* Effect.sync(SecureRandom.uuidV4Unsafe);

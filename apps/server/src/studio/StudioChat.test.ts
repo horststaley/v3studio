@@ -47,7 +47,11 @@ const world = (
 ) => {
   const shells = new Map<string, Shell>();
   const started: Array<{ readonly workflow: string; readonly payload: unknown }> = [];
-  const runs = new Map<string, { thread: string | null; endedAt: string | null }>();
+  const runs = new Map<
+    string,
+    { thread: string | null; endedAt: string | null; status: "running" | "paused" }
+  >();
+  const cancelled: Array<string> = [];
   let stored: string | undefined;
   /** The chat's first turn is over, and its workflow has kept the thread. */
   const settle = () => {
@@ -87,6 +91,7 @@ const world = (
                 runs.set(runId, {
                   thread,
                   endedAt: thread === null || options.unsent ? "now" : null,
+                  status: "running",
                 });
                 return { runId } as never;
               }),
@@ -94,7 +99,7 @@ const world = (
               Effect.succeed({
                 run: {
                   endedAt: runs.get(runId)?.endedAt,
-                  status: "running",
+                  status: runs.get(runId)?.status,
                   detail: options.stops,
                 },
                 steps: held ? [] : [{ threadId: runs.get(runId)?.thread ?? null }],
@@ -109,11 +114,16 @@ const world = (
                       .map(([runId, run]) => ({
                         runId,
                         workflow: "loop-studio",
-                        status: "running",
                         ...run,
                       }))
+                      .filter(({ status }) => (filter?.status ?? status) === status)
                       .toReversed(),
               ) as never,
+            cancel: (runId) =>
+              Effect.sync(() => {
+                cancelled.push(runId);
+                runs.get(runId)!.endedAt = "now";
+              }),
             stored: () =>
               reads(() =>
                 stored === undefined ? [] : [{ key: "engine/studio/thread", value: stored }],
@@ -149,7 +159,12 @@ const world = (
     layer,
     shells,
     started,
+    cancelled,
     settle,
+    /** The first run failed at a step, such as the one that keeps its thread. */
+    pause: (thread: string | null) => {
+      Object.assign(runs.get("run-1")!, { status: "paused", thread });
+    },
     /** The workflow goes on. */
     release: () => {
       held = false;
@@ -209,6 +224,29 @@ it.effect("finds the chat that was given up on before its workflow's first step"
     yield* TestClock.adjust("1 second");
     assert.deepEqual(yield* Fiber.join(second), { threadId: ThreadId.make("thread-1") });
     assert.lengthOf(w.started, 1);
+  }).pipe(Effect.provide(w.layer));
+});
+
+it.effect("finds the chat of a run that paused before it kept it, also out of the archive", () => {
+  const w = world();
+  return Effect.gen(function* () {
+    const first = yield* open;
+    w.pause("thread-1");
+    w.shells.get("thread-1")!.archivedAt = "yesterday";
+    assert.deepEqual(yield* open, first);
+    assert.isNull(w.shells.get("thread-1")!.archivedAt);
+    assert.lengthOf(w.started, 1);
+    assert.lengthOf(w.cancelled, 0);
+  }).pipe(Effect.provide(w.layer));
+});
+
+it.effect("stops a paused run that made no chat, so it can't make a second one later", () => {
+  const w = world();
+  return Effect.gen(function* () {
+    yield* open;
+    w.pause(null);
+    assert.deepEqual(yield* open, { threadId: ThreadId.make("thread-2") });
+    assert.deepEqual(w.cancelled, ["run-1"]);
   }).pipe(Effect.provide(w.layer));
 });
 

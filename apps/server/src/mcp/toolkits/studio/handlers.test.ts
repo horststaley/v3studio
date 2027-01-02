@@ -143,7 +143,10 @@ it.effect("puts a project's change on one card about its own thread, five at mos
             return { runId: "run-1" } as never;
           }),
         waitFor: () => Effect.succeed(card(1)),
-        list: () => Effect.succeed(Array.from({ length: open }, (_, n) => card(n))),
+        list: (filter) =>
+          Effect.succeed(
+            filter?.status === "waiting" ? Array.from({ length: open }, (_, n) => card(n)) : [],
+          ),
         questions: Effect.sync(() =>
           answered ? [] : Array.from({ length: open }, (_, n) => ({ runId: `run-${n}` }) as never),
         ),
@@ -171,7 +174,10 @@ it.effect("puts up no more than five cards when they are asked for together", ()
             open += 1;
             return card(open);
           }),
-        list: () => Effect.sync(() => Array.from({ length: open }, (_, n) => card(n))),
+        list: (filter) =>
+          Effect.sync(() =>
+            filter?.status === "waiting" ? Array.from({ length: open }, (_, n) => card(n)) : [],
+          ),
         questions: Effect.sync(() =>
           Array.from({ length: open }, (_, n) => ({ runId: `run-${n}` }) as never),
         ),
@@ -202,6 +208,40 @@ it.effect("promises no card or message while a change is still getting ready", (
     ),
   ),
 );
+
+it.effect("counts changes still getting ready, and not those whose card was answered", () => {
+  // Each asked for more than a minute ago: three at work, and one paused.
+  const going = ["running", "running", "running", "paused"];
+  let answered = false;
+  return Effect.gen(function* () {
+    const ask = { action: "ask", project: "garden", changes: [{ setting: "rounds", value: 5 }] };
+    expect(yield* call(ask)).toMatchObject({
+      message: expect.stringContaining("1 of your cards open and 4 on the way"),
+    });
+    answered = true;
+    expect(yield* call(ask)).toMatchObject({ text: expect.stringContaining("on a card") });
+  }).pipe(
+    Effect.provide(
+      handlersWith({
+        start: () => Effect.succeed({ runId: "run-new" } as never),
+        waitFor: () => Effect.succeed(card(9)),
+        list: (filter) =>
+          Effect.succeed(
+            filter?.status === "waiting"
+              ? [card(9)]
+              : going.flatMap((status, n) =>
+                  status === filter?.status ? [{ ...(card(n) as object), status } as never] : [],
+                ),
+          ),
+        get: () =>
+          Effect.sync(
+            () => ({ steps: [{ kind: "step" }, ...(answered ? [{ kind: "ask" }] : [])] }) as never,
+          ),
+        questions: Effect.succeed([{ runId: "run-9" } as never]),
+      }),
+    ),
+  );
+});
 
 it.effect("answers no thread but the Studio chat", () =>
   Effect.forEach(["dispatcher", "none"] as const, (role) =>
