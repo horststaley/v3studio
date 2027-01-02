@@ -246,8 +246,19 @@ fn rest(mut from: TcpStream) -> String {
 
 #[test]
 fn a_session_that_is_no_dispatcher_s_opens_no_tunnel_and_asks_for_no_lists() {
-    let r = rig(None, Some(lists(true, &["example.com"], &[])));
-    for target in ["example.com:443", "example.com", "[::1]:443"] {
+    let r = rig(
+        None,
+        Some(over_ssh(
+            &["example.com"],
+            lists(true, &["example.com"], &[]),
+        )),
+    );
+    for target in [
+        "example.com:443",
+        "example.com:22",
+        "example.com",
+        "[::1]:443",
+    ] {
         assert_eq!(
             r.answer(target),
             "HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain; charset=utf-8\r\n\

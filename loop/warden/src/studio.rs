@@ -183,7 +183,7 @@ fn sites<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Sites>, D::Err
     };
     serde_json::from_value(fields.into())
         .map(Some)
-        .map_err(|_| serde::de::Error::custom("sites isn't all, allowed and refused"))
+        .map_err(|_| serde::de::Error::custom("sites isn't all, allowed, refused and ssh"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

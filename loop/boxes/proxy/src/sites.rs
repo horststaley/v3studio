@@ -388,13 +388,13 @@ mod tests {
         }
         let ssh_alone = Lists {
             all: false,
+            allowed: vec![],
             ..lists.clone()
         };
-        let other = Lists {
-            allowed: vec![],
-            ..ssh_alone
-        };
-        assert_eq!(other.standing("git.example.com", HTTPS), Standing::NotAsked);
+        assert_eq!(
+            ssh_alone.standing("git.example.com", HTTPS),
+            Standing::NotAsked
+        );
         let older = Lists { ssh: None, ..lists };
         assert_eq!(older.standing("git.example.com", SSH), Standing::Older);
         assert_eq!(older.standing("no.example.org", SSH), Standing::Refused);

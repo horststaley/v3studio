@@ -210,8 +210,9 @@ impl Proxy {
             inner: conn,
             // A session that has ended already, as a connection is taken while it ends, still
             // gets its refusal if its head comes within a second or so, and is closed if not.
+            // `now` is in whole seconds, so two of them are one at least.
             until: if session.expired() {
-                Until::fixed(head_by.min(now().saturating_add(SLICE.as_secs())))
+                Until::fixed(head_by.min(now().saturating_add(2)))
             } else {
                 Until::session(session).sooner(head_by)
             },
