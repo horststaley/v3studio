@@ -282,7 +282,8 @@ maintainer could get wrong:
   `aristotle properties` call that gives the numbers (`standing` in `lib/aristotle.ts`), and what the
   run has cost. Each refuted property has its name, statement, counterexample, place in the code and
   the files that reproduce it, each cut to a set length, on the watch's page for as many as fit there,
-  what is wrong first, since the apps show a long point's first lines;
+  what is wrong first, since the apps show a long point's first lines, and the card that asks whether
+  to wait on names the newest three;
   the other properties have their names and how they stand. It is Aristotle's claim: nothing passes,
   fails or stops on it before the run ends and its result is checked. The project's dispatcher is told
   once of each, those of one look in one message, and once of each that Aristotle takes back
@@ -927,7 +928,7 @@ watcher's next look does, within a minute, so a question the run asks before tha
 same message; one asked later, as after a proof, wakes it again. So the dispatcher needs no wake-up
 of its own to look.
 
-What Aristotle refutes, or takes back, in a proof that is still going wakes the dispatcher at the
+What Aristotle refutes, or takes back, in a proof that hasn't ended wakes the dispatcher at the
 look that finds it ("Proving with Aristotle", above). The message quotes Aristotle's words as
 information and says that they are unchecked, and private to the dispatcher and you.
 

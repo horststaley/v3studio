@@ -128,7 +128,7 @@ export const giveChat = (dbPath: string) =>
     }),
   ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
 
-/** Starts the dispatcher, what goes on in the background for it, and two tickets under way. */
+/** Starts the dispatcher, what goes on in the background for it, and three tickets under way. */
 export const startWork = Effect.fn("startWork")(function* (
   start: (
     workflow: string,

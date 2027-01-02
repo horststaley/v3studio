@@ -286,6 +286,8 @@ export const demo = workflow(
         ticket: "DEMO-32",
         waited: "6 hours",
         far: "On Mar 2 at 7:40 AM: 7 proved, 1 refuted and 4 still open. The numbers last changed on Mar 2 at 4:05 AM. Aristotle's run has cost 412 credits so far.",
+        refuted:
+          "Refuted so far, as Aristotle says: “The weights of a mix always add up to its total.” It checks that only when the run ends.",
         url: "https://example.com/compost",
         timeout: "7 days",
       });

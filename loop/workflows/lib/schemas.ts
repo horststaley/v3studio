@@ -443,8 +443,8 @@ const watchedFor = {
 };
 /** How far the proof was after a watch that didn't end it, when Aristotle said. */
 const progress = Schema.optional(ProofProgress);
-/** What it had cost by then, where Aristotle gave that alone. */
-const cost = Schema.optional(ProofCost);
+/** What it had cost by then, where how far it was couldn't be read; null when neither could. */
+const cost = Schema.optional(Schema.NullOr(ProofCost));
 
 /** One watch of a proof: questions waiting, the run ended, or still going after so long. */
 export const ProofWatched = Schema.Union([

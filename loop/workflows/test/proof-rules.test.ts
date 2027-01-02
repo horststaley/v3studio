@@ -629,6 +629,15 @@ describe("how a proof reads in the Workflows tab", () => {
     ]);
   });
 
+  it("keeps the cost in a row that has no room for every count", () => {
+    const counts = { proved: 12, refuted: 1, unresolved: 2, open: 15, earlier: 25 };
+    const more = { earlierRefuted: 3, changed: null, at: AT };
+    const cost = { credits: 9_810_000, of: "run" as const };
+    expect(waitingTitle({ ...counts, ...more, cost })).toBe(
+      "Aristotle: 1 refuted, 3 refuted earlier, 2 unresolved, 12 proved, 15 still open, 981 credits so far",
+    );
+  });
+
   it("says on a card how far it is, with the day, by the clock the settings name", () => {
     const listed = [
       standing("0", "proved"),

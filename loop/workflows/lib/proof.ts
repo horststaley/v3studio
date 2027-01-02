@@ -1091,10 +1091,12 @@ const refutedSoFar = (progress: ProofProgress, room: number): ReadonlyArray<stri
 export const farNow = (
   progress: ProofProgress | undefined,
   zone: string | undefined,
-  alone?: Cost,
+  alone?: Cost | null,
 ) => {
   if (progress === undefined)
-    return alone === undefined ? undefined : `How far it is couldn't be read. ${costLine(alone)}`;
+    return alone === undefined || alone === null
+      ? undefined
+      : `How far it is couldn't be read. ${costLine(alone)}`;
   const { proved, refuted, unresolved, open, earlier, changed, at, cost } = progress;
   const costs = cost === undefined ? "" : ` ${costLine(cost)}`;
   // With its day: the card stays as it was asked, and can be read days later.
@@ -1104,8 +1106,21 @@ export const farNow = (
     : `${farAs(when, proved, refuted, unresolved + open, earlier)}${changed === null ? "" : ` The numbers last changed ${dayTime(changed, zone)}.`}${costs}`;
 };
 
+/** What a run under way refuted, as that card names it: the newest first, by what it states. */
+export const refutedNow = (progress: ProofProgress | undefined) => {
+  const { refutations = [] } = progress ?? {};
+  if (refutations.length === 0) return undefined;
+  const shown = refutations
+    .slice(0, 3)
+    .map(({ name, says }) => inQuotes(clipped(says?.states || name, 200)));
+  const more = refutations.length - shown.length;
+  return `Refuted so far, as Aristotle says: ${listing(more === 0 ? shown : [...shown, `${more} more`])}. It checks that only when the run ends.`;
+};
+
+/** The most of a step's title the server keeps. */
+const ROW = 120;
 /** The wait's row while it runs: how far the proof was when the run last looked. */
-export const waitingTitle = (progress: ProofProgress | undefined, alone?: Cost) => {
+export const waitingTitle = (progress: ProofProgress | undefined, alone?: Cost | null) => {
   const before = progress?.earlierRefuted ?? 0;
   const said =
     progress === undefined
@@ -1116,7 +1131,10 @@ export const waitingTitle = (progress: ProofProgress | undefined, alone?: Cost) 
     cost === undefined || cost === null
       ? ""
       : `, ${creditsOf(cost)} ${cost.of === "run" ? "so far" : "in its project"}`;
-  return `${said === "" ? "Waiting for Aristotle" : `Aristotle: ${said}`}${costs}`;
+  // The cost stays where a row is full, and the last counts give way: the sheet has them all.
+  const counts = said.split(", ");
+  while (counts.length > 1 && `Aristotle: ${counts.join(", ")}${costs}`.length > ROW) counts.pop();
+  return `${said === "" ? "Waiting for Aristotle" : `Aristotle: ${counts.join(", ")}`}${costs}`;
 };
 
 /**
@@ -1128,7 +1146,7 @@ export const waitingTask = (
   progress: ProofProgress | undefined,
   began: string | undefined,
   purpose: Purpose = "proof",
-  alone?: Cost,
+  alone?: Cost | null,
 ) => {
   const text = `Wait for Aristotle's ${NOUN[purpose]} of ${filesLine(files)}`;
   if (progress === undefined) {

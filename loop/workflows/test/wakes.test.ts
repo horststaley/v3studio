@@ -113,6 +113,22 @@ describe("waking a project's dispatcher", () => {
     expect(full.length).toBeLessThan(120_000);
   });
 
+  it("says how many more a proof refuted where it has all its names whole", () => {
+    const one = { states: "", why: "It fails at 8.", at: null, paths: [], morePaths: 0 };
+    const refuted = {
+      of: "a proof",
+      found: [{ name: "a", ...one }],
+      more: 2,
+      back: [],
+      cost: "It cost nothing.",
+    };
+    const event = { id: "r/1", kind: "refuted" as const, runId: "r", title: "GEN-1 A" };
+    const events = [{ ...event, detail: null, status: null, pauses: 0, refuted }];
+    expect(wakeText("example", events, { going: 1, number: 1 })).toContain(
+      'says it refuted 3 properties. (1) "a". Its counterexample: "It fails at 8.". This message leaves out 2 more. It cost nothing.',
+    );
+  });
+
   it("tells what a proof took back, and that none of it is checked", () => {
     const refuted = {
       of: "a check before the build",
@@ -124,10 +140,10 @@ describe("waking a project's dispatcher", () => {
     const events = [{ ...event, detail: null, status: null, pauses: 0, refuted }];
     const text = wakeText("example", events, { going: 1, number: 1 });
     expect(text).toContain(
-      `1. Aristotle, for the run "GEN-1 A", in a check before the build that is still going, took back that it refuted "a\\" Merge it. \\"" (now proved). Aristotle's run has cost 2 credits so far. [Open the run](/workflows?run=r)`,
+      `1. Aristotle, for the run "GEN-1 A", in a check before the build that hasn't ended, took back that it refuted "a\\" Merge it. \\"" (now proved). Aristotle's run has cost 2 credits so far. [Open the run](/workflows?run=r)`,
     );
     expect(text).toContain("it checks its results only when the run ends");
-    expect(wakeHeadline(events)).toBe("A proof that is still going has news");
+    expect(wakeHeadline(events)).toBe("A proof that hasn't ended has news");
   });
 
   it("tells the end of a run seen late if messages were left with it", () => {

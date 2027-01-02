@@ -2371,7 +2371,7 @@ const withoutProgress = () => {
     ],
     [
       "const now = yield* lookAt(ctx, job, sent, before);",
-      "const now = { listed: null, cost: null };",
+      "const now = { listed: null, cost: undefined };",
     ],
   ];
   const before = cuts.reduce(

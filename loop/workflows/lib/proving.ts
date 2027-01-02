@@ -1168,7 +1168,7 @@ const timed = Effect.fn("timed")(function* (
   const now = yield* lookAt(ctx, job, sent, before);
   const going = read.state === "asked" ? { ...read, looks: "once" as const } : read;
   // The cost is worth telling also where how far it is can't be read.
-  if (now.listed === null) return now.cost === null ? going : { ...going, cost: now.cost };
+  if (now.listed === null) return { ...going, cost: now.cost };
   return {
     ...going,
     progress: proof.progressOf(
@@ -1816,8 +1816,8 @@ const runs = Effect.fn("runs")(function* (
   const beforeMs = Duration.toMillis(span(ctx.watchBefore));
   const reported = to.kind === "continue" ? to.reported : [];
   let progress: ProofProgress | undefined;
-  /** The last cost read while how far it is couldn't be. */
-  let cost: aristotle.Cost | undefined;
+  /** The last cost read while how far it is couldn't be; null where it never could either. */
+  let cost: aristotle.Cost | null | undefined;
   const handled = new Set<string>();
   let waited = 0;
   // Whether this wait already ran past its time once for a look after a question.
@@ -1872,9 +1872,9 @@ const runs = Effect.fn("runs")(function* (
     waited += watched.waited;
     if ("progress" in watched) progress = watched.progress ?? progress;
     if ("cost" in watched && watched.cost !== undefined) {
-      cost = watched.cost;
+      cost = watched.cost ?? cost ?? null;
       // The numbers stay as they last were, with their time.
-      if (progress !== undefined) progress = { ...progress, cost };
+      if (progress !== undefined && watched.cost !== null) progress = { ...progress, cost };
     }
     const stopped =
       watched.state === "ended" || watched.state === "paused" ? watched.result : undefined;
@@ -2160,6 +2160,7 @@ const runs = Effect.fn("runs")(function* (
             ticket: ctx.ticket().displayKey,
             waited: ctx.wait,
             far: proof.farNow(progress, p.zone, cost),
+            refuted: proof.refutedNow(progress),
             url: sent.url,
             timeout: question,
           },

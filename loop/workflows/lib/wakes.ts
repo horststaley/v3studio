@@ -693,15 +693,20 @@ const refuting = ({ of, found, more: over = 0, back, cost }: NonNullable<WakeEve
   room = WORDS_MOST / 5;
   const names = found.slice(whole.length).map(({ name }) => quote(name));
   const named = names.filter(fits);
-  const left = names.length - named.length + over;
+  const rest =
+    names.length > 0
+      ? ` By name only, as this message is full: ${named.join(", ")}${more(names.length - named.length + over)}.`
+      : over > 0
+        ? ` This message leaves out ${over} more.`
+        : "";
   const gone = back.map(({ name, now }) => `${quote(name)} (now ${now})`);
   room = WORDS_MOST / 5;
   const told = gone.filter(fits);
   return [
-    `, in ${of} that is still going,`,
+    `, in ${of} that hasn't ended,`,
     found.length === 0
       ? ""
-      : ` says it refuted ${found.length + over === 1 ? "a property" : `${found.length + over} properties`}.${whole.join("")}${names.length + over === 0 ? "" : ` By name only, as this message is full: ${named.join(", ")}${more(left)}.`}`,
+      : ` says it refuted ${found.length + over === 1 ? "a property" : `${found.length + over} properties`}.${whole.join("")}${rest}`,
     back.length === 0
       ? ""
       : `${found.length === 0 ? "" : " It also"} took back that it refuted ${told.join(", ")}${more(gone.length - told.length)}.`,
@@ -710,7 +715,7 @@ const refuting = ({ of, found, more: over = 0, back, cost }: NonNullable<WakeEve
 };
 /** What the dispatcher does about it: once in a message. */
 const REFUTING =
-  "What Aristotle refuted in a proof that is still going is its claim alone: it checks its results only when the run ends. Until then it passes, fails and stops nothing, and the run takes the checked result itself. You may look into a counterexample at once. Keep what it says out of every ticket, pull request, commit and comment, which may be public: it is for you and the owner. `proofs` in `t3_workflow`, with the run's id, gives how every property stands.";
+  "What Aristotle refuted in a proof that hasn't ended is its claim alone: it checks its results only when the run ends. Until then it passes, fails and stops nothing, and the run takes the checked result itself. You may look into a counterexample at once. Keep what it says out of every ticket, pull request, commit and comment, which may be public: it is for you and the owner. `proofs` in `t3_workflow`, with the run's id, gives how every property stands.";
 
 const WROTE: Record<Waiting["from"]["kind"], string> = {
   thread: "The agent of another thread",
@@ -771,7 +776,7 @@ const COUNTED: Record<WakeEvent["kind"], (count: number) => string> = {
     `${count} ${count === 1 ? "review isn't settling" : "reviews aren't settling"}`,
   reviewed: (count) => `${count} ${count === 1 ? "review" : "reviews"} came in`,
   night: () => "Aristotle's nightly review found something",
-  refuted: () => "a proof that is still going has news",
+  refuted: () => "a proof that hasn't ended has news",
   answered: (count) => `you answered ${count} ${count === 1 ? "question" : "questions"}`,
   edited: (count) =>
     `${count} ${count === 1 ? "ticket was" : "tickets were"} edited without your Yes`,

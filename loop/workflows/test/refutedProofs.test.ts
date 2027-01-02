@@ -270,6 +270,18 @@ describe("what a proof that is going has refuted", () => {
     expect(told(ended)).toEqual([[["a"], []]]);
   });
 
+  it("is named on the card that asks whether to wait on", async () => {
+    const ended = await runTicket(
+      scenario({
+        task: going([[open("z"), ...["a", "b", "c", "d"].map((name) => refuted(name))]]),
+        prove: { wait: "2 seconds" },
+      }),
+    );
+    expect(late(ended).split("\n\n")[1]).toBe(
+      "Refuted so far, as Aristotle says: “a holds.”, “b holds.”, “c holds.” and 1 more. It checks that only when the run ends.",
+    );
+  });
+
   it("is its result, not news, once the proof ended while that card was open", async () => {
     const ended = await runTicket(
       scenario({
@@ -416,6 +428,24 @@ describe("what a proof that is going has cost", () => {
       taskPoints: ["No numbers from Aristotle yet.", said],
     });
     expect(late(never)).toContain(`How far it is couldn't be read. ${said}`);
+  });
+
+  it("is said not to be known where nothing could be read", async () => {
+    const ended = await runTicket(
+      scenario({
+        task: going([[open("a")]]),
+        aristotle: { propertiesLimitedFrom: 1 },
+        prove: { wait: "2 seconds" },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(waits(ended)[1]).toMatchObject({
+      title: "Waiting for Aristotle",
+      taskPoints: [
+        "No numbers from Aristotle yet.",
+        "What Aristotle's run has cost so far couldn't be read.",
+      ],
+    });
   });
 
   it("goes on where the numbers stay as they last were", async () => {

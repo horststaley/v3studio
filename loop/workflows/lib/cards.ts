@@ -668,6 +668,8 @@ export const proofLate = (
     readonly waited: string;
     /** How far it is, where Aristotle gave its numbers. */
     readonly far: string | undefined;
+    /** What it refuted so far. */
+    readonly refuted?: string | undefined;
     readonly url: string | null;
     readonly timeout: Duration.Input;
   },
@@ -703,6 +705,7 @@ export const proofLate = (
         body: [
           asked.far ?? "How far it is and what it has cost so far couldn't be read.",
           "",
+          ...(asked.refuted === undefined ? [] : [asked.refuted, ""]),
           "The numbers can stand still for hours and then jump.",
           "",
           `This card goes away once the ${NOUN[asked.purpose]} finishes, pauses or asks something.`,
