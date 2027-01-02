@@ -1114,6 +1114,8 @@ export type Elsewhere =
   /** No project has the name, or more than one has. */
   | { readonly state: "none" }
   | { readonly state: "several" }
+  /** Its latest run isn't the one it was made for, whose results can't be told from that one's. */
+  | { readonly state: "continued" }
   /** No answer, or, with `going`, none yet, as its run is still at work. */
   | {
       readonly state: "unread";
@@ -1152,6 +1154,7 @@ export const endedNamed = (config: AristotleConfig, name: string) =>
     if (exit.code !== 0 || reply === undefined || project === "") {
       return unread(said(exit) || `Aristotle's CLI exited ${exit.code ?? "early"}`);
     }
+    if (madeAfter(reply) > FIRST_MS) return { state: "continued" };
     const task = field(reply, "task");
     const status = text(field(task, "status"));
     const url = pageOf(reply);
@@ -1230,6 +1233,10 @@ const beganAt = (task: unknown) => {
 
 /** How long after its project a run can be made and still be the one the project was made for. */
 const FIRST_MS = 10 * 60_000;
+/** How long after its project the latest run was made; NaN where Aristotle doesn't say. */
+const madeAfter = (reply: unknown) =>
+  Date.parse(text(field(field(reply, "task"), "created_at"))) -
+  Date.parse(text(field(field(reply, "project"), "created_at")));
 
 /** What came of stopping a run, or why it goes on. */
 export type Stopped =
@@ -1260,8 +1267,7 @@ export const stopNamed = (config: AristotleConfig, name: string) =>
     const status = text(field(task, "status"));
     if (status === "CANCELED") return { state: "stopped" };
     if (ENDED.has(status)) return { state: "over" };
-    const made = Date.parse(text(field(task, "created_at")));
-    if (!(made - Date.parse(text(field(about, "created_at"))) <= FIRST_MS)) {
+    if (!(madeAfter(reply) <= FIRST_MS)) {
       return refused("someone has started another run in its project since");
     }
     const cancelled = await exec(config, ["cancel", "--json", "--", id], LOOK_MS, signal);

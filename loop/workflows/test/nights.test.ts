@@ -504,14 +504,27 @@ describe("what a night's job shows", () => {
     },
   );
 
+  // As one that paused just as the job's time was up.
+  it.each(["PAUSED", "FAILED"])("is no review that still goes once its run is %s", (now) => {
+    const ran = review(8, undefined, "", "1", now);
+    expect([ran.code, ran.cancelled, ran.output]).toEqual([3, false, ""]);
+    expect(ran.public).toContain("didn't finish (exit code 3)");
+    expect(ran.end).toEqual({ state: "short", code: 3 });
+  });
+
+  it("takes the CLI's word that its run still goes where Aristotle doesn't answer", () => {
+    expect(review(8, undefined, "", "1", "").end).toMatchObject({ left: true, passes: true });
+  });
+
   it.each([3, 4, 5, 6, 7, 8])(
     "is a review that ended where the CLI lost sight of it: %i",
     (code) => {
       const ran = review(code, undefined, "", "1", "COMPLETE_WITH_ERRORS");
-      expect([ran.code, ran.cancelled, ran.output]).toEqual([code, false, "reviewed=true"]);
+      const shown = code === 8 ? 3 : code;
+      expect([ran.code, ran.cancelled, ran.output]).toEqual([shown, false, "reviewed=true"]);
       expect(ran.public).toContain("ended on Aristotle, but its result didn't get here");
       expect(ran.public).not.toMatch(/Properties|still going|refuted/);
-      expect(ran.end).toMatchObject({ state: "short", code, passes: true });
+      expect(ran.end).toMatchObject({ state: "short", code: shown, passes: true });
     },
   );
 
@@ -997,7 +1010,7 @@ describe("reading Aristotle's nights", () => {
     const prompt = told(s)[0]?.prompt ?? "";
     for (let at = 0; at < 50; at++) expect(prompt).toContain(`"Ring.n${at}"`);
     expect(prompt).toContain(
-      "each is only a claim, which may be wrong. Here are 41 to 50 of them. Fault 41: ",
+      "each is only a claim, which may be wrong. Here are the last 10 of them. Fault 41: ",
     );
     expect(prompt.lastIndexOf("loop/src/other.rs")).toBeLessThan(
       prompt.indexOf("loop/src/ring.rs"),
@@ -1158,11 +1171,10 @@ describe("reading Aristotle's nights", () => {
           yield* s.w.serve(
             Effect.gen(function* () {
               // Someone went on in the night's project after it ended, a day ago.
-              const began = hoursAgo(yield* Clock.currentTimeMillis, 9);
-              const task = { created_at: began };
+              const task = { created_at: hoursAgo(yield* Clock.currentTimeMillis, 9) };
               yield* s.night(1, { how: "left", found: PROVED, works: 99, began: 30, task });
               expect((yield* last).detail).toContain(
-                "V3 Studio couldn't stop its run on Aristotle, which may still use credits: someone has started another run in its project since",
+                "not checked, as someone has started another run in its project on Aristotle since, so V3 Studio can't tell what the night's own run found",
               );
               expect(s.cancels()).toEqual([]);
               s.change((state) => void (state.refusesCancels = 99));
@@ -1272,10 +1284,15 @@ describe("reading Aristotle's nights", () => {
   it("keeps a fault past a night that passes, and tells it again until it is settled", async () => {
     const s = await studio();
     /** Settles faults as `t3_dispatch` does, and gives what it says. */
-    const settling = (key: string, faults: ReadonlyArray<number>) =>
+    const settling = (
+      key: string,
+      faults: ReadonlyArray<number>,
+      as = "no fault",
+      text = "Callers check it",
+    ) =>
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
-        const input = { projectId: "project-1", faults, as: "no fault", text: "Callers check it" };
+        const input = { projectId: "project-1", faults, as, text };
         const { runId } = yield* workflows.start("loop-dispatcher-settle", input, {
           idempotencyKey: key,
         });
@@ -1300,6 +1317,11 @@ describe("reading Aristotle's nights", () => {
               expect(told(s)[0]?.prompt).toContain(
                 'The nightly reviews of "example" found a fault that you haven\'t settled. Fault 1: "Ring.push_in_bounds", at "loop/src/ring.rs".',
               );
+              const ticket = { title: "Theirs", body: "" };
+              const theirs = s.w.file({ ...ticket, key: "GEN-1980", projectId: "p2" });
+              expect(yield* settling("theirs", [1], "ticket", theirs)).toBe(
+                "Nothing is settled: GEN-1980 isn't one of your project's tickets",
+              );
               expect(yield* settling("one", [1, 4])).toBe(
                 "Settled fault 1 as no fault. No open fault has the number 4",
               );
@@ -1315,6 +1337,10 @@ describe("reading Aristotle's nights", () => {
               yield* s.w.restsAt("events/4");
               expect(told(s)[1]?.prompt).toContain(
                 'You settled it before as "no fault: Callers check it".',
+              );
+              const own = s.w.file({ ...ticket, key: "GEN-1981" });
+              expect(yield* settling("own", [1], "ticket", own)).toBe(
+                "Settled fault 1 as a ticket",
               );
             }),
           );

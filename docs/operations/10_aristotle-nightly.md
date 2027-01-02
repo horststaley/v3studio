@@ -11,8 +11,8 @@ project's dispatcher look at what it found ("Each night", in the [loop's guide](
 - **No night covers again what an earlier one did,** whether that one passed, found faults, was still going when its job
   ended, or was stopped. Code that a night doesn't finish is not reviewed again unless it changes or someone starts a run
   by hand. So no later night finds a fault again either: V3 Studio keeps each one until the project's dispatcher settles it.
-- A night that started no review, or whose review broke off before Aristotle had an answer, doesn't count: the next one
-  covers its code. Nor does one that someone stops on GitHub.
+- A night doesn't count if it started no review, if its review broke off before its job's time was up, or if its job was
+  stopped or broke off on GitHub. The next one covers its code.
 - **It asks for few properties, the most important first:** at most `PROPERTIES`, and only of functions that changed and of
   callers whose use of them did. It tells Aristotle the changed lines, as git has them. **That is a request, not a limit:**
   Aristotle can state more, or of other code, so nothing else may count on it. Each night says how many it stated.
@@ -27,7 +27,7 @@ project's dispatcher look at what it found ("Each night", in the [loop's guide](
 - **Aristotle can pause a run,** as when credits run out. V3 Studio then reports the night as incomplete and is done with
   it. If you resume that run, nothing stops it after 3 hours or reports it, and no night starts a review until it ends.
 - **No night starts a review while an earlier one is still going.** It is red, and the next one covers its code. To review
-  sooner, wait for V3 Studio's report, or cancel the run on Aristotle.
+  sooner, wait for V3 Studio's report or cancel the run on Aristotle, and then start the workflow by hand.
 - **It is red for more than one reason.** Exit code 1: Aristotle refuted a property, or stopped with a question. Code 8:
   the run is still going. Any other code: the review didn't finish. "No new commits since … failed": nothing ran, and what
   that night found stands. Only a night whose review ended in code 0 or 1 prints counts.
@@ -316,11 +316,14 @@ jobs:
               jq -r '.task.status') || now=
             case "$now" in
               IN_PROGRESS) code=8 ;;
+              "" | null) ;;
               # It has reviewed nothing, so it goes, and the next night covers its code.
               QUEUED)
                 code=6
                 docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle cancel "$project" > /dev/null 2>&1 || true
                 ;;
+              # It ended or paused since, and 8 is only for one that still goes.
+              *) [ "$code" != 8 ] || code=3 ;;
             esac
           fi
           # With no code to review the CLI starts no run, exits with 0 all the same, and writes an empty report.

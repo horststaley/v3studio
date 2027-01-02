@@ -142,6 +142,11 @@ export const cameOf = (
   if (found.state === "none" && passed && counted?.all === 0) {
     return { state: "no run" };
   }
+  if (found.state === "continued") {
+    return unfinished(
+      "someone has started another run in its project on Aristotle since, so V3 Studio can't tell what the night's own run found",
+    );
+  }
   // Without a result of its own and with no run to read, it says why its job ended.
   if (short !== undefined && found.state !== "ended") {
     return unfinished(shortWhy(found, short, stopped));
