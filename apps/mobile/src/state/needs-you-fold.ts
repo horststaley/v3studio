@@ -1,18 +1,18 @@
 /**
- * The started card beside the list, by its item's key: the one to go on with on a page of its own
- * once the list takes the whole width. Kept while another page covers the list, which Back uncovers.
+ * Whether the card beside the list goes on as a page of its own once the list takes the whole width.
+ * Kept while another page covers the list, which Back uncovers.
  */
-export function startedCardBeside(
-  previous: string | null,
+export function goesOnFromBeside(
+  before: boolean,
   now: {
     readonly wide: boolean;
     readonly listOnTop: boolean;
     /** A card is on a page of its own already. */
     readonly cardPageOpen: boolean;
-    /** The card beside the list, if its answer is started. */
-    readonly open: string | undefined;
+    /** The card beside the list is begun, or not the first of its walk. */
+    readonly underWay: boolean;
   },
-): string | null {
-  if (now.cardPageOpen) return null;
-  return now.wide && now.listOnTop ? (now.open ?? null) : previous;
+): boolean {
+  if (now.cardPageOpen) return false;
+  return now.wide && now.listOnTop ? now.underWay : before;
 }

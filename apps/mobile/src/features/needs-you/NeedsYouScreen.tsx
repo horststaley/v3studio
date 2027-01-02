@@ -4,10 +4,10 @@ import {
   needsYouGroups,
   type NeedsYouItem,
 } from "@t3tools/client-runtime/state/needs-you";
-import { answerStarted } from "@t3tools/client-runtime/state/needs-you-drafts";
 import {
   needsYouFirst,
   needsYouOpenKey,
+  needsYouUnderWay,
   needsYouWalkFrom,
   needsYouWalkOver,
 } from "@t3tools/client-runtime/state/needs-you-walk";
@@ -27,8 +27,8 @@ import { cn } from "../../lib/cn";
 import { useLayoutSettled } from "../../native/native-layout-metrics";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useEnvironments } from "../../state/environments";
-import { needsYou, needsYouDraftAtom, needsYouWalkAtom } from "../../state/needs-you";
-import { startedCardBeside } from "../../state/needs-you-fold";
+import { needsYou, needsYouWalkAtom } from "../../state/needs-you";
+import { goesOnFromBeside } from "../../state/needs-you-fold";
 import { useNeedsYouProjectTitle, useNeedsYouTitle } from "./NeedsYouCard";
 import { NeedsYouWalkCard, useNeedsYouWalkCard } from "./NeedsYouWalkCard";
 
@@ -96,7 +96,6 @@ export function NeedsYouScreen() {
   const beginning = first === undefined ? walk : needsYouWalkFrom(items, first, true, walk);
   const card = useNeedsYouWalkCard(wide ? beginning : null);
   const openKey = card?.key;
-  const openDraft = useAtomValue(needsYouDraftAtom(openKey ?? ""));
   // Tab panes stay mounted when hidden, and must not open a page over the shown one.
   const tabShown = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const homeOnTop = useNavigationState((state) => state.routes[state.index]?.name === "Home");
@@ -104,29 +103,17 @@ export function NeedsYouScreen() {
     state.routes.some((route) => route.name === "NeedsYouItem"),
   );
   const listOnTop = tabShown && homeOnTop;
-  const [previousBeside, setBeside] = useState<string | null>(null);
-  const beside = startedCardBeside(previousBeside, {
-    wide,
-    listOnTop,
-    cardPageOpen,
-    open:
-      card?.item !== undefined && (card.walk.at > 0 || answerStarted(card.item, openDraft))
-        ? card.key
-        : undefined,
-  });
-  if (beside !== previousBeside) setBeside(beside);
-  const besideDraft = useAtomValue(needsYouDraftAtom(beside ?? ""));
-  const besideStarted = items.some(
-    (item) =>
-      item.key === beside &&
-      ((walk !== null && walk.at > 0 && needsYouOpenKey(walk) === beside) ||
-        answerStarted(item, besideDraft)),
-  );
+  const underWay = needsYouUnderWay(walk);
+  const [wentOn, setGoesOn] = useState(false);
+  const goesOn = goesOnFromBeside(wentOn, { wide, listOnTop, cardPageOpen, underWay });
+  if (goesOn !== wentOn) setGoesOn(goesOn);
   const layoutSettled = useLayoutSettled();
-  const goOnWith = !wide && layoutSettled && listOnTop && besideStarted ? beside : null;
+  // The walk can have gone on to another card since the phone began to fold.
+  const goOnWith =
+    !wide && layoutSettled && listOnTop && goesOn && underWay ? needsYouOpenKey(walk) : undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a folding phone closed on a started answer or in the middle of a walk: the card beside the list goes on as a page of its own
   useEffect(() => {
-    if (goOnWith !== null)
+    if (goOnWith !== undefined)
       navigation.dispatch(StackActions.push("NeedsYouItem", { item: goOnWith, walk: true }));
   }, [goOnWith, navigation]);
   const begin = useEffectEvent((key: string) => step({ type: "open", key, byItself: true }));

@@ -29,7 +29,7 @@ const items = ["Show the rain?", "Name the beds?"].map((title, minute) =>
 async function openFirst(refuses = false) {
   await using stack = new AsyncDisposableStack();
   const registry = AtomRegistry.make();
-  const walkAtom = createNeedsYouWalk({
+  const { walkAtom } = createNeedsYouWalk({
     itemsAtom: Atom.make(items),
     listIsWhole: () => Atom.make(true),
     draftAtom: () => Atom.make(null),

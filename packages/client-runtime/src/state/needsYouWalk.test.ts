@@ -10,6 +10,7 @@ import {
   needsYouFirst,
   needsYouOpenKey,
   needsYouPlace,
+  needsYouUnderWay,
   needsYouWalkOver,
 } from "./needsYouWalk.ts";
 
@@ -28,12 +29,23 @@ const frost = item("frost", 3);
 const key = item("key", 0, true);
 
 function walking(...waiting: ReadonlyArray<NeedsYouItem>) {
-  const registry = AtomRegistry.make();
+  // Holds the registry's clean-up of values no page reads, until `unmount`.
+  const cleanUps: Array<() => void> = [];
+  const registry = AtomRegistry.make({
+    scheduleTask: (task) => {
+      cleanUps.push(task);
+      return () => {};
+    },
+  });
   const items = Atom.make<ReadonlyArray<NeedsYouItem>>(waiting).pipe(Atom.keepAlive);
   const whole = Atom.make(true).pipe(Atom.keepAlive);
   const draftAtom = createNeedsYouDrafts({ itemsAtom: items, listIsWhole: () => whole });
-  const walkAtom = createNeedsYouWalk({ itemsAtom: items, listIsWhole: () => whole, draftAtom });
-  const look = registry.mount(walkAtom);
+  const { walkAtom, wordsAtom } = createNeedsYouWalk({
+    itemsAtom: items,
+    listIsWhole: () => whole,
+    draftAtom,
+  });
+  const looks = [registry.mount(walkAtom), registry.mount(wordsAtom)];
   const walk = () => registry.get(walkAtom)!;
   return {
     open: (at: NeedsYouItem) => registry.set(walkAtom, { type: "open", key: at.key }),
@@ -46,8 +58,12 @@ function walking(...waiting: ReadonlyArray<NeedsYouItem>) {
       registry.set(draftAtom(at.key), { kind: "reason", for: "No", text }),
     written: (at: NeedsYouItem): NeedsYouDraft | null => registry.get(draftAtom(at.key)),
     /** Every page that shows the walk closes, as between a folded phone's two pages. */
-    unmount: look,
+    unmount: () => {
+      for (const look of looks) look();
+      for (const cleanUp of cleanUps.splice(0)) cleanUp();
+    },
     walk,
+    words: () => registry.get(wordsAtom),
     opened: () => needsYouOpenKey(walk()),
     place: () => {
       const { place, total } = needsYouPlace(walk(), registry.get(items));
@@ -152,9 +168,15 @@ describe("going from one waiting card to the next", () => {
     app.open(rain);
     app.write(rain, "Wait for spring");
     app.list(beds);
-    expect(app.opened()).toBe("rain");
+    expect([app.opened(), app.written(rain), app.words()]).toEqual([
+      "rain",
+      null,
+      "Wait for spring",
+    ]);
+    app.unmount();
+    expect([app.words(), needsYouUnderWay(app.walk())]).toEqual(["Wait for spring", true]);
     app.skip();
-    expect(app.opened()).toBe("beds");
+    expect([app.opened(), app.words()]).toEqual(["beds", ""]);
   });
 
   it("stays on a card that the list lacks only because its server isn't connected", () => {
@@ -202,5 +224,42 @@ describe("going from one waiting card to the next", () => {
     expect([app.opened(), app.place()]).toEqual(["beds", "2 of 3"]);
     app.answer(beds);
     expect([app.opened(), app.place()]).toEqual(["frost", "3 of 3"]);
+  });
+
+  it("goes on alone from the second card, or from a first one that is begun", () => {
+    const app = walking(rain, beds);
+    const underWay = () => needsYouUnderWay(app.walk());
+    app.open(rain);
+    expect(underWay()).toBe(false);
+    app.write(rain, "Wait for spring");
+    expect(underWay()).toBe(true);
+    app.open(beds);
+    expect(underWay()).toBe(false);
+    app.skip();
+    expect(underWay()).toBe(true);
+    app.skip();
+    expect(underWay()).toBe(false);
+  });
+
+  it("passes over a card that is withdrawn while no page shows the walk", () => {
+    const app = walking(rain, beds);
+    app.open(rain);
+    app.unmount();
+    app.list(beds);
+    expect([app.opened(), app.walk().passed]).toEqual(["beds", "rain"]);
+  });
+
+  it("doesn't take an old answer on a thread that now asks for an approval as started", () => {
+    const thread = {
+      kind: "thread",
+      key: "thread",
+      since: "2026-12-20T09:01:00.000Z",
+      request: "approval",
+    } as unknown as NeedsYouItem;
+    const app = walking(thread, beds);
+    app.write(thread, "Wait for spring");
+    app.open(thread);
+    app.list(beds);
+    expect(app.opened()).toBe("beds");
   });
 });

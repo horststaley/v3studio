@@ -1,5 +1,4 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import { draftWords } from "@t3tools/client-runtime/state/needs-you-drafts";
 import {
   NEEDS_YOU_REST_MS,
   needsYouCanSkip,
@@ -14,7 +13,7 @@ import { AccessibilityInfo, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { cn } from "../../lib/cn";
-import { needsYou, needsYouDraftAtom, needsYouWalkAtom } from "../../state/needs-you";
+import { needsYou, needsYouWalkAtom, needsYouWordsAtom } from "../../state/needs-you";
 import { NeedsYouCard, useNeedsYouTitle } from "./NeedsYouCard";
 
 /** Whether `opening` has stood for as long as a card that opened by itself takes no press. */
@@ -56,13 +55,10 @@ export function NeedsYouWalkCard(props: {
   /** Not under another page or tab, where a second card of the same walk can be. */
   readonly shown: boolean;
 }) {
-  const { item, key, walk, canSkip, resting, stood } = props.open;
+  const { item, walk, canSkip, resting, stood } = props.open;
   const gt = useGT();
   const [, step] = useAtom(needsYouWalkAtom);
-  const draft = useAtomValue(needsYouDraftAtom(key));
-  const [written, setWritten] = useState({ key, words: "" });
-  const words = draft === null && written.key === key ? written.words : draftWords(draft);
-  if (written.key !== key || written.words !== words) setWritten({ key, words });
+  const words = useAtomValue(needsYouWordsAtom);
   const title = useNeedsYouTitle(item);
   const passed =
     walk.passed === null || !stood

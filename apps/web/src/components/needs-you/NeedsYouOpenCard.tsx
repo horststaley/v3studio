@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { NeedsYouItem } from "@t3tools/client-runtime/state/needs-you";
-import { draftWords } from "@t3tools/client-runtime/state/needs-you-drafts";
 import {
   NEEDS_YOU_REST_MS,
   needsYouOpenKey,
@@ -10,7 +9,7 @@ import { T, useGT } from "gt-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
-import { needsYouDraftAtom } from "../../state/needsYou";
+import { needsYouWordsAtom } from "../../state/needsYou";
 import { Button } from "../ui/button";
 
 /**
@@ -51,10 +50,7 @@ export function NeedsYouOpenCard({
       card.current?.focus({ preventScroll: true });
     }
   }, [movedOn]);
-  const draft = useAtomValue(needsYouDraftAtom(key));
-  const [written, setWritten] = useState({ key, words: "" });
-  const words = draft === null && written.key === key ? written.words : draftWords(draft);
-  if (written.key !== key || written.words !== words) setWritten({ key, words });
+  const words = useAtomValue(needsYouWordsAtom);
   const passed =
     walk.passed === null || !stood
       ? null

@@ -536,18 +536,13 @@ export const photograph = Effect.fn("photograph")(function* (
     Effect.orElseSucceed(() => false),
   );
   let freshStarts = 0;
-  let staysDead = false;
   /** Folds or opens the phone. Now and then its opened screen is dead until the next start: false if it stays so. */
   const hold = Effect.fnUntraced(function* (pose: "closed" | "open") {
-    if (pose === "open" && staysDead) return false;
     yield* fold(pose);
     while (pose === "open" && (yield* staysBlack)) {
       yield* Console.error(`== ${phone.saved}: the opened screen is black`);
       yield* Ref.update(noted, (all) => ({ ...all, blackScreens: all.blackScreens + 1 }));
-      if (freshStarts === FRESH_STARTS) {
-        staysDead = true;
-        return false;
-      }
+      if (freshStarts === FRESH_STARTS) return false;
       freshStarts++;
       yield* boot;
       yield* connect;

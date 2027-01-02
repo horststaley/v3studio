@@ -10,12 +10,13 @@ import {
   needsYouFirst,
   needsYouOpenKey,
   needsYouPlace,
+  needsYouUnderWay,
   needsYouWalkFrom,
   needsYouWalkOver,
 } from "@t3tools/client-runtime/state/needs-you-walk";
 import { workflowPicturedSteps, workflowStepTitle } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useLocation, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ArrowLeftIcon, ExternalLinkIcon, PanelsTopLeftIcon } from "lucide-react";
 import { useEffect, useEffectEvent } from "react";
@@ -184,6 +185,7 @@ const FLOATING =
 export function NeedsYouPage() {
   const gt = useGT();
   const navigate = useNavigate();
+  const router = useRouter();
   const search = useSearch({ from: "/_chat/needs-you" });
   const items = useAtomValue(needsYou.itemsAtom);
   const unlisted = useAtomValue(needsYou.unlistedAtom);
@@ -194,8 +196,12 @@ export function NeedsYouPage() {
   const wide = useMediaQuery("md");
   const walkKey = needsYouOpenKey(walk);
   // A notification names its card in the address, without a walk through the others.
+  const notified = useLocation({ select: (location) => location.state.notifiedCard });
+  const isNotified = search.item !== undefined && notified === search.item;
   const linked =
-    search.item === walkKey ? undefined : items.find((item) => item.key === search.item);
+    search.item === walkKey && !isNotified
+      ? undefined
+      : items.find((item) => item.key === search.item);
   const first =
     wide && linked === undefined && needsYouWalkOver(walk)
       ? needsYouFirst(items, walk)?.key
@@ -205,8 +211,18 @@ export function NeedsYouPage() {
   useEffect(() => {
     if (first !== undefined) begin(first);
   }, [first]);
+  // The address still names a card that the walk passed over while this page was away.
+  const behind =
+    search.item !== undefined &&
+    search.item !== walkKey &&
+    linked === undefined &&
+    !isNotified &&
+    walk !== null &&
+    walk.cards.slice(0, walk.at).includes(search.item);
+  const followed =
+    behind || (linked === undefined && search.item !== undefined && search.item === walkKey);
   const walking =
-    linked !== undefined || (!wide && (walkKey === undefined || search.item !== walkKey))
+    linked !== undefined || (!wide && (walkKey === undefined || !followed))
       ? null
       : first === undefined
         ? walk
@@ -215,17 +231,19 @@ export function NeedsYouPage() {
   const open = items.find((item) => item.key === openKey);
   const show = (key: string | undefined, replace = false) =>
     void navigate({ to: "/needs-you", search: key === undefined ? {} : { item: key }, replace });
-  const followed = search.item !== undefined && search.item === walkKey;
   // The address goes along, so a window made narrow keeps the card and Back goes to the list.
   useAtomSubscribe(needsYouWalkAtom, (next) => {
     const key = needsYouOpenKey(next);
-    if (
-      key === walkKey ||
-      !(followed || (search.item === undefined && next !== null && next.at > 0))
-    )
-      return;
-    show(key, true);
+    if (followed && key !== walkKey) show(key, true);
   });
+  // Beside the list, a card that nobody picked gets into the address once it is past the first or begun.
+  const catchUp =
+    behind || (wide && linked === undefined && search.item !== walkKey && needsYouUnderWay(walk));
+  const catchUpAddress = useEffectEvent(() => show(walkKey, true));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the address follows a walk that went on with no press here: typing on its first card, or a card in the address that is gone
+  useEffect(() => {
+    if (catchUp) catchUpAddress();
+  }, [catchUp]);
   const canSkip = walking !== null && needsYouCanSkip(walking, items);
   const skip = () => step({ type: "next" });
   useSkipKey(canSkip ? skip : null);
@@ -244,6 +262,13 @@ export function NeedsYouPage() {
       if (!followed) show(key);
     },
   };
+  const answered = (item: NeedsYouItem) => {
+    step({ type: "answered", item });
+    // Back to where the notification was pressed, unless the person has left the card meanwhile.
+    if (router.state.location.state.notifiedCard === item.key && router.history.canGoBack()) {
+      router.history.back();
+    }
+  };
   const openThread = (environmentId: EnvironmentId, threadId: string) =>
     void navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
   const card =
@@ -258,14 +283,14 @@ export function NeedsYouPage() {
             search: { env: open.environmentId, run: open.question.runId, detail: "run" },
           })
         }
-        onAnswered={() => step({ type: "answered", item: open })}
+        onAnswered={() => answered(open)}
       />
     ) : (
       <ThreadPane
         key={open.key}
         item={open}
         onOpenThread={() => openThread(open.environmentId, open.thread.id)}
-        onAnswered={() => step({ type: "answered", item: open })}
+        onAnswered={() => answered(open)}
       />
     );
   return (
@@ -299,7 +324,7 @@ export function NeedsYouPage() {
                   className={cn("flex items-center gap-2 px-5 pt-3", place === null && "md:hidden")}
                 >
                   <div className="-ms-2.5 md:hidden">
-                    <Button size="compact" variant="ghost" onClick={() => show(undefined)}>
+                    <Button size="compact" variant="ghost" onClick={() => show(undefined, true)}>
                       <ArrowLeftIcon aria-hidden />
                       <T context="back to the Needs you list">Needs you</T>
                     </Button>

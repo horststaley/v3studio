@@ -556,7 +556,8 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
     ["never", 0, 0, true],
     ["at its first start", 1, 1, true],
     ["at two starts", 2, 2, true],
-    ["at every start", 9, 3, false],
+    // Once more before the last step, without another fresh start.
+    ["at every start", 9, 4, false],
   ] as const)(
     "starts a phone afresh when its opened screen is black %s",
     ([, blackStarts, blackScreens, passes]) =>

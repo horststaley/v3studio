@@ -14,5 +14,19 @@
     "press": ["control:Needs you", "Merge DEMO-12", "control:Skip"],
     "shows": "control:Skip",
     "gone": "control:Merge it"
+  },
+  {
+    "name": "skipped-waits",
+    "press": ["control:Needs you", "Merge DEMO-12", "control:Skip", "id:BackButton"],
+    "shows": "Merge DEMO-12",
+    "gone": "control:Skip",
+    "on": ["duo-folded", "pro-upright"]
+  },
+  {
+    "name": "skipped-beside",
+    "press": ["control:Needs you", "Merge DEMO-12", "control:Skip"],
+    "shows": "Merge DEMO-12",
+    "gone": "control:Merge it",
+    "on": ["duo-open-turned"]
   }
 ]

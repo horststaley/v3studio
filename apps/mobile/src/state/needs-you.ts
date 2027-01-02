@@ -25,7 +25,7 @@ export const needsYouDraftAtom = createNeedsYouDrafts({
 });
 dropResolvedDrafts(appAtomRegistry, needsYouDraftAtom);
 
-export const needsYouWalkAtom = createNeedsYouWalk({
+export const { walkAtom: needsYouWalkAtom, wordsAtom: needsYouWordsAtom } = createNeedsYouWalk({
   itemsAtom: needsYou.itemsAtom,
   listIsWhole: needsYou.listIsWholeAtom,
   draftAtom: needsYouDraftAtom,

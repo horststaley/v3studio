@@ -1,7 +1,8 @@
+import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 
 import { needsYouInOrder, type NeedsYouItem } from "./needsYou.ts";
-import type { NeedsYouDraft } from "./needsYouDrafts.ts";
+import { answerStarted, draftWords, type NeedsYouDraft } from "./needsYouDrafts.ts";
 
 /** How long a card that opened by itself takes no press, so a double tap can't answer it too. */
 export const NEEDS_YOU_REST_MS = 500;
@@ -37,6 +38,10 @@ export const needsYouOpenKey = (walk: NeedsYouWalk | null): string | undefined =
 /** Whether no walk is under way: none was begun, or it went past its last card. */
 export const needsYouWalkOver = (walk: NeedsYouWalk | null): boolean =>
   needsYouOpenKey(walk) === undefined;
+
+/** Whether the open card goes on alone where the list and a card don't fit side by side. */
+export const needsYouUnderWay = (walk: NeedsYouWalk | null): boolean =>
+  walk !== null && !needsYouWalkOver(walk) && (walk.at > 0 || walk.started);
 
 /** The first card that waits, leaving out any just answered here. */
 export const needsYouFirst = (items: ReadonlyArray<NeedsYouItem>, walk: NeedsYouWalk | null) =>
@@ -142,8 +147,8 @@ export type NeedsYouStep =
   | { readonly type: "answered"; readonly item: Waiting };
 
 /**
- * The app's one walk. It outlasts the card's page, so a phone can fold in the middle. While it is
- * read, a card that stops waiting elsewhere is passed over, unless its answer has been started.
+ * The app's one walk. It outlasts the card's page, so a phone can fold in the middle. A card that
+ * stops waiting elsewhere is passed over, also while no page shows it, unless its answer is started.
  */
 export function createNeedsYouWalk(input: {
   readonly itemsAtom: Atom.Atom<ReadonlyArray<NeedsYouItem>>;
@@ -155,31 +160,48 @@ export function createNeedsYouWalk(input: {
     Atom.keepAlive,
     Atom.withLabel("needs-you:walk-state"),
   );
+  const isStarted = (
+    items: ReadonlyArray<NeedsYouItem>,
+    key: string | undefined,
+    read: (draft: Atom.Atom<NeedsYouDraft | null>) => NeedsYouDraft | null,
+  ) => {
+    const item = items.find((each) => each.key === key);
+    return item !== undefined && answerStarted(item, read(input.draftAtom(item.key)));
+  };
   const openKeyAtom = Atom.make((get) => needsYouOpenKey(get(stateAtom)));
   const openCardAtom = Atom.make((get) => {
     const key = get(openKeyAtom);
     if (key === undefined) return "none";
-    if (!get(input.itemsAtom).some((item) => item.key === key)) {
+    const items = get(input.itemsAtom);
+    if (!items.some((item) => item.key === key)) {
       return get(input.listIsWhole(key)) ? "gone" : "unknown";
     }
-    return get(input.draftAtom(key)) === null ? "waiting" : "started";
+    return isStarted(items, key, get) ? "started" : "waiting";
   });
   const followAtom = Atom.make((get) => {
     get.subscribe(openCardAtom, (card) => {
       const walk = get.once(stateAtom);
       const key = needsYouOpenKey(walk);
       if (walk === null || key === undefined || walk.started) return;
+      // It stays so: a thread's draft can be dropped just before the list lets go of its card.
       if (card === "started") get.set(stateAtom, { ...walk, started: true });
       if (card !== "gone") return;
-      const next = nextCard(walk, get.once(input.itemsAtom), key);
-      const opened = needsYouOpenKey(next);
+      const items = get.once(input.itemsAtom);
+      const next = nextCard(walk, items, key);
       get.set(stateAtom, {
         ...next,
-        started: opened !== undefined && get.once(input.draftAtom(opened)) !== null,
+        started: isStarted(items, needsYouOpenKey(next), (atom) => get.once(atom)),
       });
     });
-  }).pipe(Atom.withLabel("needs-you:walk-follow"));
-  return Atom.writable(
+  }).pipe(Atom.keepAlive, Atom.withLabel("needs-you:walk-follow"));
+  // A draft is dropped once its card stops waiting, and its words stay in sight until the person goes on.
+  const writtenAtom = Atom.make((get) => {
+    const key = get(openKeyAtom);
+    const draft = key === undefined ? null : get(input.draftAtom(key));
+    const before = Option.getOrNull(get.self<{ key: string | undefined; words: string }>());
+    return draft === null && before?.key === key ? before : { key, words: draftWords(draft) };
+  }).pipe(Atom.keepAlive, Atom.withLabel("needs-you:walk-written"));
+  const walkAtom = Atom.writable(
     (get): NeedsYouWalk | null => {
       get(followAtom);
       return get(stateAtom);
@@ -195,13 +217,17 @@ export function createNeedsYouWalk(input: {
             : step.type === "next"
               ? nextCard(walk, items)
               : afterAnswer(walk, items, step.item);
-      const opened = needsYouOpenKey(next);
       ctx.set(
         stateAtom,
-        next === null || opened === undefined || next.started
+        next === null || next.started
           ? next
-          : { ...next, started: ctx.get(input.draftAtom(opened)) !== null },
+          : { ...next, started: isStarted(items, needsYouOpenKey(next), (atom) => ctx.get(atom)) },
       );
     },
   ).pipe(Atom.withLabel("needs-you:walk"));
+  return {
+    walkAtom,
+    /** What has been typed on the open card, also once it no longer waits. */
+    wordsAtom: Atom.make((get) => get(writtenAtom)?.words ?? ""),
+  };
 }
