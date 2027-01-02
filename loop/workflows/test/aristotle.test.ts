@@ -106,11 +106,12 @@ describe("Aristotle's CLI, as the client reads it", () => {
       ]);
       yield* aristotle.watch(run.config, run.project, run.task, 1000);
       const [only] = (yield* aristotle.standing(run.config, run.project))!;
-      const { states, why, at, paths } = only!.refutation!;
+      const { states, why, at, paths, morePaths } = only!.refutation!;
       expect([only!.name, states, why, at!].map(({ length }) => length)).toEqual([
         160, 800, 1_500, 200,
       ]);
       expect(paths.map(({ length }) => length)).toEqual([200, 200, 200, 200, 200]);
+      expect(morePaths).toBe(4);
       expect(JSON.stringify(only)).not.toContain("\u202e");
       expect(why).toMatch(/^<U\+202E><U\+202E>.*…$/);
     }),

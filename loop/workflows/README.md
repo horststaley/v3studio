@@ -281,7 +281,8 @@ maintainer could get wrong:
 - Each look at a proof under way also says what it refuted so far, from the same
   `aristotle properties` call that gives the numbers (`standing` in `lib/aristotle.ts`), and what the
   run has cost. Each refuted property has its name, statement, counterexample, place in the code and
-  the files that reproduce it, each cut to a set length, on the watch's page for as many as fit there;
+  the files that reproduce it, each cut to a set length, on the watch's page for as many as fit there,
+  what is wrong first, since the apps show a long point's first lines;
   the other properties have their names and how they stand. It is Aristotle's claim: nothing passes,
   fails or stops on it before the run ends and its result is checked. The project's dispatcher is told
   once of each, those of one look in one message, and once of each that Aristotle takes back

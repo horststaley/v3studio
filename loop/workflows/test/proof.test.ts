@@ -2369,7 +2369,10 @@ const withoutProgress = () => {
       "const read = { ...watched, waited: Duration.toMillis(took), given: ms, ...seen };",
       "const { url: _, ...old } = { url: null, ...watched }; const read = { ...old, waited: Duration.toMillis(took) };",
     ],
-    ["const now = yield* lookAt(ctx, job, sent, before);", "const now = undefined;"],
+    [
+      "const now = yield* lookAt(ctx, job, sent, before);",
+      "const now = { listed: null, cost: null };",
+    ],
   ];
   const before = cuts.reduce(
     (source, [now, then]) => {

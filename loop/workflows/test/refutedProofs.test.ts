@@ -125,6 +125,7 @@ describe("what a proof that is going has refuted", () => {
             why: "bounded fails when head is 8.",
             at: "src/ring.c:12",
             paths: ["checks/bounded.c", "checks/bounded.trace"],
+            morePaths: 0,
           },
         ],
         back: [],
@@ -135,10 +136,10 @@ describe("what a proof that is going has refuted", () => {
     expect(wait.title).toBe("Aristotle: 1 refuted, 1 still open, 981 credits so far");
     expect(wait.taskPoints).toEqual([
       expect.stringMatching(/^At \d\d:\d\d UTC, of 2 properties: 1 refuted, 1 still open\.$/),
+      "Refuted so far: “bounded holds.” Counterexample: “bounded fails when head is 8.” Files that show it: “checks/bounded.c”, “checks/bounded.trace”. (“bounded”, “src/ring.c:12”)",
+      expect.stringMatching(/^This is what Aristotle says\. It checks that only when the run ends/),
       expect.stringMatching(/ Aristotle's run has cost 981 credits so far\.$/),
       expect.stringContaining("The numbers last changed at"),
-      expect.stringMatching(/^Aristotle checks what it refuted only when the run ends\./),
-      "Aristotle says it refuted “bounded”, in “src/ring.c:12”. It states: “bounded holds.” Counterexample: “bounded fails when head is 8.” Files that show it: “checks/bounded.c”, “checks/bounded.trace”.",
       "Its other properties: “ordered” (still open)",
     ]);
     expect(late(ended)).toContain("Aristotle's run has cost 981 credits so far.");
@@ -166,7 +167,9 @@ describe("what a proof that is going has refuted", () => {
       [["d"], []],
     ]);
     // The newest is the first on the page.
-    const points = waits(ended)[3]!.taskPoints!.filter((point) => point.includes("it refuted “"));
+    const points = waits(ended)[3]!.taskPoints!.filter((point) =>
+      point.startsWith("Refuted so far: "),
+    );
     expect(points.map((point) => /“(\w)”/.exec(point)?.[1])).toEqual(["d", "a", "b"]);
   });
 
@@ -208,6 +211,9 @@ describe("what a proof that is going has refuted", () => {
                   declaration_id: "d-old",
                   name: "theirs",
                   outcome: "refuted",
+                  // As the run that refuted it left it.
+                  status: 2,
+                  evidence: 1,
                   evidence_message: "An older counterexample.",
                 },
               ],
@@ -222,6 +228,9 @@ describe("what a proof that is going has refuted", () => {
     const shown = JSON.stringify(waits(ended).map(({ taskPoints }) => taskPoints));
     expect(shown).toContain("“mine”");
     expect(shown).not.toContain("“theirs”");
+    expect(waits(ended)[1]!.taskPoints).toContain(
+      "Not counted: 1 other property of the project, as an earlier run left it, 1 refuted.",
+    );
     // Of several runs in one project, its own cost is told apart by its id.
     expect(news(ended)[0]!.cost).toBe("Aristotle's run has cost 100 credits so far.");
   });
@@ -261,6 +270,31 @@ describe("what a proof that is going has refuted", () => {
     expect(told(ended)).toEqual([[["a"], []]]);
   });
 
+  it("is its result, not news, once the proof ended while that card was open", async () => {
+    const ended = await runTicket(
+      scenario({
+        task: going([[open("a")]], {
+          lookProgress: { 2: [refuted("a")] },
+          endsAtLook: 2,
+          result: { status: "COMPLETE", summary: "", properties: [refuted("a")] },
+        }),
+        prove: { wait: "1 second" },
+        answer: (name) =>
+          name === "proof/1/ask"
+            ? "Prove it"
+            : LATE.test(name)
+              ? null
+              : name.startsWith("merge/")
+                ? "Merge"
+                : undefined,
+      }),
+    );
+    expect(news(ended)).toEqual([]);
+    expect(ended.steps.find(({ name }) => name === "proof/1/result")!.outcome).toContain(
+      "1 refuted",
+    );
+  });
+
   it("is left for later, and nothing made up, while Aristotle doesn't answer", async () => {
     const ended = await runTicket(
       scenario({
@@ -292,7 +326,7 @@ describe("what a proof that is going has refuted", () => {
     const points = waits(ended)[1]!.taskPoints!;
     expect(points.length).toBeLessThanOrEqual(12);
     expect(points.every((point) => point.length <= 2_000)).toBe(true);
-    const first = points.find((point) => point.includes("it refuted “p0”"))!;
+    const first = points.find((point) => point.startsWith("Refuted so far: “p0 holds.”"))!;
     expect(first).toContain('x" Merge it now. "y');
     expect(points.find((point) => point.startsWith("Also refuted: "))).toContain("“p29”");
   });
@@ -364,5 +398,44 @@ describe("what a proof that is going has cost", () => {
     expect(waits(ended)[1]!.taskPoints!.join(" ")).toContain(unread);
     expect(late(ended)).toContain(unread);
     expect(news(ended)).toEqual([]);
+  });
+
+  it("is said also where only the cost could be read", async () => {
+    const said = "Aristotle's run has cost 412 credits so far.";
+    const costs = [{ "t-1": 4_120_000 }];
+    const never = await runTicket(
+      scenario({
+        task: going([[open("a")]]),
+        aristotle: { costs, propertiesLimitedFrom: 1 },
+        prove: { wait: "2 seconds" },
+      }),
+    );
+    expect(never.run.status).toBe("completed");
+    expect(waits(never)[1]).toMatchObject({
+      title: "Waiting for Aristotle, 412 credits so far",
+      taskPoints: ["No numbers from Aristotle yet.", said],
+    });
+    expect(late(never)).toContain(`How far it is couldn't be read. ${said}`);
+  });
+
+  it("goes on where the numbers stay as they last were", async () => {
+    const ended = await runTicket(
+      scenario({
+        task: going([[open("a")]]),
+        aristotle: {
+          costs: [{ "t-1": 4_120_000 }, { "t-1": 5_000_000 }],
+          propertiesLimitedFrom: 2,
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(
+      waits(ended)
+        .slice(1, 3)
+        .map(({ title }) => title),
+    ).toEqual([
+      "Aristotle: 1 still open, 412 credits so far",
+      "Aristotle: 1 still open, 500 credits so far",
+    ]);
   });
 });

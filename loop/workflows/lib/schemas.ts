@@ -386,6 +386,7 @@ export const ProofProgress = Schema.Struct({
             why: Schema.String,
             at: Schema.NullOr(Schema.String),
             paths: Schema.Array(Schema.String),
+            morePaths: Schema.Number,
           }),
         ),
       }),
@@ -442,6 +443,8 @@ const watchedFor = {
 };
 /** How far the proof was after a watch that didn't end it, when Aristotle said. */
 const progress = Schema.optional(ProofProgress);
+/** What it had cost by then, where Aristotle gave that alone. */
+const cost = Schema.optional(ProofCost);
 
 /** One watch of a proof: questions waiting, the run ended, or still going after so long. */
 export const ProofWatched = Schema.Union([
@@ -462,6 +465,7 @@ export const ProofWatched = Schema.Union([
     looks: Schema.optional(Schema.Literals([true, "once"])),
     ...watchedFor,
     progress,
+    cost,
   }),
   Schema.Struct({ state: Schema.Literal("ended"), result: ProofResult, ...watchedFor }),
   /**
@@ -485,6 +489,7 @@ export const ProofWatched = Schema.Union([
     url: Schema.optional(Schema.String),
     ...watchedFor,
     progress,
+    cost,
   }),
 ]);
 

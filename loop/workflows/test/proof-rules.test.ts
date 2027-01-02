@@ -513,10 +513,10 @@ describe("how a proof reads in the Workflows tab", () => {
     );
     expect(waitingTask(["src/a.c"], progress, "2026-12-18T10:09:30.000Z").points).toEqual([
       "At 14:10 UTC, of 4 properties: 1 refuted, 1 unresolved, 1 proved, 1 still open.",
+      "Refuted so far: “p1”",
+      "This is what Aristotle says. It checks that only when the run ends: until then it can be looked into, but passes, fails and stops nothing.",
       "By then the run had taken 2 days 4 hours.",
       "The numbers last changed at 13:05 UTC.",
-      "Aristotle checks what it refuted only when the run ends. Until then it is a claim: it can be looked into, but passes, fails and stops nothing.",
-      "Refuted: “p1”",
       "Its other properties: “p0” (proved), “p2” (unresolved), “p3” (still open)",
     ]);
     // An earlier proof's result, unchanged since, is never this one's, and the row says so too.
@@ -549,21 +549,32 @@ describe("how a proof reads in the Workflows tab", () => {
       ...standing("1", "refuted"),
       id,
       name: `p${id}`,
-      refutation: { states: "n stays below 8. ".repeat(20), why, at: "src/a.c:3", paths: ["a.c"] },
+      refutation: {
+        states: "n stays below 8. ".repeat(20),
+        why,
+        at: "src/a.c:3",
+        paths: ["a.c"],
+        morePaths: 8,
+      },
     });
     const wholes = (count: number, before = [{ id: "1", mark: "refuted" }]) => {
       const listed = Array.from({ length: count }, (_, at) => refuted(`${at + 1}`));
       const { points } = waitingTask(["src/a.c"], progressOf(listed, [], AT, before), undefined);
       expect(points.length).toBeLessThanOrEqual(12);
-      return points.slice(3).map((point) => point.slice(0, 41));
+      return points.flatMap((point) =>
+        point.startsWith("Refuted so far: “n stays below 8. ")
+          ? [/\(“(p\d+)”, “src\/a\.c:3”\)$/.exec(point)?.[1]]
+          : point.startsWith("Also refuted: ")
+            ? [point]
+            : [],
+      );
     };
+    expect(
+      waitingTask(["src/a.c"], progressOf([refuted("1")], [], AT), undefined).points[1],
+    ).toMatch(/ Files that show it: “a\.c” and 8 more\. \(“p1”, “src\/a\.c:3”\)$/);
     // The five of one look, each in a point of its own.
-    expect(wholes(5, [])).toEqual(
-      ["p1", "p2", "p3", "p4", "p5"].map(
-        (name) => `Aristotle says it refuted “${name}”, in “src/a`,
-      ),
-    );
-    expect(wholes(3).at(-1)).toBe("Also refuted: “p1” (by an earlier run)");
+    expect(wholes(5, [])).toEqual(["p1", "p2", "p3", "p4", "p5"]);
+    expect(wholes(3)).toEqual(["p2", "p3", "Also refuted: “p1” (by an earlier run)"]);
     expect(wholes(30, []).at(-1)).toMatch(/^Also refuted: “p\d+”, /);
     // None at all says nothing of claims.
     expect(waitingTask(["src/a.c"], progressOf([], [], AT), undefined).points).toHaveLength(1);
@@ -572,7 +583,7 @@ describe("how a proof reads in the Workflows tab", () => {
   it("tells each refuted one once, and takes none back for a status it doesn't know", () => {
     const refuted = (id: string) => ({
       ...standing(id, "refuted"),
-      refutation: { states: "", why: "", at: null, paths: [] },
+      refutation: { states: "", why: "", at: null, paths: [], morePaths: 0 },
     });
     const first = refutedNews([], [refuted("1"), refuted("2")], [{ id: "2", mark: "refuted" }])!;
     expect(first.found.map(({ id }) => id)).toEqual(["1"]);

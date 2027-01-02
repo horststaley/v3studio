@@ -42,7 +42,7 @@ describe("a dispatcher's run, in words", () => {
     expect(why("night", { night: { all: 1, first: 1, unsure: false, faults: [fault] } })).toBe(
       "Aristotle's nightly review found something",
     );
-    const claim = { name: "a", states: "", why: "", at: null, paths: [] };
+    const claim = { name: "a", states: "", why: "", at: null, paths: [], morePaths: 0 };
     const refuted = { of: "a proof", found: [claim], back: [], cost: "" };
     expect(why("refuted", { refuted })).toBe("Aristotle refuted something in GEN-249");
     const back = [{ name: "a", now: "proved" }];

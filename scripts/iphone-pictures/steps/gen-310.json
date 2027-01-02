@@ -11,7 +11,7 @@
       "DEMO-33: Turn the compost on time",
       "Aristotle: 1 refuted, 2 proved"
     ],
-    "shows": "the heap is turned a second time after 30 minutes"
+    "shows": "Two turns of the same heap are at least six hours apart"
   },
   {
     "name": "proof-late-cost",

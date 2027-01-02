@@ -414,7 +414,14 @@ export interface FakeProject {
   readonly files: Readonly<Record<string, string>>;
   readonly conversation?: boolean;
   readonly readOnly?: boolean;
-  readonly properties?: ReadonlyArray<FakeProperty & { readonly declaration_id: string }>;
+  /** With `status` and `evidence`, as a run left it; without, the CLI lists no status. */
+  readonly properties?: ReadonlyArray<
+    FakeProperty & {
+      readonly declaration_id: string;
+      readonly status?: number;
+      readonly evidence?: number;
+    }
+  >;
   /** A run of someone else's, under way for its first looks at the project, which then leaves `files`. */
   readonly otherRun?: {
     readonly looks: number;

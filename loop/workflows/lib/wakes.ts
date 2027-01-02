@@ -158,6 +158,7 @@ export const WakeEvent = Schema.Struct({
           why: Schema.String,
           at: Schema.NullOr(Schema.String),
           paths: Schema.Array(Schema.String),
+          morePaths: Schema.Number,
         }),
       ),
       /** How many more it refuted at that look. */
@@ -682,10 +683,11 @@ const refuting = ({ of, found, more: over = 0, back, cost }: NonNullable<WakeEve
   // Whole while they fit, then by name: one event over the server's limit would never go.
   let room = WORDS_MOST;
   const fits = (text: string) => (room -= text.length) >= 0;
+  const more = (number: number) => (number === 0 ? "" : ` and ${number} more`);
   const whole = found
     .map(
-      ({ name, states, why, at, paths }, index) =>
-        ` (${index + 1}) ${quote(name)}${at === null ? "" : `, at ${quote(at)}`}${states === "" ? "" : `, says: ${quoteUpTo(REFUTED_MOST, states)}`}.${why === "" ? "" : ` Its counterexample: ${quoteUpTo(REFUTED_MOST, why)}.`}${paths.length === 0 ? "" : ` The files in its Aristotle project that reproduce it: ${paths.map((path) => quote(path)).join(", ")}.`}`,
+      ({ name, states, why, at, paths, morePaths }, index) =>
+        ` (${index + 1}) ${quote(name)}${at === null ? "" : `, at ${quote(at)}`}${states === "" ? "" : `, says: ${quoteUpTo(REFUTED_MOST, states)}`}.${why === "" ? "" : ` Its counterexample: ${quoteUpTo(REFUTED_MOST, why)}.`}${paths.length === 0 ? "" : ` The files in its Aristotle project that reproduce it: ${paths.map((path) => quote(path)).join(", ")}${more(morePaths)}.`}`,
     )
     .filter(fits);
   room = WORDS_MOST / 5;
@@ -695,7 +697,6 @@ const refuting = ({ of, found, more: over = 0, back, cost }: NonNullable<WakeEve
   const gone = back.map(({ name, now }) => `${quote(name)} (now ${now})`);
   room = WORDS_MOST / 5;
   const told = gone.filter(fits);
-  const more = (number: number) => (number === 0 ? "" : ` and ${number} more`);
   return [
     `, in ${of} that is still going,`,
     found.length === 0

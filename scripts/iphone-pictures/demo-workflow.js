@@ -46,6 +46,7 @@ const PROVING = {
         why: "At 23:30 the next turn is set for 05:30. At midnight the clock starts again from 0, so the heap is turned a second time after 30 minutes.",
         at: "firmware/compost/turner.c:48",
         paths: ["checks/turns_stay_apart.c"],
+        morePaths: 0,
       },
     },
   ],

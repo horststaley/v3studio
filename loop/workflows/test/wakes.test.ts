@@ -78,6 +78,7 @@ describe("waking a project's dispatcher", () => {
       why: long,
       at: null,
       paths: [long],
+      morePaths: 8,
     }));
     const refuted = { of: "a proof", found, back: [], cost: "It cost nothing." };
     const event = { kind: "refuted" as const, runId: "r", title: "GEN-1 A", detail: null };
@@ -90,6 +91,7 @@ describe("waking a project's dispatcher", () => {
     expect(more).toBe(true);
     expect(text.length).toBeLessThan(120_000);
     expect(text).toContain('says it refuted 60 properties. (1) "p0", says: ');
+    expect(text).toMatch(/reproduce it: "[^.]*…" and 8 more\. \(2\) "p1"/);
     expect(text).toContain("By name only, as this message is full: ");
     expect(text).toContain('"p59".');
     const fuller = {

@@ -45,8 +45,9 @@ export interface Refutation {
   readonly why: string;
   /** Where in the code it is, as `src/a.c:12`, if Aristotle says. */
   readonly at: string | null;
-  /** The first files in its project that reproduce it. */
+  /** The first files in its project that reproduce it, and how many more do. */
   readonly paths: ReadonlyArray<string>;
+  readonly morePaths: number;
 }
 
 /** One property as it stands while a run goes on. */
@@ -710,7 +711,10 @@ const words = (given: string, max: number) => cut(spelled(scrub(given)), max);
 const refutationOf = (declaration: unknown): Refutation => {
   const file = text(field(declaration, "source_file"));
   const line = field(declaration, "source_line");
-  const paths = field(declaration, "artifact_paths");
+  const listed = field(declaration, "artifact_paths");
+  const paths = (Array.isArray(listed) ? listed : []).filter(
+    (path): path is string => typeof path === "string" && path !== "",
+  );
   return {
     states: words(text(field(declaration, "description")), REFUTED_MAX.states),
     why: words(text(field(declaration, "evidence_message")), REFUTED_MAX.why),
@@ -718,10 +722,8 @@ const refutationOf = (declaration: unknown): Refutation => {
       file === ""
         ? null
         : words(`${file}${typeof line === "number" ? `:${line}` : ""}`, REFUTED_MAX.path),
-    paths: (Array.isArray(paths) ? paths : [])
-      .filter((path): path is string => typeof path === "string" && path !== "")
-      .slice(0, REFUTED_MAX.paths)
-      .map((path) => words(path, REFUTED_MAX.path)),
+    paths: paths.slice(0, REFUTED_MAX.paths).map((path) => words(path, REFUTED_MAX.path)),
+    morePaths: Math.max(0, paths.length - REFUTED_MAX.paths),
   };
 };
 

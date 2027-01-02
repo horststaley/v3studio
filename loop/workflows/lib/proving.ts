@@ -1092,7 +1092,7 @@ const tellRefuted = Effect.fn("tellRefuted")(function* (
 
 /**
  * How a run under way stands and what it has cost, only reading, which its dispatcher is told of where
- * something is refuted; undefined when Aristotle doesn't answer.
+ * something is refuted. Either is null when Aristotle doesn't give it.
  */
 const lookAt = Effect.fn("lookAt")(function* (
   ctx: Proving,
@@ -1111,8 +1111,7 @@ const lookAt = Effect.fn("lookAt")(function* (
     const at = yield* nowIso;
     yield* aside(amend(ctx, job, () => ({ cost: { ...cost, at } })));
   }
-  if (listed === null) return undefined;
-  yield* aside(tellRefuted(ctx, job, listed, before, cost));
+  if (listed !== null) yield* aside(tellRefuted(ctx, job, listed, before, cost));
   return { listed, cost };
 });
 
@@ -1168,19 +1167,19 @@ const timed = Effect.fn("timed")(function* (
   if (read.state === "running" && read.url !== sent.url) yield* onPage(read.url);
   const now = yield* lookAt(ctx, job, sent, before);
   const going = read.state === "asked" ? { ...read, looks: "once" as const } : read;
-  return now === undefined
-    ? going
-    : {
-        ...going,
-        progress: proof.progressOf(
-          now.listed,
-          reported,
-          yield* nowIso,
-          before?.properties,
-          last,
-          now.cost,
-        ),
-      };
+  // The cost is worth telling also where how far it is can't be read.
+  if (now.listed === null) return now.cost === null ? going : { ...going, cost: now.cost };
+  return {
+    ...going,
+    progress: proof.progressOf(
+      now.listed,
+      reported,
+      yield* nowIso,
+      before?.properties,
+      last,
+      now.cost,
+    ),
+  };
 });
 
 /** One of the run's own open questions. */
@@ -1817,6 +1816,8 @@ const runs = Effect.fn("runs")(function* (
   const beforeMs = Duration.toMillis(span(ctx.watchBefore));
   const reported = to.kind === "continue" ? to.reported : [];
   let progress: ProofProgress | undefined;
+  /** The last cost read while how far it is couldn't be. */
+  let cost: aristotle.Cost | undefined;
   const handled = new Set<string>();
   let waited = 0;
   // Whether this wait already ran past its time once for a look after a question.
@@ -1833,7 +1834,7 @@ const runs = Effect.fn("runs")(function* (
   const quiet = (name: string) =>
     sleep(name, pause(QUIET), {
       // The same words as the watch before it, so the proof's row keeps its numbers meanwhile.
-      label: { title: proof.waitingTitle(progress), ...inProof, ...kept },
+      label: { title: proof.waitingTitle(progress, cost), ...inProof, ...kept },
     });
   for (let watch = 1; ; watch++) {
     const most = (ms: number) => Math.max(1000, Math.min(ms, waitMs - waited));
@@ -1842,8 +1843,8 @@ const runs = Effect.fn("runs")(function* (
       {
         returns: ProofWatched,
         label: {
-          title: proof.waitingTitle(progress),
-          task: proof.waitingTask(offer.files, progress, started.at, purpose),
+          title: proof.waitingTitle(progress, cost),
+          task: proof.waitingTask(offer.files, progress, started.at, purpose, cost),
           ...inProof,
           outcome: proof.watchOutcome,
           // The question or the result has its own entry, so a watch shows only while it runs.
@@ -1870,6 +1871,11 @@ const runs = Effect.fn("runs")(function* (
     const given = watched.given ?? most(beforeMs);
     waited += watched.waited;
     if ("progress" in watched) progress = watched.progress ?? progress;
+    if ("cost" in watched && watched.cost !== undefined) {
+      cost = watched.cost;
+      // The numbers stay as they last were, with their time.
+      if (progress !== undefined) progress = { ...progress, cost };
+    }
     const stopped =
       watched.state === "ended" || watched.state === "paused" ? watched.result : undefined;
     const page =
@@ -2153,7 +2159,7 @@ const runs = Effect.fn("runs")(function* (
             purpose,
             ticket: ctx.ticket().displayKey,
             waited: ctx.wait,
-            far: proof.farNow(progress, p.zone),
+            far: proof.farNow(progress, p.zone, cost),
             url: sent.url,
             timeout: question,
           },
@@ -2163,8 +2169,12 @@ const runs = Effect.fn("runs")(function* (
         // open, as a run past it goes through this again after an update.
         Effect.gen(function* () {
           yield* note(ctx, job, offer, { state: "started", on: onOf(sent, before) });
-          yield* lookAt(ctx, job, sent, before);
-          return yield* aristotle.newsOf(ctx.config, sent.project, sent.task, before, [...handled]);
+          const found = yield* aristotle.newsOf(ctx.config, sent.project, sent.task, before, [
+            ...handled,
+          ]);
+          // What one that ended found is its result, which the next watch takes.
+          if (found !== "ended") yield* lookAt(ctx, job, sent, before);
+          return found;
         }),
         purpose,
         cards.WENT_ON.late(purpose),
