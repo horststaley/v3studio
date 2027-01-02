@@ -291,8 +291,12 @@ export const ciOn = Effect.fn("ciOn")(function* (
   config: GitHubConfig,
   repo: string,
   number: number,
-  /** Also the logs of what failed so far, while other checks still run. */
-  logsSoFar = false,
+  also: {
+    /** The logs of what failed so far, while other checks still run. */
+    readonly logsSoFar?: boolean;
+    /** A conflict on a head whose checks passed too, as when its base has moved since. */
+    readonly conflicts?: boolean;
+  } = {},
 ) {
   const read = yield* withRepo(config, repo, async (call): Promise<CiRead> => {
     const json = await readPullWith(call, number);
@@ -305,14 +309,17 @@ export const ciOn = Effect.fn("ciOn")(function* (
       pull.head,
       json.labels?.map((label) => label.name),
     );
-    if (at.ci.state !== "pending") return at;
+    if (at.ci.state !== "pending" && !(also.conflicts === true && at.ci.state === "passing")) {
+      return at;
+    }
     return json.mergeable_state === "dirty"
       ? { ...at, ci: { ...at.ci, state: "conflict" } }
       : json.mergeable_state === "unknown"
         ? { ...at, ci: { ...at.ci, unsure: true } }
         : at;
   });
-  const logs = read.ci.state === "failing" || (logsSoFar && read.ci.state === "pending");
+  const logs =
+    read.ci.state === "failing" || (also.logsSoFar === true && read.ci.state === "pending");
   if (!logs || read.failed.length === 0) return read.ci;
   return { ...read.ci, logs: yield* logsOf(config, repo, read.failed) } satisfies Ci;
 });

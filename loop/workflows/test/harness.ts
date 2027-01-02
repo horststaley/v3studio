@@ -153,6 +153,8 @@ export class GitHubState {
   afterReady: ((number: number) => void) | undefined;
   /** A reason GitHub refuses every merge for, such as a branch rule; none when unset. */
   refuseMerge: string | undefined;
+  /** Whether a PR that conflicts still shows the checks it had before its base moved. */
+  keepsChecks = false;
   /** For so many more reads, a commit's checks are still running, and block its merge. */
   readonly running = new Map<string, number>();
   /** For so many more reads of a PR, GitHub hasn't worked out yet whether it conflicts. */
@@ -841,13 +843,14 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
       );
       const running = state.running.get(commit) ?? 0;
       if (running > 0) state.running.set(commit, running - 1);
-      const runs = conflicted
-        ? []
-        : running > 0
-          ? [{ name: "Test", status: "in_progress", conclusion: null }]
-          : (state.checks.get(commit) ?? [
-              { name: "Test", status: "completed", conclusion: "success" },
-            ]);
+      const runs =
+        conflicted && !state.keepsChecks
+          ? []
+          : running > 0
+            ? [{ name: "Test", status: "in_progress", conclusion: null }]
+            : (state.checks.get(commit) ?? [
+                { name: "Test", status: "completed", conclusion: "success" },
+              ]);
       state.afterChecksRead?.(commit);
       return send(200, { total_count: runs.length, check_runs: runs });
     }

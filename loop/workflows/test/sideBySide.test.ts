@@ -46,29 +46,30 @@ const turns = (world: World) => world.turns.map((turn) => turn.step);
 const prompt = (world: World, step: string) =>
   world.turns.find((turn) => turn.step === step)!.prompt;
 
-/** What the first gate on `head` rested on: each review of its round, and CI as last read before it. */
-const restsOn = (steps: Steps, head: string) => {
-  const gate = steps.findIndex(
-    (step) =>
-      step.name.startsWith("gate/") &&
-      steps.some(
-        (read) =>
-          read.name === `head/${step.name.split("/")[1]}` &&
-          (read.result as { head: string }).head === head,
-      ),
-  );
-  const at = steps[gate]!.name.split("/")[1]!;
-  const earlier = steps.slice(0, gate).filter((step) => step.status === "completed");
-  const said = (step: WorkflowStep | undefined) =>
-    step?.result as { head: string; verdict?: string; state?: string } | undefined;
-  const ci = said(earlier.findLast((step) => new RegExp(`^ci/${at}/\\d+$`).test(step.name)));
-  return [
-    ...earlier
-      .filter((step) => step.name.startsWith(`review/${at}/`))
-      .map((step) => (said(step)?.head === head ? said(step)?.verdict : "another head")),
-    ci?.head === head ? ci.state : "another head",
-  ];
-};
+/**
+ * What each gate of a run rested on: its round's reviews and CI as last read, each for the head that
+ * the round reviewed, and whether a card was open since that read.
+ */
+const gatesRestOn = (steps: Steps) =>
+  steps.flatMap((gate, at) => {
+    const round = /^gate\/(\d+)\/\d+$/.exec(gate.name)?.[1];
+    if (round === undefined) return [];
+    const earlier = steps.slice(0, at);
+    const of = (step: WorkflowStep | undefined) =>
+      step?.result as { head: string; verdict?: string; state?: string } | undefined;
+    const { head } = of(earlier.find((step) => step.name === `head/${round}`))!;
+    const read = earlier.findLastIndex((step) => new RegExp(`^ci/${round}/\\d+$`).test(step.name));
+    const told = [
+      ...earlier.filter((step) => step.name.startsWith(`review/${round}/`)).map(of),
+      of(earlier[read]),
+    ];
+    return [
+      [
+        ...told.map((one) => (one?.head === head ? (one.verdict ?? one.state) : "another head")),
+        ...(earlier.slice(read).some((step) => step.kind === "ask") ? ["a card since"] : []),
+      ],
+    ];
+  });
 
 /**
  * A run whose first head's tests run until `tests` says how they ended, and whose agents each take
@@ -80,6 +81,7 @@ const round = async ({
   said,
   project,
   sees,
+  gate,
   ...rest
 }: Partial<Omit<Scenario, "finishes">> & {
   /** The first head's checks from when this first holds; they run for good where it gives none. */
@@ -90,6 +92,8 @@ const round = async ({
   /** Whether a turn's agent is still at work. */
   readonly holds?: (step: string, steps: Steps, world: World) => boolean;
   readonly said?: (turn: Turn, output: Said, world: World) => unknown;
+  /** Whether the gate lets a head through the so-manieth time it is asked; always by default. */
+  readonly gate?: (head: string, asked: number) => boolean;
 }) => {
   const waiting = new Map<string, () => void>();
   const gated: Array<string> = [];
@@ -126,13 +130,16 @@ const round = async ({
     warden: {
       gate: ({ head }) => {
         gated.push(head);
-        return { allow: true, reasons: ["both reviews approve it"] };
+        return gate?.(head, gated.length) === false
+          ? { allow: false, reasons: ["the owner answered no merge question for this head"] }
+          : { allow: true, reasons: ["both reviews approve it"] };
       },
     },
     project: { ci: { poll: "60 millis", polls: 1_000 }, ...project },
   });
-  for (const head of gated)
-    expect(restsOn(ended.steps, head)).toEqual(["approve", "approve", "passing"]);
+  for (const rests of gatesRestOn(ended.steps)) {
+    expect(rests).toEqual(["approve", "approve", "passing"]);
+  }
   return { ...ended, gated };
 };
 const merged = (ended: { readonly world: World }) =>
@@ -304,6 +311,22 @@ describe("a round's reviews beside its tests", () => {
     },
   );
 
+  it("starts no review on a head that passed before its base moved into a conflict", async () => {
+    const ended = await round({
+      said: (turn, _, { github }) => {
+        if (turn.step !== "build") return;
+        github.checks.set(H1, [PASSED]);
+        github.pulls.get(7)!.conflicted = true;
+        github.keepsChecks = true;
+        github.unknown.set(7, 1);
+      },
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(merged(ended)).toEqual([H2]);
+    expect(turns(ended.world)).not.toContain(FIRST);
+    expect(prompt(ended.world, "fix/1")).toContain("no longer merges cleanly into `main`");
+  });
+
   it("starts no review until GitHub says whether the head conflicts", async () => {
     const ended = await round({
       said: (turn, _, { github }) => {
@@ -415,7 +438,7 @@ describe("a round's reviews beside its tests", () => {
 });
 
 describe("the tests read again after a proof", () => {
-  const proved = (during: (world: World) => void) => {
+  const proved = (during: (world: World) => void, outcome = "proved") => {
     const file = "src/ring.c";
     return round({
       tests: (steps) => (going(steps, FIRST) ? [PASSED] : undefined),
@@ -430,7 +453,7 @@ describe("the tests read again after a proof", () => {
             result: {
               status: "COMPLETE",
               summary: "Proved it.",
-              properties: [{ name: "ring_push_in_bounds", outcome: "proved" }],
+              properties: [{ name: "ring_push_in_bounds", outcome }],
             },
           },
         ],
@@ -461,12 +484,81 @@ describe("the tests read again after a proof", () => {
     expect(prompt(ended.world, "fix/1")).toContain("CI failed on the pull request's last push");
   });
 
+  it("sends it with what the proof refuted, in one fix", async () => {
+    const ended = await proved(({ github }) => void github.checks.set(H1, [FAILED]), "refuted");
+    expect(ended.run.status).toBe("completed");
+    expect(merged(ended)).toEqual([H2]);
+    expect(turns(ended.world).filter((step) => step.startsWith("fix/"))).toEqual(["fix/1"]);
+    expect(prompt(ended.world, "fix/1")).toContain("ring_push_in_bounds");
+    expect(prompt(ended.world, "fix/1")).toContain("Checks have also failed on that version");
+  });
+
   it("reviews a head pushed meanwhile afresh", async () => {
     const ended = await proved(({ github }) => github.push(7, H2));
     expect(ended.run.status).toBe("completed");
     expect(merged(ended)).toEqual([H2]);
     expect(ended.gated).toEqual([H2]);
     expect(turns(ended.world)).toContain("review/2/reviewer-2");
+  });
+});
+
+describe("the tests read again after a merge card, which can wait for days", () => {
+  /** Runs to the merge card of the first head, where `meanwhile` happens before the owner's Merge. */
+  const carded = (
+    meanwhile: (world: World) => void,
+    over: Partial<Parameters<typeof round>[0]> = {},
+  ) =>
+    round({
+      tests: (steps) => (going(steps, FIRST) ? [PASSED] : undefined),
+      gate: (_, asked) => asked > 1,
+      answer: (name, world) => {
+        if (!name.startsWith("merge/")) return undefined;
+        if (name === `merge/${H1}`) meanwhile(world);
+        return "Merge";
+      },
+      ...over,
+    });
+
+  it("sends a check that failed by then to the builder, and asks no gate for that head", async () => {
+    const ended = await carded(({ github }) => void github.checks.set(H1, [FAILED]));
+    expect(ended.run.status).toBe("completed");
+    expect(ended.gated).toEqual([H1, H2]);
+    expect(merged(ended)).toEqual([H2]);
+    expect(prompt(ended.world, "fix/1")).toContain("CI failed on the pull request's last push");
+  });
+
+  it("does so too where the owner was asked before any gate", async () => {
+    const ended = await carded(({ github }) => void github.checks.set(H1, [FAILED]), {
+      gate: () => true,
+      project: { pictures: { paths: ["a.ts"] } },
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(ended.gated).toEqual([H2]);
+    expect(merged(ended)).toEqual([H2]);
+  });
+
+  it("waits for a check that runs again, then merges the same head", async () => {
+    const ended = await carded(({ github }) => void github.checks.set(H1, [RUNNING]), {
+      tests: (steps) => (going(steps, FIRST) || waitsForTests(steps) ? [PASSED] : undefined),
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(ended.gated).toEqual([H1, H1]);
+    expect(merged(ended)).toEqual([H1]);
+  });
+
+  it("sends a conflict by then back", async () => {
+    const ended = await carded(({ github }) => {
+      github.pulls.get(7)!.conflicted = true;
+      github.keepsChecks = true;
+    });
+    expect([ended.gated, merged(ended)]).toEqual([[H1, H2], [H2]]);
+    expect(prompt(ended.world, "fix/1")).toContain("no longer merges cleanly into `main`");
+  });
+
+  it("reviews a head pushed by then", async () => {
+    const ended = await carded(({ github }) => github.push(7, H2));
+    expect([ended.gated, merged(ended)]).toEqual([[H1, H2], [H2]]);
+    expect(turns(ended.world)).not.toContain("fix/1");
   });
 });
 
@@ -533,6 +625,19 @@ describe("a point the builder can't settle from its box", () => {
     for (const step of ["review/2/reviewer-1", "review/2/reviewer-2"]) {
       expect(prompt(ended.world, step)).toContain("## Points the owner settled");
       expect(prompt(ended.world, step)).toContain("Don't raise a point the owner settled");
+    }
+  });
+
+  it("isn't settled by an instruction from no signed-in app", async () => {
+    const ended = await blocked((name) =>
+      name === "blocked/1"
+        ? { choice: "Go on with an instruction", reason: "Use the spare phone.", unsigned: true }
+        : undefined,
+    );
+    expect(ended.run.status).toBe("completed");
+    for (const step of ["review/2/reviewer-1", "review/2/reviewer-2"]) {
+      expect(prompt(ended.world, step)).not.toContain("the owner settled");
+      expect(prompt(ended.world, step)).not.toContain("Use the spare phone.");
     }
   });
 

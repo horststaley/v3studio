@@ -153,19 +153,23 @@ require `loop/gate` from its App.
 ### Reviews beside the tests
 
 A round starts its first review once GitHub says that the head doesn't conflict with the base, or
-all of them where the project has them at once. A head that conflicts, or whose tests have failed
-by then, gets no review and goes back at once. The reviewer is told that the tests still run and
-what failed so far, and that neither is a finding.
+all of them where the project has them at once. A head that conflicts, or whose tests have all ended
+by then with one that failed, gets no review and goes back at once. Where one failed and others still
+run, the first review starts, so that the builder gets all of it in one fix. The reviewer is told
+that the tests still run, which is never a finding, and what failed so far, to name only what in the
+change causes it.
 
 - A finding goes to the builder at once. Tests that have failed by then go in the same fix step:
-  the findings whole, and the logs cut so that both stay within one limit.
+  the findings whole, and the logs cut so that all of it stays within one limit, unless the findings
+  alone pass it. It says how many logs it had no room for.
 - Tests that fail during a review let it end, and no other reviewer starts on that head. If a rerun
   turns them green, the next one does.
 - Once every reviewer approved, the run only waits for the tests, and holds no agent or box.
 - Another push drops the head: no further look at its checks, no further reviewer, no approval kept.
 
-The run decides only from CI as it reads it itself in `ci/<round>/<n>`, after each review and again
-after a proof, which can take hours (`roundStands`). So a restart takes the same steps whichever
+The run decides only from CI as it reads it itself in `ci/<round>/<n>`: after each review
+(`roundStands`), and again before the merge question and each time before the gate, since a proof
+takes hours and a card can stay open for days. So a restart takes the same steps whichever
 side ended first. `ci/<round>/beside/<n>` shows the tests on the run's page while a review runs,
 and nothing is decided from it. A run that began before this, told by `beside` missing in its stored
 `ticket` step, waits for CI before it reviews to its end, and has neither of the next two parts.
@@ -183,7 +187,8 @@ instructions in a run come before both.
 **What the builder can't settle.** A builder may answer that nothing it can do from its box settles
 a finding, such as a look at a real phone. The owner is asked once (`blocked/<round>`), with what
 was asked for and why the builder can't: go on without it, go on with an instruction, or stop.
-Every later reviewer gets the answer as the owner's word and doesn't raise the point again.
+Every later reviewer gets the answer as the owner's word and doesn't raise the point again. An
+instruction from no signed-in app counts for nothing, so it settles nothing either.
 
 ## A ticket changed while it is built
 
@@ -1352,7 +1357,7 @@ engine on a throwaway database, with stub agents and stand-ins for GitHub, the w
 the tracker. They cover a clean merge, a CI failure fixed, review changes, reviewers taking turns or
 all at once (over a restart between two, with one that fails, and in a run from before there was a
 choice), reviews beside the tests (`test/sideBySide.test.ts`: each order they can end in, a push, a
-conflict or a check that fails between, a restart at each point, a proof, and a run from before
+conflict or a check that fails between, a restart at each point, a proof, a merge card open meanwhile, and a run from before
 them), late rounds, a point the builder can't settle, the builder's
 answers reaching the next round (and with nothing pushed), a ticket started again after its run
 ended, a push during review, rounds running out,

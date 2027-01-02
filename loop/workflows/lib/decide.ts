@@ -194,7 +194,8 @@ export const afterReviews = (
 /**
  * Where a round on `head` stands: what to do next, from CI as just read and the verdicts so far.
  * Only `passed` goes on to a proof, the merge question or the gate. A finding goes to the builder
- * at once. Once a check failed, no further reviewer starts on the head.
+ * at once. A head that failed gets no review. One that failed a check while others still run gets
+ * its first, which is told so, and then no further one.
  */
 export type RoundStands =
   | "closed"

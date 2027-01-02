@@ -112,6 +112,10 @@ const { kept, saved } = words;
 const SOON = 10_000;
 const SOON_LOOKS = 6;
 
+/** The checks that failed on `head` as `ci` read them, which go to the builder beside findings. */
+const failedOn = (head: string, ci: Ci): FailedChecks | undefined =>
+  ci.head !== head || ci.failing.length === 0 ? undefined : { failing: ci.failing, logs: ci.logs };
+
 /** The warden's policies and gate name a run by its workflow. */
 const WORKFLOW = "loop-ticket";
 const loop = T3.settings("loop", LOOP);
@@ -748,6 +752,9 @@ export const ticket = workflow(
       return fixed.value;
     });
 
+    /** Ends a run whose checks still run after all its looks. */
+    const stillRunning = (ci: Ci, round: number) =>
+      stopWith(["CI didn't finish in time", ...(ci.waiting ?? [])].join(". "), `ci/${round}`);
     /** Reads CI on the PR's head once. `known` to have passed already, it says so no second time. */
     const readCi = (name: string, round: number, known = false, logsSoFar = false) =>
       step(
@@ -761,21 +768,26 @@ export const ticket = workflow(
             bookkeeping: (read) => read.state === "pending" || (known && read.state === "passing"),
           },
         },
-        github.ciOn(p.github, p.repo, number, logsSoFar),
+        github.ciOn(p.github, p.repo, number, { logsSoFar, conflicts: beside }),
       );
     /**
      * Polls CI on the PR's head, in steps `<name>/<poll>` after the last one in `at`, until it's no
      * longer pending; to `begin` a round's reviews, only until GitHub says whether the PR conflicts.
+     * `again`, for a head known to have passed, it says so no second time.
      */
     const ciOf = Effect.fn(function* (
       name: string,
       round: number,
       at = { last: 0 },
-      begin = false,
+      why?: "begin" | "again",
     ) {
+      const begin = why === "begin";
       for (let poll = 1; ; poll++) {
-        const ci = yield* readCi(`${name}/${++at.last}`, round);
-        const waits = ci.state === "pending" && !(begin && ci.unsure !== true);
+        const ci = yield* readCi(`${name}/${++at.last}`, round, why === "again");
+        // A head that passed waits only for the quick looks: most of GitHub's answers come by then.
+        const waits = begin
+          ? ci.unsure === true && (ci.state === "pending" || poll <= SOON_LOOKS)
+          : ci.state === "pending";
         // The quick looks come on top of the project's own.
         if (!waits || poll >= p.ci.polls + (begin ? SOON_LOOKS : 0)) return ci;
         // GitHub works a conflict out within seconds of the first look.
@@ -915,11 +927,27 @@ export const ticket = workflow(
      * that failed on it after all or what the owner sent it back for (the builder fixes each), or
      * stops.
      */
+    /**
+     * What came of `head`'s tests since they passed: null where they still do. A check can run
+     * again while a proof runs or a card is open, which takes hours or days.
+     */
+    const testsSince = Effect.fn(function* (round: number, head: string, looks: { last: number }) {
+      if (!beside) return null;
+      const ci = yield* ciOf(`ci/${round}`, round, looks, "again");
+      if (ci.state === "closed") return yield* stop(`${pr} was closed`);
+      if (ci.head !== head) return "moved" as const;
+      if (ci.state === "pending") return yield* stillRunning(ci, round);
+      if (ci.state === "failing") return { failing: ci.failing, logs: ci.logs };
+      if (ci.state === "passing") return null;
+      // The poll read the PR before its checks: a push or retarget since isn't the builder's.
+      return (yield* recheck(`recheck/${round}/ci`, round, head)) ?? ("conflict" as const);
+    });
     const gateAndLand = Effect.fn(function* (
       round: number,
       head: string,
       held: string | null,
       small: number,
+      looks: { last: number },
     ) {
       // The owner decides before the gate is asked, which a permit could let through: on screens no
       // one who can see looked at, and on what came of a version they sent back.
@@ -928,6 +956,8 @@ export const ticket = workflow(
         if ((yield* recheck(`recheck/${round}/0`, round, head)) === "moved") {
           return "moved" as const;
         }
+        const since = yield* testsSince(round, head, looks);
+        if (since !== null) return since;
         const back = yield* askMerge(round, head, proving.mergeWhy(proofs, head, first), small);
         if (back !== null) return back;
       }
@@ -937,6 +967,8 @@ export const ticket = workflow(
         if (yield* ticketChanged(`ticket/${round}/gate/${attempt}`, round, { approved })) {
           return "changed" as const;
         }
+        const since = yield* testsSince(round, head, looks);
+        if (since !== null) return since;
         const askGate = warden.gate(p.warden, { run: run.id, pr, head });
         // What the gate just said, for the merge step's first try alone, which takes it as it
         // starts. A later one, after a failure or a resume, finds none and asks again.
@@ -1128,10 +1160,7 @@ export const ticket = workflow(
     const endedByCi = Effect.fn("endedByCi")(function* (ci: Ci, round: number, goesOn = false) {
       if (ci.state === "closed") return yield* stop(`${pr} was closed`);
       if (ci.state === "pending" && !goesOn) {
-        return yield* stopWith(
-          ["CI didn't finish in time", ...(ci.waiting ?? [])].join(". "),
-          `ci/${round}`,
-        );
+        return yield* stillRunning(ci, round);
       }
       if (ci.state === "failing") {
         last = `CI failed: ${ci.failing.join("; ")}`;
@@ -1204,7 +1233,10 @@ export const ticket = workflow(
         );
       }
       if (said.instruction !== undefined) instructions.push({ round, ...said.instruction });
-      settled.push({ round, points, instructed: said.instruction !== undefined });
+      // An instruction that doesn't count settles nothing: the owner said no word on the points.
+      if (said.dropped !== true) {
+        settled.push({ round, points, instructed: said.instruction !== undefined });
+      }
     });
     /**
      * The tests while a round's reviews run, for a person to follow. Nothing is decided from it: the
@@ -1234,7 +1266,9 @@ export const ticket = workflow(
           Effect.gen(function* () {
             for (;;) {
               yield* Effect.sleep(span(p.ci.poll));
-              const read = yield* Effect.option(github.ciOn(p.github, p.repo, number));
+              const read = yield* Effect.option(
+                github.ciOn(p.github, p.repo, number, { conflicts: true }),
+              );
               if (Option.isNone(read)) continue;
               if (read.value.head !== head) return null;
               if (read.value.state !== "pending") return read.value;
@@ -1265,7 +1299,7 @@ export const ticket = workflow(
         budget += p.rounds;
       }
       const looks = { last: 0 };
-      let ci = yield* ciOf(`ci/${round}`, round, looks, beside);
+      let ci = yield* ciOf(`ci/${round}`, round, looks, beside ? "begin" : undefined);
       // Only GitHub's word that it doesn't conflict lets a review start while the tests run.
       if (yield* endedByCi(ci, round, beside && ci.unsure !== true)) continue;
       const head = ci.head;
@@ -1460,7 +1494,7 @@ export const ticket = workflow(
       if (next?.kind === "changes") {
         // Only rounds that asked for changes count: an approval the run went on past isn't one.
         tally.push({ round, points: next.findings.length });
-        const checks = ci.failing.length === 0 ? undefined : { failing: ci.failing, logs: ci.logs };
+        const checks = failedOn(head, ci);
         last = [
           ...next.findings.map(
             (finding) =>
@@ -1546,17 +1580,10 @@ export const ticket = workflow(
           last = proven.findings
             .map((finding) => `${finding.reviewer}: ${finding.summary}`)
             .join("\n");
-          yield* sendBackFindings(round, head, proven.findings);
+          // Tests that failed while it ran go to the builder with what it refuted.
+          if (beside) ci = yield* readCi(`ci/${round}/${++looks.last}`, round, true, true);
+          yield* sendBackFindings(round, head, proven.findings, failedOn(head, ci));
           continue;
-        }
-        // A proof takes hours, in which a check can have run again.
-        if (beside) {
-          ci = yield* readCi(`ci/${round}/${++looks.last}`, round, true);
-          if (ci.state === "pending") ci = yield* ciOf(`ci/${round}`, round, looks);
-          stands = roundStands(head, ci, verdicts, p.reviewers.length);
-          if (stands === "moved") pending = "moved";
-          else if (stands !== "passed") yield* endedByCi(ci, round);
-          if (stands !== "passed") continue;
         }
       }
       const held = yield* screensSeen(round, head);
@@ -1565,7 +1592,7 @@ export const ticket = workflow(
         continue;
       }
       if (yield* heldByMessages(`messages/${round}/merge`, round, head, true)) continue;
-      const landed = yield* gateAndLand(round, head, held, small.length);
+      const landed = yield* gateAndLand(round, head, held, small.length, looks);
       if (landed !== "merged" && facts.messages === true) {
         yield* step(
           `messages/${round}/reopen`,

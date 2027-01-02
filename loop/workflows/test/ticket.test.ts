@@ -910,6 +910,8 @@ describe("the ticket run", () => {
       "ci/1/1",
       "ci/1/2",
       "ci/1/3",
+      // Again before the gate.
+      "ci/1/4",
     ]);
     expect(ended.world.turns.map((turn) => turn.step)).not.toContain("fix/1");
   });

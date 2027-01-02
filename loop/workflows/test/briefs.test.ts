@@ -321,13 +321,31 @@ describe("a fix for findings and failed tests at once", () => {
     expect(text).toContain("and what made the checks fail");
   });
 
+  /** What the findings, the failed checks and their logs take of the brief. */
+  const taken = (text: string) =>
+    text.slice(text.indexOf("The reviewers asked for changes"), text.indexOf("\n- Fix each real"))
+      .length;
+
   it("keeps the two within one limit: a finding stays whole, and each log keeps its end", () => {
     const long = "x".repeat(40_000);
     const text = fix(long, 6, 16_000);
-    const without = fix("", 0, 0).length;
     expect(text).toContain(long);
     for (let at = 0; at < 6; at++) expect(text).toContain(`the error ${at}`);
-    expect(text.length - without).toBeLessThan(FIX_LIMIT + 2_000);
+    expect(taken(text)).toBeGreaterThan(FIX_LIMIT - 3_000);
+    expect(taken(text)).toBeLessThanOrEqual(FIX_LIMIT);
+  });
+
+  it("counts the logs it has no room for, however many checks failed", () => {
+    const text = fix("x".repeat(45_000), 30, 3_200);
+    expect(taken(text)).toBeLessThanOrEqual(FIX_LIMIT);
+    expect(text).toContain("the error 0");
+    const shown = text.match(/the error \d+/g)!.length;
+    expect(text).toContain(
+      `There was no room here for the other ${30 - shown} failed checks' logs.`,
+    );
+    const none = fix("x".repeat(FIX_LIMIT), 2, 3_200);
+    expect(none).toContain("There was no room here for the 2 failed checks' logs.");
+    expect(none).not.toContain("the error");
   });
 });
 
