@@ -35,17 +35,35 @@ describe("the merge question", () => {
   it("gives why it asks whole, in what its yes approves when the title has no room", () => {
     const approves = "CI passed and every reviewer approved. Merges exactly this version.";
     const proof = "Aristotle: 1 refuted earlier, 12 proved, 3 not checked again.";
-    const short = { ticket: "GEN-7", why: `The gate needs your answer. ${proof}`, note: "" };
-    expect(mergeWords(short)).toEqual({ title: `Merge GEN-7's PR? ${short.why}`, approves });
+    const change = { ticket: "GEN-7", title: "Show prices with tax" };
+    expect(mergeWords({ ...change, why: "" })).toEqual({
+      title: "Merge GEN-7, Show prices with tax?",
+      approves,
+    });
+    expect(mergeWords({ ...change, title: "Why is tax missing?", why: "" }).title).toBe(
+      "Merge GEN-7, Why is tax missing?",
+    );
+    expect(mergeWords({ ...change, why: proof, note: "" })).toEqual({
+      title: `Merge GEN-7, Show prices with tax? ${proof}`,
+      approves,
+    });
     const why = `${PHONE_LINE} ${NOT_LOOKED_LINE} ${proof}`;
-    const long = mergeWords({ ticket: "GEN-12345", why, note: "2 small points." });
+    const long = mergeWords({
+      ticket: "GEN-12345",
+      title: "Show prices with tax ".repeat(9),
+      why,
+      note: "2 small points.",
+    });
     expect(long.title).toHaveLength(200);
+    // The ticket's title is cut first, so that why it asks shows.
+    expect(long.title).toContain(`…? ${PHONE_LINE.slice(0, 60)}`);
     expect(long.title).not.toContain("12 proved");
     expect(long.approves).toBe(`${approves} 2 small points. ${why}`);
   });
   it("spells out what wouldn't show in why it's asked", () => {
     const why = `No proof: "src/a\u202eb.c": a name the cards can't show. ${"More. ".repeat(40)}`;
-    const { title, approves } = mergeWords({ ticket: "GEN-7", why });
+    const { title, approves } = mergeWords({ ticket: "GEN-7", title: "a\u202eb", why });
+    expect(title).toContain("a<U+202E>b?");
     expect(title).toContain('"src/a<U+202E>b.c"');
     expect(approves).toContain('"src/a<U+202E>b.c"');
   });

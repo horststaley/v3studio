@@ -145,7 +145,8 @@ export const startDemo = Effect.fn("startDemo")(
     // A command returns once its run is there, which may be before its question.
     yield* adviseOn(
       dbPath,
-      "advised",
+      // The loop names a merge question by the commit it is about.
+      `merge/${"24".repeat(20)}`,
       "The reminder names no plant, so a bed with three kinds gets the same line three times.",
     ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
     for (const name of ["late", "paused", "prove", "spec", "login", "key", "setup"]) {

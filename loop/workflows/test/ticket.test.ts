@@ -560,6 +560,7 @@ describe("the ticket run", () => {
       "advice",
       "base",
       "body",
+      "change",
       "head",
       "pictures",
       "pr",
@@ -1843,7 +1844,10 @@ describe("a project that names its screens", () => {
     expect(ended.run.status).toBe("completed");
     expect(merges(ended.world)).toEqual([{ number: 7, sha: H1, method: "squash" }]);
     expect(asked(ended.world)).toEqual([
-      [`merge/${H1}`, "Merge GEN-89's PR? It changes a screen, and no one took a picture of it."],
+      [
+        `merge/${H1}`,
+        "Merge GEN-89, Add a thing? It changes a screen, and no one took a picture of it.",
+      ],
     ]);
     // Asked before the gate, which the owner's answer then lets pass.
     const order = steps(ended);
@@ -1884,7 +1888,7 @@ describe("a project that names its screens", () => {
     expect(asked(ended.world)).toEqual([
       [
         `merge/${H1}`,
-        "Merge GEN-89's PR? It changes a screen, and no reviewer set to look at pictures saw them.",
+        "Merge GEN-89, Add a thing? It changes a screen, and no reviewer set to look at pictures saw them.",
       ],
     ]);
     // Held before the gate was ever asked.
@@ -1904,7 +1908,7 @@ describe("a project that names its screens", () => {
     expect(asked(ended.world)).toEqual([
       [
         `merge/${H1}`,
-        "Merge GEN-89's PR? This changes the phone app, which no box can run: no one has seen it on a phone.",
+        "Merge GEN-89, Add a thing? This changes the phone app, which no box can run: no one has seen it on a phone.",
       ],
     ]);
   });
@@ -2090,7 +2094,7 @@ describe("a project that names its screens", () => {
       expect(asked(ended.world)).toEqual([
         [
           `merge/${H1}`,
-          "Merge GEN-89's PR? This changes the phone app: see the iPhone check's pictures below.",
+          "Merge GEN-89, Add a thing? This changes the phone app: see the iPhone check's pictures below.",
         ],
       ]);
       expect(ended.world.answered[0]!.request).toMatchObject({
@@ -2110,7 +2114,7 @@ describe("a project that names its screens", () => {
       expect(asked(ended.world)).toEqual([
         [
           `merge/${H1}`,
-          "Merge GEN-89's PR? It changes a screen, and no reviewer set to look at pictures saw them.",
+          "Merge GEN-89, Add a thing? It changes a screen, and no reviewer set to look at pictures saw them.",
         ],
       ]);
       expect(pictured(ended)?.points?.[0]).toMatch(/ looked only at the iPhone check's pictures$/);
@@ -2298,7 +2302,7 @@ describe("when reviews don't settle", () => {
       title: "GEN-89's reviews aren't settling after 5 rounds. Go on?",
       choices: ["Go on", INSTRUCT, "Stop"],
       data: {
-        advice: { choice: INSTRUCT },
+        advice: { choice: INSTRUCT, note: expect.stringContaining("recommends none") },
         body:
           "The reviewers' points aren't getting fewer. Points by round: round 1: 2, round 2: 2, round 3: 2, round 4: 2, round 5: 2.\n\n" +
           "The latest, which go to the builder next:\n\n```\nReviewer 2 (GPT): review/5/reviewer-2 point 1\nReviewer 2 (GPT): review/5/reviewer-2 point 2\n```",

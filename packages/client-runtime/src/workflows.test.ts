@@ -27,6 +27,7 @@ import {
   workflowRunsAboutPullRequest,
   workflowAnswerInput,
   workflowPictureMark,
+  workflowPictureRows,
   workflowPicturedSteps,
   workflowStartInput,
   workflowStartDrafts,
@@ -391,6 +392,7 @@ describe("readWorkflowQuestion", () => {
       links: [],
       pictures: null,
       adviceChoice: null,
+      change: null,
     });
     expect(readWorkflowQuestion(question("r", null))).toEqual({
       title: "approve",
@@ -399,6 +401,7 @@ describe("readWorkflowQuestion", () => {
       links: [],
       pictures: null,
       adviceChoice: null,
+      change: null,
     });
   });
 
@@ -424,6 +427,19 @@ describe("readWorkflowQuestion", () => {
     expect(read(`See https://example.com/${head} first`)).toBe(
       `See https://example.com/${head} first`,
     );
+  });
+
+  it("reads what a merge question says of the change, and nothing of another shape", () => {
+    const read = (change: unknown) =>
+      readWorkflowQuestion(question("r", { choices: [], data: { change } })).change;
+    const change = {
+      summary: { changes: "Prices include tax.", unsure: null },
+      points: ["Reviewer 1: a name could be clearer"],
+    };
+    expect(read(change)).toEqual(change);
+    expect(read({ summary: null, points: [] })).toEqual({ summary: null, points: [] });
+    expect(read({ summary: "Prices include tax.", points: [] })).toBeNull();
+    expect(read(undefined)).toBeNull();
   });
 
   it("reads the choice that takes the dispatcher's advice, when it is one of the question's", () => {
@@ -464,6 +480,7 @@ describe("readWorkflowQuestion", () => {
         links: [{ label: "The request", url: "https://example.com/1" }],
         pictures: null,
         adviceChoice: null,
+        change: null,
       });
     } finally {
       URL.parse = parse;
@@ -501,6 +518,26 @@ describe("a question's pictures", () => {
         picturesRefused: "1 picture refused",
       },
       { name: "build", label: "Building", pictures: [built], picturesRefused: null },
+    ]);
+  });
+
+  it("puts a screen before the change beside the same one after it, in the same view", () => {
+    const shot = (caption: string, view = "wide light") => ({
+      ...picture("builder", null),
+      attachmentId: `${caption} ${view}`,
+      caption,
+      view,
+    });
+    const [after, before, narrow, alone] = [
+      shot("After: the cart"),
+      shot("Before: the cart"),
+      shot("Before: the cart", "narrow light"),
+      shot("The empty cart"),
+    ];
+    expect(workflowPictureRows([after, alone, before, narrow])).toEqual([
+      [before, after],
+      [alone],
+      [narrow],
     ]);
   });
 
