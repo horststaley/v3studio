@@ -15,6 +15,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { startDocumentTitle } from "~/appInit";
 // Imported here so that their first transform isn't in a test's time.
 import "~/components/ChatView";
 import "~/components/settings/SettingsPanels";
@@ -195,7 +196,10 @@ it("opens from Settings, and shows a change with its Undo as the server has it",
 it("shows no project, and takes no files or commands", async () => {
   await page.viewport(1280, 800);
   using _studio = server(only(STUDIO_WORKFLOW));
-  await using _app = await openApp(`/${ENVIRONMENT_ID}/${chat.id}`);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${chat.id}`);
+  // The window's title starts with the chat's own.
+  startDocumentTitle(app.router);
+  await vi.waitFor(() => expect(document.title).toMatch(/^Studio - /));
   // Its row in the sidebar is named by its title alone.
   await expect.element(page.getByRole("button", { name: "Studio", exact: true })).toBeVisible();
   // So is the row that a search finds.
@@ -257,6 +261,23 @@ it("leads from an answer to the page of a setting", async () => {
       settings: true,
       entry: "Tailspin",
     });
+  });
+});
+
+it("opens a project's settings from the address an answer holds", async () => {
+  using _studio = server(only(STUDIO_WORKFLOW));
+  await using app = await openApp(
+    settingsPageHref({
+      environmentId: ENVIRONMENT_ID,
+      page: "workflows",
+      project: "Tailspin",
+    }),
+  );
+  expect(app.router.state.location.pathname).toBe("/workflows");
+  expect(app.router.state.location.search).toMatchObject({
+    env: ENVIRONMENT_ID,
+    settings: true,
+    entry: "Tailspin",
   });
 });
 
