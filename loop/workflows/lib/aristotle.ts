@@ -1101,7 +1101,8 @@ export type Elsewhere =
   /** No project has the name, or more than one has. */
   | { readonly state: "none" }
   | { readonly state: "several" }
-  | { readonly state: "unread"; readonly why: string };
+  /** No answer, or, with `going`, none yet, as its run is still at work. */
+  | { readonly state: "unread"; readonly why: string; readonly going: boolean };
 
 /** What Aristotle ends the summary of a run with that it stopped for its owner's decisions. */
 const STOPPED_TO_ASK = /(?:^|\n)## Aristotle stopped before finishing\n/;
@@ -1127,14 +1128,14 @@ export const endedNamed = (config: AristotleConfig, name: string) =>
     if (exit.code === 2) return { state: "several" };
     if (exit.code === 4 && NO_PROJECT.test(exit.stderr)) return { state: "none" };
     const reply = json(exit);
-    const unread = (why: string) => ({ state: "unread" as const, why });
+    const unread = (why: string, going = false) => ({ state: "unread" as const, why, going });
     const project = reply === undefined ? "" : projectOf(reply);
     if (exit.code !== 0 || reply === undefined || project === "") {
       return unread(said(exit) || `Aristotle's CLI exited ${exit.code ?? "early"}`);
     }
     const status = text(field(field(reply, "task"), "status"));
     const url = pageOf(reply);
-    if (!ENDED.has(status)) return unread("Aristotle still shows it at work");
+    if (!ENDED.has(status)) return unread("Aristotle still shows it at work", true);
     const cutBy = status === "FAILED" || status === "CANCELED" ? SHORT[status] : null;
     const short = (): Elsewhere => {
       const task = field(reply, "task");

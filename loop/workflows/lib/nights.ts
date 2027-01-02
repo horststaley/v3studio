@@ -47,8 +47,18 @@ const { workflow, step, sleep, title, stop, skip, start, store, every } = T3;
 /** The workflow whose runs each read one night. */
 export const NIGHT = "loop-night";
 
-/** How long a read waits before it tries again, how often it does, and how often nights are looked for. */
-export const TIMES = { again: 2 * 60_000, tries: 5, look: 15 * 60_000 };
+/**
+ * How long a read waits before it tries again, how often it does, and how often nights are looked for.
+ * `going` and `goings` are the same for a run Aristotle still has at work, as one the job's cancel
+ * didn't reach: 6 hours, so that it is read before the next night.
+ */
+export const TIMES = {
+  again: 2 * 60_000,
+  tries: 5,
+  going: 15 * 60_000,
+  goings: 24,
+  look: 15 * 60_000,
+};
 
 /** The most faults one event for the dispatcher holds, so that its message stays one the server takes. */
 const TOLD_AT_ONCE = 10;
@@ -93,7 +103,12 @@ const OnGitHub = Schema.Struct({
 /** What a look at a finished check's run found, or why it has to look again. */
 const Looked = Schema.Union([
   ...Came.members,
-  Schema.Struct({ state: Schema.Literal("again"), why: Schema.String }),
+  Schema.Struct({
+    state: Schema.Literal("again"),
+    why: Schema.String,
+    /** Whether its run is still at work, rather than unread. */
+    going: Schema.Boolean,
+  }),
 ]);
 
 const dated = (at: string | number) =>
@@ -144,7 +159,9 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
   ) {
     const name = projectName(night.repository, at.run, at.attempt);
     const found = yield* aristotle.endedNamed(config, name);
-    if (found.state === "unread") return { state: "again", why: found.why } as const;
+    if (found.state === "unread") {
+      return { state: "again", why: found.why, going: found.going } as const;
+    }
     if ("url" in found && found.url !== null) yield* T3.link(found.url, "The run on Aristotle");
     // Its run may have ended all the same, as when only its results didn't come through to the job:
     // then what it refuted or asks counts.
@@ -260,6 +277,7 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
       const check = Effect.fn("nights.check")(function* (part: Part) {
         const ended = night.ends[part];
         if (ended.state !== "finished" && ended.state !== "short") return ended;
+        let [unread, going] = [0, 0];
         for (let nth = 1; ; nth++) {
           const looked = yield* step.try(
             nth === 1 ? part : `${part}/${nth}`,
@@ -290,7 +308,9 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
                 ? looked.value.why
                 : undefined;
           if (looked.outcome === "done" && looked.value.state !== "again") return looked.value;
-          if (nth > times.tries) {
+          const works =
+            looked.outcome === "done" && looked.value.state === "again" && looked.value.going;
+          if (works ? ++going > times.goings : ++unread > times.tries) {
             return {
               state: "unfinished",
               why:
@@ -299,8 +319,13 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
                   : `V3 Studio couldn't read it: ${why}`,
             } as const;
           }
-          yield* sleep(`${part}/${nth}/wait`, times.again, {
-            label: { title: "Waiting before it reads again", ...kept },
+          yield* sleep(`${part}/${nth}/wait`, works ? times.going : times.again, {
+            label: {
+              title: works
+                ? "Waiting for its run on Aristotle to end"
+                : "Waiting before it reads again",
+              ...kept,
+            },
           });
         }
       });

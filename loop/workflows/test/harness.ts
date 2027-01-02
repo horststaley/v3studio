@@ -400,6 +400,8 @@ export interface FakeProject {
   readonly name: string;
   /** The status its one run ended at, for a run started elsewhere. */
   readonly ended?: string;
+  /** Before this lookup by a name, of any project's, that run is still at work. */
+  readonly endsAtLookup?: number;
   /** What else the CLI gives of that run. */
   readonly task?: Readonly<Record<string, unknown>>;
   readonly files: Readonly<Record<string, string>>;

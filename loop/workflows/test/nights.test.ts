@@ -462,6 +462,8 @@ interface Past {
   readonly counts?: string;
   /** How its run ended on Aristotle; COMPLETE by default. */
   readonly ended?: string;
+  /** How often it is looked up while that run is still at work. */
+  readonly works?: number;
   readonly task?: FakeProject["task"];
   /** When GitHub made it, and started this try of it; just now by default. */
   readonly made?: number;
@@ -487,6 +489,7 @@ const studio = async () => {
   );
   interface Fake {
     projects: Array<object>;
+    lookups?: number;
     lookupLimited?: boolean;
     lookupBlocked?: boolean;
   }
@@ -521,7 +524,7 @@ const studio = async () => {
           "",
         ].join("\n"),
       );
-    change(({ projects }) => {
+    change(({ projects, lookups = 0 }) => {
       for (let n = 0; found !== undefined && n < named; n++) {
         projects.push({
           id: `p-${id}-${n}`,
@@ -529,6 +532,7 @@ const studio = async () => {
           files: {},
           tasks: [],
           ended,
+          ...(past.works === undefined ? {} : { endsAtLookup: lookups + past.works + 1 }),
           task,
           properties: found,
         });
@@ -734,6 +738,24 @@ describe("reading Aristotle's nights", () => {
       prompt.indexOf("loop/src/ring.rs"),
     );
     expect(prompt.match(/propose one ticket for each cause/g)).toHaveLength(1);
+  });
+
+  it("waits for a run that is still at work on Aristotle, longer than for no answer", async () => {
+    const s = await studio();
+    await s.w
+      .run(
+        Effect.gen(function* () {
+          yield* begun(s);
+          yield* s.w.serve(
+            Effect.gen(function* () {
+              // The job ran out of time, and its cancel took a while. Without an answer it reads twice.
+              yield* s.night(1, { how: 8, found: PUSH, ended: "CANCELED", works: 2 });
+              expect((yield* s.w.nights)[0]?.detail).toMatch(/^1 new possible fault\./);
+            }),
+          );
+        }),
+      )
+      .finally(s.close);
   });
 
   const standing = Effect.gen(function* () {

@@ -177,6 +177,7 @@ nightWorkflows(loop, {
   ...NIGHT_TIMES,
   tries: 1,
   again: Number(process.env["LOOP_TEST_NIGHT_AGAIN"] ?? "10"),
+  going: 10,
 });
 // The paid experiments themselves, their waits as short as the test says.
 paidExperiments({

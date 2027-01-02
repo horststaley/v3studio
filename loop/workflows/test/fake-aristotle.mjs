@@ -497,7 +497,11 @@ if (command === "show" && args[1] === "--json" && args[2] === "--") {
     print({
       project_id: project.id,
       project: { project_id: project.id },
-      task: { agent_task_id: project.id, status: project.ended, ...project.task },
+      task: {
+        agent_task_id: project.id,
+        status: state.lookups < (project.endsAtLookup ?? 0) ? "IN_PROGRESS" : project.ended,
+        ...project.task,
+      },
       web_url: page(project.id),
     });
     process.exit(0);

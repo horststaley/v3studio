@@ -317,6 +317,8 @@ one at a time for a project and the oldest first, which is the night's page unde
   possible faults, and the message tells the dispatcher that each is only a claim. So does one whose run broke off
   and whose job can't say whether its time ran out. A claim the dispatcher was told of isn't told again when a later
   night confirms it in the same words: it has read that code by then.
+- **A run still at work on Aristotle** after its job ended, as one that the job's cancel didn't reach, is looked at again
+  every quarter of an hour for 6 hours. Other nights of the project wait meanwhile.
 - **Many faults**, of one place side by side, go to the dispatcher in one message while they fit. It proposes one ticket
   for each cause, not for each property.
 - **Only refuted properties read from Aristotle** lead to a ticket, never a red job alone.
