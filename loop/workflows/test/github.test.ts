@@ -142,6 +142,23 @@ describe("pullsFrom", () => {
 });
 
 describe("ciOn", () => {
+  it.live("waits for a run whose later jobs have no check yet, and passes one left out", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      const check = (name: string, conclusion: string) => ({
+        name,
+        status: "completed",
+        conclusion,
+      });
+      github.state.checks.set(HEAD, [check("Changes", "success")]);
+      github.state.unfinished.add(HEAD);
+      expect((yield* ciOn(github.config, REPO, 7)).state).toBe("pending");
+      github.state.checks.set(HEAD, [check("Changes", "success"), check("Loop Box", "skipped")]);
+      github.state.unfinished.clear();
+      expect((yield* ciOn(github.config, REPO, 7)).state).toBe("passing");
+    }),
+  );
+
   it.live("has the description's summary once the checks passed, or that there is none", () =>
     Effect.gen(function* () {
       const github = yield* gated();

@@ -72,8 +72,8 @@ failure names the missed steps instead, and `report.txt` has the counts of both.
 
 - **Only this repository's own branches.** A run executes the pull request's code on the owner's
   machine, so a pull request from a fork is refused and gets no status.
-- **A build of its native parts.** Fork CI makes one once the pull request is ready for review, unless
-  main has the same parts. Wait for its "Simulator build" job; without a build the status is a failure.
+- **A build of its native parts.** Marking the pull request ready for review starts one, unless main
+  has the same parts. Wait for the "Simulator build" run; without a build the status is a failure.
   A draft with native changes needs one started by hand, as above.
 - **A quiet machine.** It waits for another run to end, then up to two hours for 20 GB of free memory.
   Each phone starts only when the machine's load is under x86Sim's own limit (20 in this container). A
