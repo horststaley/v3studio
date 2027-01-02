@@ -159,6 +159,8 @@ export class GitHubState {
   keepsChecks = false;
   /** For so many more reads, a commit's checks are still running, and block its merge. */
   readonly running = new Map<string, number>();
+  /** Commits with a workflow run that isn't done, whether or not a job of it has a check yet. */
+  readonly unfinished = new Set<string>();
   /** For so many more reads of a PR, GitHub hasn't worked out yet whether it conflicts. */
   readonly unknown = new Map<number, number>();
   /** What happens on GitHub after each read of a commit's check runs. */
@@ -842,6 +844,16 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
       pull.state = "closed";
       state.merges.push({ number: pull.number, sha: asked.sha, method: asked.merge_method });
       return send(200, { sha: sha(`merged ${pull.head}`), merged: true });
+    }
+    match = /^\/commits\/([0-9a-f]{40})\/check-suites$/.exec(path);
+    if (match !== null) {
+      const going = state.unfinished.has(match[1]!) || (state.running.get(match[1]!) ?? 0) > 0;
+      const suites = [
+        { status: going ? "in_progress" : "completed", app: { slug: "github-actions" } },
+        // An app that never ran a check leaves one that stays queued.
+        { status: "queued", app: { slug: "another-app" } },
+      ];
+      return send(200, { total_count: suites.length, check_suites: suites });
     }
     match = /^\/commits\/([0-9a-f]{40})\/check-runs$/.exec(path);
     if (match !== null) {

@@ -155,7 +155,7 @@ find_build() { # FINGERPRINT BRANCH...
       and .workflow_run.head_repository_id == .workflow_run.repository_id)
     | "\(.id) \(.workflow_run.head_sha)"' | sort --numeric-sort | tail -n 1)
   if [ -z "$found" ]; then
-    reason="No simulator build has this commit's native parts: see Fork CI's Simulator build"
+    reason="No simulator build has this commit's native parts: see its Simulator build run"
     code=3 die "No simulator build of ${*: -1} has this commit's native parts, so its pictures would be wrong.
 Either the commit changes native parts, or ${*: -1}'s build isn't done or is over 90 days old.
 docs/operations/09_iphone-pictures.md says how to have one built."

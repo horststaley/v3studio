@@ -435,7 +435,7 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
     [
       "no build with its native parts",
       { artifacts: [] },
-      "No simulator build has this commit's native parts: see Fork CI's Simulator build",
+      "No simulator build has this commit's native parts: see its Simulator build run",
     ],
     ["no phones on the machine", { noDevices: 1 }, "The check stopped before its end"],
     [

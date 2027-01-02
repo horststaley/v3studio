@@ -46,7 +46,7 @@ any page that went wrong, whose last screen is `FAILED-….png`, and `log.txt` h
 fails if any page did.
 
 If the commit changes the app's native parts, no build of main has them, and the command says so and
-stops. Fork CI keeps a build of main's native parts, and of each ready pull request's, for 90 days
+stops. Fork CI keeps a build of main's native parts, and of each ready or labelled pull request's, for 90 days
 (`simulator-build.yml`). To have one made for another branch, or again after it expired, and then use
 it:
 
@@ -155,9 +155,9 @@ what it waits for, tries again every 5 minutes, and gives up after 6 hours.
 
 - **Only this repository's own branches.** A run executes the pull request's code on the owner's
   machine, so a pull request from a fork is refused and gets no status.
-- **A build of its native parts.** Fork CI makes one once the pull request is ready for review, or at a
-  push with the label on, unless main has the same parts. Before `gate`, wait for its "Simulator build"
-  job: without a build the status is a failure.
+- **A build of its native parts.** A push with the label on starts one, or to a pull request that is
+  ready for review, as does marking it ready, unless main has the same parts. Before `gate`, wait for
+  the "Simulator build": without a build the status is a failure.
 - **A quiet machine.** It waits for another run to end, then up to two hours for 20 GB of free memory.
   Each phone starts only when the machine's load is under x86Sim's own limit (20 in this container). A
   phone that is refused after 40 minutes, or doesn't start or take the app, is started again, three

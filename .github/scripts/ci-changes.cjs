@@ -217,6 +217,7 @@ function decide(files, packages, full) {
 
   return {
     affected: [...affected].sort(),
+    everything,
     outputs: {
       build: has("@t3tools/desktop") || has("t3") || has("@t3tools/web") || desktopLaunch,
       desktop_launch: desktopLaunch,
