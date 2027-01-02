@@ -234,9 +234,10 @@ opens port 22, and it opens nothing else: no `allowed` entry and not "all sites"
 refused entry closes both. The tunnel has the same checks, log lines and end as one to port 443.
 
 - **In the box:** the dispatcher image's `/etc/ssh/ssh_config` sends every `ssh` through the proxy
-  (`ssh-connect`, a `ProxyCommand` that asks for the tunnel and hands `ssh` the connection), and
-  `GIT_SSH_COMMAND` has git use that file alone, whatever a repository's `core.sshCommand` or the
-  home's `~/.ssh/config` says. OpenSSH is as Ubuntu has it.
+  (`ssh-connect`, a `ProxyCommand` that asks for the tunnel and hands `ssh` the connection).
+  `/usr/bin/ssh`, which git, scp and sftp run too, is a line that has OpenSSH read that file alone,
+  whatever a `.ssh/config` in the checkout or the home says, and `GIT_SSH_COMMAND` names it, whatever
+  a repository's `core.sshCommand` says. OpenSSH itself is as Ubuntu has it.
 - **Its keys:** the dispatcher makes one for each site, `~/.ssh/sites/<site>`, and `ssh` offers a site
   that one alone. They are in its home (see "The dispatcher's home"), which no other project's box,
   and no builder's or reviewer's, has mounted. No passwords: public keys alone.

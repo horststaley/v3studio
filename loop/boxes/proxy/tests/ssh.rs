@@ -132,15 +132,22 @@ impl Site {
         let relay = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = relay.local_addr().unwrap().port().to_string();
         let image = Path::new(env!("CARGO_MANIFEST_DIR")).join("../image/dispatcher");
-        for file in ["ssh-connect", "ssh-host-key", "ssh_config"] {
+        std::os::unix::fs::symlink("/usr/bin/ssh", dir.join("ssh")).unwrap();
+        for (file, to) in [
+            ("ssh", "box-ssh"),
+            ("ssh-connect", "ssh-connect"),
+            ("ssh-host-key", "ssh-host-key"),
+            ("ssh_config", "ssh_config"),
+        ] {
             let text = std::fs::read_to_string(image.join(file))
                 .unwrap()
                 .replace("3128", &port)
                 .replace("/home/box", &format!("{at}/home"))
+                .replace("/etc/ssh/ssh_config", &format!("{at}/ssh_config"))
                 .replace("/usr/local/libexec/loop-box", &at.to_string());
-            std::fs::write(dir.join(file), text).unwrap();
+            std::fs::write(dir.join(to), text).unwrap();
             let mode = std::fs::Permissions::from_mode(0o755);
-            std::fs::set_permissions(dir.join(file), mode).unwrap();
+            std::fs::set_permissions(dir.join(to), mode).unwrap();
         }
 
         let file = serde_json::from_str::<ConfigFile>(include_str!("../config.example.json"));
@@ -174,15 +181,9 @@ impl Site {
         Some(Site { dir, sshd, sites })
     }
 
-    fn ssh_command(&self) -> String {
-        format!("ssh -F {}", self.dir.join("ssh_config").display())
-    }
-
     fn ssh(&self, site: &str, run: &str) -> Command {
-        let mut ssh = Command::new("ssh");
-        ssh.arg("-F")
-            .arg(self.dir.join("ssh_config"))
-            .args([site, run]);
+        let mut ssh = Command::new(self.dir.join("box-ssh"));
+        ssh.args([site, run]);
         ssh.stdin(Stdio::null());
         ssh
     }
@@ -216,7 +217,7 @@ fn ssh_and_git_push_work_with_no_set_up_once_the_site_s_key_is_known() {
     let git = |args: &[&str]| {
         let mut git = Command::new("git");
         git.arg("-C").arg(&ours).args(args);
-        git.env("GIT_SSH_COMMAND", site.ssh_command())
+        git.env("GIT_SSH_COMMAND", site.dir.join("box-ssh"))
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null");
         for who in ["AUTHOR", "COMMITTER"] {

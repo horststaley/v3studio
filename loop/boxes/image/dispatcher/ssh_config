@@ -1,4 +1,4 @@
-# How ssh works in a dispatcher's box, and git over it (GIT_SSH_COMMAND names this file alone):
+# How ssh works in a dispatcher's box, and git over it, from this file alone (see `ssh` beside it):
 # through the egress proxy, to the sites the owner opened over SSH, with a key for each site.
 Host *
     ProxyCommand /usr/local/libexec/loop-box/ssh-connect %h %p

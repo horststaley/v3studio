@@ -1,0 +1,5 @@
+#!/bin/sh
+# /usr/bin/ssh in a dispatcher's box, for git, scp and sftp too: OpenSSH with the image's settings
+# alone. Without -F it first reads .ssh/config in the home /etc/passwd names, which podman makes the
+# checkout's folder, so a repository could turn the host key check off.
+exec /usr/local/libexec/loop-box/ssh -F /etc/ssh/ssh_config "$@"

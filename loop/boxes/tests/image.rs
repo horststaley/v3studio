@@ -836,37 +836,39 @@ PY
         "from npm\nfrom pip\nfrom venv\n"
     );
 
-    // ssh, and git over it, take the image's settings whatever a repository's or the home's own say,
-    // and ask the box's proxy for the site's port 22; the stand-in refuses it.
+    // ssh, and scp and git over it, take the image's settings whatever the checkout's or the home's
+    // own say, and ask the box's proxy for the site's port 22; the stand-in refuses it.
     let (out, asked) = in_a_box(
         6,
         "sh",
         &[
             "-c",
-            "mkdir -p ~/.ssh && printf 'Host *\n  ProxyCommand false\n' > ~/.ssh/config
+            "for home in . ~; do
+               mkdir -p $home/.ssh
+               printf 'Host *\n  ProxyCommand false\n  StrictHostKeyChecking no\n' > $home/.ssh/config
+             done
              git config core.sshCommand false
-             git ls-remote aur@git.example.com:r.git; rm ~/.ssh/config
-             ssh -G git.example.com; stat -c '%u %a' /etc/ssh/ssh_config /usr/local/libexec/loop-box/ssh-*",
+             git ls-remote aur@git.example.com:r.git
+             ssh aur@git.example.com true; scp .ssh/config aur@git.example.com:
+             ssh -G git.example.com; rm ~/.ssh/config
+             stat -c '%u %a' /etc/ssh/ssh_config /usr/bin/ssh /usr/local/libexec/loop-box/ssh*",
         ],
     );
     let said = text(&out);
     assert!(out.status.success(), "{said}");
     for part in [
-        "ssh-connect: git.example.com: Forbidden",
         "stricthostkeychecking true\n",
         "updatehostkeys false\n",
         "identityfile /home/box/.ssh/sites/%h\n",
         "userknownhostsfile /home/box/.ssh/known_hosts\n",
-        "0 644\n0 755\n0 755\n",
+        "0 644\n0 755\n0 755\n0 755\n0 755\n",
     ] {
         assert!(said.contains(part), "{part}: {said}");
     }
-    assert!(
-        asked
-            .iter()
-            .any(|r| r.first.starts_with("CONNECT git.example.com:22 ")),
-        "{asked:#?}"
-    );
+    let refused = "ssh-connect: git.example.com: Forbidden";
+    assert_eq!(said.matches(refused).count(), 3, "{said}");
+    let for_ssh = |r: &&Request| r.first.starts_with("CONNECT git.example.com:22 ");
+    assert_eq!(asked.iter().filter(for_ssh).count(), 3, "{asked:#?}");
 
     // Two wakes, as V3 Studio starts them: the second goes on in the first one's session, and what
     // it sends begins as the first's did, so the model's cache of it, kept for an hour, is read.
