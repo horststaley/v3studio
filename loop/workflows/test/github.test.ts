@@ -101,6 +101,26 @@ describe("the logs of failed checks", () => {
   );
 });
 
+describe("ciOn while checks run", () => {
+  it.live("gives the logs of what failed so far only where they are asked for", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      const app = { slug: "github-actions" };
+      github.state.checks.set(HEAD, [
+        { id: 11, name: "Lint", status: "completed", conclusion: "failure", app },
+        { id: 12, name: "Test", status: "in_progress", conclusion: null, app },
+      ]);
+      github.state.logs.set(11, "a.ts is not formatted\n");
+      const read = yield* ciOn(github.config, REPO, 7);
+      expect(read).toEqual({ head: HEAD, state: "pending", failing: ["Lint: failure"] });
+      expect(yield* ciOn(github.config, REPO, 7, { logsSoFar: true })).toEqual({
+        ...read,
+        logs: [{ name: "Lint", end: expect.stringContaining("not formatted"), cut: false }],
+      });
+    }),
+  );
+});
+
 describe("pullsFrom", () => {
   it.live(
     "gives the PRs from the repo's own branch, however the settings spell it, and no fork's",
@@ -142,6 +162,26 @@ describe("pullsFrom", () => {
 });
 
 describe("ciOn", () => {
+  it.live("has the description's summary once the checks passed, or that there is none", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      github.state.status(HEAD, {
+        context: "ci/build",
+        state: "success",
+        description: null,
+        creator: { login: "ci[bot]" },
+      });
+      const passing = { head: HEAD, state: "passing", failing: [] };
+      expect(yield* ciOn(github.config, REPO, 7)).toEqual({ ...passing, summary: null });
+      github.state.pulls.get(7)!.body =
+        "<!-- loop summary -->\n### What changes\nIt rains.\n<!-- loop summary/end -->";
+      expect(yield* ciOn(github.config, REPO, 7)).toEqual({
+        ...passing,
+        summary: { changes: "It rains.", unsure: null },
+      });
+    }),
+  );
+
   it.live("reads pending CI on a PR that conflicts with its base as the conflict", () =>
     Effect.gen(function* () {
       const github = yield* gated();
@@ -159,12 +199,35 @@ describe("ciOn", () => {
       const github = yield* gated();
       github.state.pulls.get(7)!.conflicted = true;
       github.state.unknown.set(7, 1);
-      expect((yield* ciOn(github.config, REPO, 7)).state).toBe("pending");
-      expect((yield* ciOn(github.config, REPO, 7)).state).toBe("conflict");
+      expect(yield* ciOn(github.config, REPO, 7)).toMatchObject({ state: "pending", unsure: true });
+      const known = yield* ciOn(github.config, REPO, 7);
+      expect([known.state, known.unsure]).toEqual(["conflict", undefined]);
     }),
   );
 
-  it.live("never puts a conflict over checks that finished", () =>
+  it.live("reads a conflict on a head whose checks passed only where that is asked for", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      const passed = { context: "ci/build", state: "success", description: null };
+      github.state.status(HEAD, { ...passed, creator: { login: "ci[bot]" } });
+      github.state.checks.set(HEAD, [{ name: "Test", status: "completed", conclusion: "success" }]);
+      github.state.pulls.get(7)!.conflicted = true;
+      const states = [];
+      for (const conflicts of [false, true]) {
+        states.push((yield* ciOn(github.config, REPO, 7, { conflicts })).state);
+      }
+      github.state.unknown.set(7, 1);
+      const unsure = yield* ciOn(github.config, REPO, 7, { conflicts: true });
+      expect([...states, unsure.state, unsure.unsure]).toEqual([
+        "passing",
+        "conflict",
+        "passing",
+        true,
+      ]);
+    }),
+  );
+
+  it.live("never puts a conflict over checks that failed", () =>
     Effect.gen(function* () {
       const github = yield* gated();
       github.state.pulls.get(7)!.conflicted = true;

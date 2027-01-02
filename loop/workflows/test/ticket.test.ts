@@ -560,6 +560,7 @@ describe("the ticket run", () => {
       "advice",
       "base",
       "body",
+      "change",
       "head",
       "pictures",
       "pr",
@@ -624,38 +625,36 @@ describe("the ticket run", () => {
 
   it("waits for a check on the owner's own machine, and says what that waits for", async () => {
     const built = agents();
+    const status = { context: "Phones", creator: { login: "someone" } };
     const ended = await runTicket(
       scenario({
         agent: (turn, world) => {
           const said = built(turn, world);
           const pull = world.github.pulls.get(7);
-          if (turn.step === "build" && pull !== undefined) {
-            pull.labels = ["loop-check:Phones"];
-            const status = { context: "Phones", creator: { login: "someone" } };
-            // Taken up after the first look, and passed after the second.
-            const next = [
-              {
-                ...status,
-                state: "pending",
-                description: "Waiting for Newton: a run is going there",
-              },
-              { ...status, state: "success", description: "Passed in 31 min" },
-            ];
-            let looks = 0;
-            world.github.afterChecksRead = (commit) => {
-              const now = next[looks++ - 1];
-              if (now !== undefined) world.github.status(commit, now);
-            };
-          }
+          if (turn.step === "build" && pull !== undefined) pull.labels = ["loop-check:Phones"];
           return said;
         },
-        project: { ci: { poll: "100 millis", polls: 10 } },
+        // Both reviews are in by then. Taken up during the first wait, and passed once that showed.
+        sees: (seen, world) => {
+          const waits = seen.filter((step) => /^ci\/1\/\d+\/wait$/.test(step.name));
+          if (waits.length === 0) return;
+          const said = world.github.statuses.get(H1)?.[0]?.state;
+          if (said === undefined) {
+            world.github.status(H1, {
+              ...status,
+              state: "pending",
+              description: "Waiting for Newton: a run is going there",
+            });
+          } else if (said === "pending" && waits.at(-1)?.title?.includes("Newton") === true) {
+            world.github.status(H1, { ...status, state: "success", description: "Passed" });
+          }
+        },
+        project: { ci: { poll: "300 millis", polls: 50 } },
       }),
     );
     expect(ended.run.status).toBe("completed");
-    expect(
-      ended.steps.filter((step) => /^ci\/1\/\d+\/wait$/.test(step.name)).map((step) => step.title),
-    ).toEqual([
+    const waited = ended.steps.filter((step) => /^ci\/1\/\d+\/wait$/.test(step.name));
+    expect([...new Set(waited.map((step) => step.title))]).toEqual([
       "Phones: Asked for, and not taken up yet",
       "Phones: Waiting for Newton: a run is going there",
     ]);
@@ -795,13 +794,12 @@ describe("the ticket run", () => {
   });
 
   it("sends a conflict with the base at the merge back to the builder, then merges the updated head", async () => {
-    const base = agents();
     const ended = await runTicket(
       scenario({
-        agent: (turn, world) => {
-          const output = base(turn, world);
-          if (turn.step === "review/1/reviewer-2") world.github.pulls.get(7)!.conflicted = true;
-          return output;
+        warden: {
+          afterGate: ({ head }, world) => {
+            if (head === H1) world.github.pulls.get(7)!.conflicted = true;
+          },
         },
       }),
     );
@@ -913,6 +911,8 @@ describe("the ticket run", () => {
       "ci/1/1",
       "ci/1/2",
       "ci/1/3",
+      // Again before the gate.
+      "ci/1/4",
     ]);
     expect(ended.world.turns.map((turn) => turn.step)).not.toContain("fix/1");
   });
@@ -1451,6 +1451,8 @@ const beforeConflicts = () => {
   };
   edit("schemas.ts", '"closed", "conflict"]', '"closed"]');
   edit("github.ts", 'json.mergeable_state === "dirty"', "false");
+  // Nor did a review start while the tests ran.
+  edit("../ticket.ts", "          beside: true as const,\n", "");
   return folder;
 };
 
@@ -1842,7 +1844,10 @@ describe("a project that names its screens", () => {
     expect(ended.run.status).toBe("completed");
     expect(merges(ended.world)).toEqual([{ number: 7, sha: H1, method: "squash" }]);
     expect(asked(ended.world)).toEqual([
-      [`merge/${H1}`, "Merge GEN-89's PR? It changes a screen, and no one took a picture of it."],
+      [
+        `merge/${H1}`,
+        "Merge GEN-89, Add a thing? It changes a screen, and no one took a picture of it.",
+      ],
     ]);
     // Asked before the gate, which the owner's answer then lets pass.
     const order = steps(ended);
@@ -1883,7 +1888,7 @@ describe("a project that names its screens", () => {
     expect(asked(ended.world)).toEqual([
       [
         `merge/${H1}`,
-        "Merge GEN-89's PR? It changes a screen, and no reviewer set to look at pictures saw them.",
+        "Merge GEN-89, Add a thing? It changes a screen, and no reviewer set to look at pictures saw them.",
       ],
     ]);
     // Held before the gate was ever asked.
@@ -1903,7 +1908,7 @@ describe("a project that names its screens", () => {
     expect(asked(ended.world)).toEqual([
       [
         `merge/${H1}`,
-        "Merge GEN-89's PR? This changes the phone app, which no box can run: no one has seen it on a phone.",
+        "Merge GEN-89, Add a thing? This changes the phone app, which no box can run: no one has seen it on a phone.",
       ],
     ]);
   });
@@ -2071,7 +2076,7 @@ describe("when reviews don't settle", () => {
       title: "GEN-89's reviews aren't settling after 5 rounds. Go on?",
       choices: ["Go on", INSTRUCT, "Stop"],
       data: {
-        advice: { choice: INSTRUCT },
+        advice: { choice: INSTRUCT, note: expect.stringContaining("recommends none") },
         body:
           "The reviewers' points aren't getting fewer. Points by round: round 1: 2, round 2: 2, round 3: 2, round 4: 2, round 5: 2.\n\n" +
           "The latest, which go to the builder next:\n\n```\nReviewer 2 (GPT): review/5/reviewer-2 point 1\nReviewer 2 (GPT): review/5/reviewer-2 point 2\n```",

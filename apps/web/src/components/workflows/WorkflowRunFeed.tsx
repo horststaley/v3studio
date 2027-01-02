@@ -1338,6 +1338,12 @@ function WorkflowTimeline({
     />
   );
   const items: TimelineItem[] = [];
+  /** What waits for these steps to end, such as the next reviewer. */
+  const addWaiting = (items: Array<TimelineItem>, beats: ReadonlyArray<WorkflowBeat>) => {
+    for (const one of beats.flatMap((beat) => beat.waiting)) {
+      items.push({ key: `waiting:${one.title}`, body: <WaitingRow {...one} /> });
+    }
+  };
   const addRow = (items: TimelineItem[], row: WorkflowFeedRow) => {
     const heading = headings.get(row);
     if (heading !== undefined) {
@@ -1491,12 +1497,11 @@ function WorkflowTimeline({
           </>
         ),
       });
+      addWaiting(items, row.beats);
       return;
     }
     items.push({ key: row.name, body: beatRow(row) });
-    for (const one of row.waiting) {
-      items.push({ key: `waiting:${one.title}`, body: <WaitingRow {...one} /> });
-    }
+    addWaiting(items, [row]);
   };
   for (const row of rows) addRow(items, row);
   for (const asked of loose) {

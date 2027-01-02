@@ -554,6 +554,28 @@ export function WorkflowTimeline(props: {
 
   const items: TimelineItem[] = [];
   const headings = workflowFeedHeadings(props.rows);
+  /** What waits for these steps to end, such as the next reviewer. */
+  const addWaiting = (items: Array<TimelineItem>, beats: ReadonlyArray<WorkflowBeat>) => {
+    for (const beat of beats) {
+      for (const one of beat.waiting) {
+        items.push({
+          key: `waiting:${one.title}`,
+          startMs: beat.startMs,
+          body: (
+            <TimelineRow
+              tone="quiet"
+              palette={palette}
+              name={one.title}
+              aside={null}
+              verb={one.note}
+              verbTone="quiet"
+              time={null}
+            />
+          ),
+        });
+      }
+    }
+  };
   const addRow = (items: TimelineItem[], row: WorkflowFeedRow) => {
     const heading = headings.get(row);
     if (heading !== undefined) {
@@ -689,6 +711,7 @@ export function WorkflowTimeline(props: {
           </>
         ),
       });
+      addWaiting(items, row.beats);
       return;
     }
     items.push({
@@ -701,23 +724,7 @@ export function WorkflowTimeline(props: {
         </>
       ),
     });
-    for (const one of row.waiting) {
-      items.push({
-        key: `waiting:${one.title}`,
-        startMs: row.startMs,
-        body: (
-          <TimelineRow
-            tone="quiet"
-            palette={palette}
-            name={one.title}
-            aside={null}
-            verb={one.note}
-            verbTone="quiet"
-            time={null}
-          />
-        ),
-      });
-    }
+    addWaiting(items, [row]);
   };
   for (const row of props.rows) addRow(items, row);
   for (const asked of props.loose) {

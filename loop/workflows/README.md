@@ -54,16 +54,17 @@ head the warden gated.
    of one project can share a key. A PR from any other branch, fork or base stops the run. A
    build run again takes over the branch its last try left, starting from what that try pushed;
    what it held that the new start lacks stays on `<branch>-kept`.
-5. Each round waits for CI on the PR's head. A failure goes back to the builder, with the end of
-   each failed job's log ("What a failed job printed", below), and so does a
-   conflict with the base, which GitHub runs no CI for. A label `loop-check:NAME` on the PR asks a
+5. Each round reviews the PR's head while its CI runs ("Reviews beside the tests", below), and a
+   head passes only once every check passed and every reviewer approved that exact head. A failure
+   goes back to the builder, with the end of each failed job's log ("What a failed job printed",
+   below), and so does a conflict with the base, which GitHub runs no CI for. A label `loop-check:NAME` on the PR asks a
    machine of the owner's for a check (`loop/checks`), and CI isn't done until that has its status.
-   Then the reviewers review that exact head one after another, each in its own agent step `review/<round>/reviewer-<n>` on a different
+   The reviewers review the head one after another, each in its own agent step `review/<round>/reviewer-<n>` on a different
    model: the first one alone, and the next only once the one before found nothing, so a finding
    ends the round there. A project can have them all at once instead ("Reviewers" under "More"), as
    every run from before there was a choice does. A verdict on any
    other head counts as asking for changes. Changes go back to the builder, which answers each
-   finding, fixed or not a real problem, with why, and pushes nothing if it fixed nothing. Every
+   finding, fixed, not a real problem or not its to settle, with why, and pushes nothing if it fixed nothing. Every
    later round's reviewers get the earlier rounds' findings and those answers, quoted, up to a size
    limit that keeps the newest rounds whole and says what it left out. An answer approves nothing:
    a reviewer who still disagrees asks for changes again, in a round that counts. A push during
@@ -75,8 +76,8 @@ head the warden gated.
    steps and every reviewer get it in every later round, quoted as the owner's own words. A
    dispatcher's advice under either question has a button that sends it as that instruction,
    exactly as the card shows it; until the owner presses it, it is only advice. An
-   approval may name small points: it stays an approval, and they go to the round's page, the
-   merge question's Merge choice and the PR description's own "Known limits from review" section.
+   approval may name small points: it stays an approval, and they go to the round's page, in
+   full onto the merge question, and to the PR description's own "Known limits from review" section.
 6. When every reviewer approves the head of a project that proves, the run may have Aristotle
    prove part of it first, and a ticket can ask for a check before the build ("Proving with
    Aristotle", below). Then the run asks the warden to
@@ -96,6 +97,22 @@ head the warden gated.
    has in the app) was shown them, the owner gets the merge question before the gate, with that line in its
    title. The step says of each reviewer whether it looked. The merge question shows the run's
    pictures, each marked when taken at a commit other than the head.
+
+   The question is titled with the ticket's own title, and says in plain words what the merge
+   changes and what isn't certain. The builder writes that between two marks at the top of the PR
+   description (`lib/summary.ts`), and corrects it when a fix changes what it says. The run reads it
+   with the checks, just before the round's reviews (`ci/<round>`), and keeps it there. Each
+   reviewer gets that text and checks it against the change in the round it does anyway: a wrong or
+   missing claim is a finding. The card shows the same text, whatever somebody writes in the
+   description meanwhile, and an edit of the description alone starts no round. When a finding is
+   about the summary alone, the builder corrects the description and pushes nothing, and both
+   reviewers review the same head in the next round. That costs their two reviews, and no build or
+   new run of the tests. The one that objected isn't enough: the card says that the reviewers
+   checked the text, the other one never saw the corrected one, and the gate counts only a round
+   that each of them approved. It is shown as plain text on one line for each part, cut at a fixed
+   length and marked as the builder's. The reviewers' small points are folded under a line with
+   their number. Without a readable summary the card says so and asks all the same. All of this is
+   in the question's `data.change`; the warden reads none of it.
 
    The merge question has three answers: Merge, Hold, which stops the run, and "Send it back",
    which needs a reason and counts only from an app the owner signed in to; from anywhere else it
@@ -148,6 +165,54 @@ required `loop/gate` check won't stop that, because the status belongs to the co
 branch. Only branch rules close the gap: the owner sets them as the warden's README says ("The
 rules the owner sets on GitHub"), and the warden's gate holds on a base whose rulesets don't
 require `loop/gate` from its App.
+
+### Reviews beside the tests
+
+A round starts its first review once GitHub says that the head doesn't conflict with the base, or
+all of them where the project has them at once. It waits for that word as long as for the tests, but
+only about a minute on a head whose tests have passed: GitHub's answer is in by then, or the run
+goes on without it, and the merge still refuses a conflict. A head that conflicts, or whose tests
+have all ended by then with one that failed, gets no review and goes back at once. Where one failed
+and others still run, the first review starts, so that the builder gets all of it in one fix. The
+reviewer is told that the tests still run, which is never a finding, and what failed so far, to name
+only what in the change causes it.
+
+- A finding goes to the builder at once. Tests that have failed by then go in the same fix step: the
+  findings and the names of the failed checks whole, and the logs in the room that those leave of
+  60,000 characters. It says how many logs it had no room for.
+- Tests that fail during a review let it end, and no other reviewer starts on that head. Where others
+  still run, the run waits for them, and if a rerun turned the failed ones green by then, the next
+  reviewer starts. Once all ended and one failed, the head goes back.
+- Once every reviewer approved, the run only waits for the tests, and holds no agent or box.
+- Another push drops the head: no further look at its checks, no further reviewer, no approval kept.
+
+The run decides only from CI as it reads it itself in `ci/<round>/<n>`: after each review
+(`roundStands`), and again before the merge question and each time before the gate, since a proof
+takes hours and a card can stay open for days. So a restart takes the same steps whichever
+side ended first. `ci/<round>/beside/<n>` shows the tests on the run's page while a review runs,
+and nothing is decided from it. A run that began before this, told by `beside` missing in its stored
+`ticket` step, waits for CI before it reviews to its end, and has neither of the next two parts.
+
+**Late rounds.** From round 4 on (`late_round`, "Small points stop holding it from round"), a
+reviewer asks for changes only for a fault the last fix brought in or left, for a wrong result, a
+crash, a loss of data or a security or money fault that the ticket's own use can reach, or for
+something the ticket asks for that is missing. It approves with the rest and names it, as small
+points are named in any round. It never passes a fault in money, keys, logins or data off as small.
+A false claim in the builder's summary, or a change that a person would notice and it leaves out,
+holds the merge in every round, as the owner decides by that text; how it is worded doesn't. A
+reviewer that asks for changes lists the small points apart, in `small`: the builder isn't asked to
+fix them, they don't count as points of the round, and the next reviewers get them to name again
+with their approval. One that asks for changes and lists only small points holds the merge with
+those. Where a project's own brief for reviewers asks for more, this rule wins from that round on: a
+brief speaks to every round alike, and the rule is what ends a ticket whose rounds go on over small
+points. A project that wants its brief to hold for longer raises the number. The owner's
+instructions in a run come before both.
+
+**What the builder can't settle.** A builder may answer that nothing it can do from its box settles
+a finding, such as a look at a real phone. The owner is asked once (`blocked/<round>`), with what
+was asked for and why the builder can't: go on without it, go on with an instruction, or stop.
+Every later reviewer gets the answer as the owner's word and doesn't raise the point again. An
+instruction from no signed-in app counts for nothing, so it settles nothing either.
 
 ## A ticket changed while it is built
 
@@ -1127,7 +1192,7 @@ briefs and any allowlists off GitHub: `.gitignore` already leaves out `projects.
   `briefs` folder (`dispatch.md`, `builder.md`, `reviewer.md`, see
   `briefs.example/`), the models, two or more `reviewers` with distinct names and models (read
   only when the project comes into the app), an optional `review_order` (`turns`, the default, or
-  `together`), `rounds`, `merge_method`, `timeouts` and CI polling.
+  `together`), `rounds`, an optional `late_round` (4 by default), `merge_method`, `timeouts` and CI polling.
 - `on: false` has a project come into the app turned off, as the setup's own entries do. It is read only
   then; the app's switch counts afterwards.
 - `pictures` names the project's screens as globs: `paths` for those a loop box's browser can
@@ -1327,11 +1392,13 @@ GitHub client) and the end-to-end runs. The end-to-end runs use the server's own
 engine on a throwaway database, with stub agents and stand-ins for GitHub, the warden and
 the tracker. They cover a clean merge, a CI failure fixed, review changes, reviewers taking turns or
 all at once (over a restart between two, with one that fails, and in a run from before there was a
-choice), the builder's
+choice), reviews beside the tests (`test/sideBySide.test.ts`: each order they can end in, a push, a
+conflict or a check that fails between, a restart at each point, a proof, a merge card open meanwhile, and a run from before
+them), late rounds, a point the builder can't settle, the builder's
 answers reaching the next round (and with nothing pushed), a ticket started again after its run
 ended, a push during review, rounds running out,
 points that don't fall (the owner's instruction reaching every later agent, also after a restart,
-and a run past round 5 when that landed), an approval with small points, a refused gate, the merge question, a Merge from a device that isn't on the warden's list, a merge the owner sends back (twice before
+and a run past round 5 when that landed), an approval with small points, a refused gate, the merge question and the summary on it (`test/mergeCard.test.ts`), a Merge from a device that isn't on the warden's list, a merge the owner sends back (twice before
 it merges, with nothing pushed for it, a push meanwhile, a restart before the fix, and a run that asked before
 this answer existed), a failed job's log (and an App that may not read it), a draft taken out of draft
 (and the checks that starts, and GitHub refusing it), the owner's hold, a gate

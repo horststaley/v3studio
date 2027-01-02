@@ -5,6 +5,8 @@ import type { AppSymbolName } from "./AppSymbol";
 export interface AppBarAction {
   readonly accessibilityLabel: string;
   readonly icon: AppSymbolName;
+  /** Shows the label as text. The icon is then only for a menu that takes the action in. */
+  readonly showsLabel?: boolean;
   readonly onPress: () => void;
   readonly disabled?: boolean;
   readonly loading?: boolean;

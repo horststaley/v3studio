@@ -94,12 +94,14 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const inBottomSheet = use(BottomSheetContext);
   const inline = search?.mode === "inline";
   const searching = searchState?.searching === true;
+  const labelled = props.actions?.filter((action) => action.showsLabel) ?? [];
+  const unlabelled = props.actions?.filter((action) => !action.showsLabel);
   const actions = props.refresh
     ? [
-        ...(props.actions ?? []),
+        ...(unlabelled ?? []),
         { ...props.refresh, icon: "arrow.clockwise" as const, overflowOnly: !inBottomSheet },
       ]
-    : props.actions;
+    : unlabelled;
   const openSearch = () => searchState?.open();
   const closeSearch = () => searchState?.close();
 
@@ -264,8 +266,19 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
           : actions
       }
       trailing={
-        menuView?.length || props.trailing || props.confirm || closeInspector ? (
+        labelled.length || menuView?.length || props.trailing || props.confirm || closeInspector ? (
           <>
+            {labelled.map((action) => (
+              <View key={action.accessibilityLabel} className="self-center">
+                <Button
+                  label={action.accessibilityLabel}
+                  tone="text"
+                  loading={action.loading}
+                  disabled={action.disabled}
+                  onPress={action.onPress}
+                />
+              </View>
+            ))}
             {menuView}
             {props.trailing}
             {confirmButton}
