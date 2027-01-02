@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { refutedPoints } from "../lib/proof.ts";
 import {
   ARISTOTLE,
+  blockedBody,
   dollars,
   fixOutcome,
   fixTask,
@@ -11,6 +12,8 @@ import {
   knownLimits,
   lasting,
   picturesOutcome,
+  reviewsTogether,
+  testsOutcome,
   unlistedDevice,
 } from "../lib/words.ts";
 
@@ -169,6 +172,40 @@ describe("a fix step's outcome", () => {
         head: BEFORE,
       }),
     ).toBe("Opus pushed nothing");
+  });
+});
+
+describe("reviews beside the tests", () => {
+  it("are called together by what runs", () => {
+    expect([reviewsTogether(2), reviewsTogether(1, true), reviewsTogether(2, true)]).toEqual([
+      "2 reviews",
+      "A review while the tests run",
+      "2 reviews while the tests run",
+    ]);
+  });
+
+  it("say what the tests came to, or nothing while that isn't known", () => {
+    const read = (state: "passing" | "failing" | "pending", failing: ReadonlyArray<string> = []) =>
+      testsOutcome({ outcome: "done", value: { state, failing } });
+    expect(read("passing")).toBe("The tests passed");
+    expect(read("failing", ["Lint: failure"])).toEqual({
+      text: "The tests failed",
+      points: ["Lint: failure"],
+    });
+    expect(read("pending")).toBeUndefined();
+    expect(testsOutcome({ outcome: "done", value: null })).toBeUndefined();
+    expect(testsOutcome({ outcome: "failed" })).toBeUndefined();
+  });
+
+  it("give a fix both, and the card each point with why the builder can't", () => {
+    const both = { ...review, checks: { failing: ["Lint: failure"] } };
+    expect(fixTask(both, who)).toMatchObject({
+      text: "Fix what the reviewers found (3 points) and make the failing tests pass",
+      points: expect.arrayContaining(["Lint: failure"]),
+    });
+    expect(blockedBody([{ point: "Look at it on a phone.", why: "No phone." }])).toBe(
+      "A reviewer asked for:\n\n```\nLook at it on a phone.\n```\n\nWhy the builder can't do it:\n\n```\nNo phone.\n```",
+    );
   });
 });
 
