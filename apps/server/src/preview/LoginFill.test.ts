@@ -18,6 +18,7 @@ import {
   watchLoginScrolls,
   type LoginFieldKind,
   type LoginFrameView,
+  type LoginValues,
 } from "./LoginFill.ts";
 import { SNAPSHOT_WORLD } from "./ServerBrowserPage.ts";
 
@@ -282,9 +283,8 @@ describe("sign-in fill", () => {
   });
 
   it("types a stored login into a sign-up page's fields for a new password, its repeat too", async () => {
-    const fill = async () => {
+    const fill = async (values: LoginValues = { username: USERNAME, password: PASSWORD }) => {
       const { frameTree } = await cdp.send("Page.getFrameTree");
-      const values = { username: USERNAME, password: PASSWORD };
       return fillStoredLogin(cdp, frameTree.frame.loaderId, SITE, values);
     };
     const fresh = (name: string, more = "") =>
@@ -394,6 +394,25 @@ describe("sign-in fill", () => {
         }
       }
     }
+    // So with a sign-in page that puts a field with a part of it in the place of each.
+    const part = `oninput="const next = this.cloneNode(); next.value = this.value.slice(0, 4); this.replaceWith(next)"`;
+    await open(
+      `${SITE}/part-sign-in`,
+      `<form>${user}<input name="old" type="password" ${part}></form>`,
+    );
+    expect(await fill()).toEqual({
+      outcome: "filled",
+      filled: ["username"],
+      refused: ["password"],
+    });
+    expect(await value("[name=old]")).toBe("");
+    // The refusal is told as one where the login has no user name too.
+    await open(`${SITE}/part-alone`, `<form>${fresh("new", part)}</form>`);
+    expect(await fill({ password: PASSWORD })).toEqual({
+      outcome: "filled",
+      filled: [],
+      refused: ["password"],
+    });
     // What a sign-in page does to the password in its field is the page taking it.
     await open(
       `${SITE}/masks`,

@@ -480,7 +480,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values, stored) {
     // of it or a part.
     now = choose();
     const copies = [now.password, now.repeat].filter(
-      (input) => input && (input.value === value || (now.signUp && fields.signUp)),
+      (input) => input && (input.value === value || now.signUp === fields.signUp),
     );
     clear([...new Set([...typed, ...copies])]);
     refusedNow = true;
@@ -502,7 +502,7 @@ const FILL_LOGIN_SCRIPT = `function (expected, values, stored) {
     else if (refusedNow) refused.push(kind);
     if (leaving !== null) break;
   }
-  if (stored === true && typedAny && filled.length === 0) return finish({ outcome: "failed" });
+  if (stored === true && typedAny && filled.length + refused.length === 0) return finish({ outcome: "failed" });
   if (filled.length > 0 || refused.length > 0) {
     return finish(refused.length > 0 ? { outcome: "filled", filled, refused } : { outcome: "filled", filled });
   }
