@@ -117,12 +117,13 @@ export const updateBody = (next: Next, now: number, wait = TIMES.wait) =>
 export const passwordBody = (next: Next, now: number, user: string, itself: boolean) =>
   [
     `This version changes what only the server's password can: ${next.files.map((file) => inline(spelled(file))).join(", ")}. So V3 Studio can't put it in by itself.`,
-    `On the server, in a folder that holds V3 Studio at ${next.commit}, run these two:`,
+    "On the server, in a folder that holds this version of V3 Studio, run these two:",
     `\`\`\`\nsudo loop/boxes/setup.sh ${user}\nsudo loop/update/setup.sh\n\`\`\``,
     itself
       ? "Once both have run, the server updates by itself."
       : "Once both have run, the dispatcher can propose the update again.",
     newsOf(next, now),
+    `Version ${next.commit}`,
   ].join("\n\n");
 
 /** What an update came to, in plain words, and whether the version may be tried again as it is. */

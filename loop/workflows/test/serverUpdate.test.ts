@@ -229,6 +229,7 @@ describe("an update of the server the dispatcher proposes", () => {
             expect(request.data.body).toContain("sudo loop/boxes/setup.sh ");
             expect(request.data.body).toContain("sudo loop/update/setup.sh\n");
             expect(request.data.body).toContain("loop/warden/loop-warden.service");
+            expect(request.data.body).toMatch(new RegExp(`\\n\\nVersion ${SECOND}$`));
             yield* s.answer(workflows, runId, "OK");
             expect((yield* s.ended(workflows, runId)).status).toBe("stopped");
             expect(s.calls()).toEqual([]);

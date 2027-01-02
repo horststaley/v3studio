@@ -5,6 +5,11 @@
     "shows": "control:Not now"
   },
   {
+    "name": "update-password",
+    "press": ["control:Workflows", "It needs the server's password"],
+    "shows": "sudo loop/update/setup.sh"
+  },
+  {
     "name": "update-switch",
     "press": ["control:Workflows", "control:Workflow settings"],
     "shows": "Update the server by itself"
