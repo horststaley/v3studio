@@ -4,6 +4,7 @@ import type { Cost, Property, Refutation, Result, Short, Standing, Stands } from
 import { quoted, spelled } from "./briefs.ts";
 import type {
   ProofChecked,
+  ProofFar,
   ProofMissing,
   ProofProgress,
   ProofReady,
@@ -957,6 +958,19 @@ export const progressOf = (
       .filter(({ outcome }) => outcome !== "refuted")
       .map(({ name, outcome }) => ({ name, outcome })),
     ...(cost === undefined ? {} : { cost }),
+  };
+};
+
+/**
+ * How far a proof is after `look`, from how far it `had` come. What the look couldn't read stays as
+ * it last was, with its time; a cost that no look could read is null.
+ */
+export const later = (had: ProofFar, look: ProofFar): ProofFar => {
+  const progress = look.progress ?? had.progress;
+  if (look.cost === undefined) return { progress, cost: had.cost };
+  return {
+    cost: look.cost ?? had.cost ?? null,
+    progress: progress && { ...progress, cost: look.cost ?? progress.cost ?? null },
   };
 };
 

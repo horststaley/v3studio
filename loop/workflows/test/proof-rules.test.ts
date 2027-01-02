@@ -17,6 +17,7 @@ import {
   pathProblems,
   plainly,
   offerOutcome,
+  later,
   progressOf,
   provable,
   proofPrompt,
@@ -650,6 +651,22 @@ describe("how a proof reads in the Workflows tab", () => {
       "Aristotle: 1 still open",
       "What Aristotle's run has cost so far couldn't be read.",
     ]);
+  });
+
+  it("keeps what a later look couldn't read as it last was", () => {
+    const [less, more] = [10_000, 20_000].map((credits) => ({ credits, of: "run" as const }));
+    const numbers = progressOf([standing("1", "proved")], [], AT, [], undefined, less);
+    // Nothing read yet, then only a cost, then neither.
+    expect(later({}, { cost: null }).cost).toBeNull();
+    expect(later(later({}, { cost: less! }), { cost: null }).cost).toEqual(less);
+    // The numbers stay, with the cost read since.
+    const since = later({ progress: numbers }, { cost: more! }).progress;
+    expect(since).toEqual({ ...numbers, cost: more });
+    expect(later({ progress: numbers }, { cost: null }).progress).toEqual(numbers);
+    // An older watch's numbers have no cost, which a look since then couldn't read.
+    const { cost: _, ...older } = numbers;
+    expect(later({ progress: older }, {}).progress).toEqual(older);
+    expect(later({ progress: older }, { cost: null }).progress).toEqual({ ...older, cost: null });
   });
 
   it("keeps the cost in a row that has no room for every count", () => {

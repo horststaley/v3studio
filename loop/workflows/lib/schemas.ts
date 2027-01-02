@@ -413,7 +413,7 @@ export const ProofProgress = Schema.Struct({
   ),
   /** The rest of this proof's. */
   others: Schema.optional(Schema.Array(Schema.Struct({ name: Schema.String, outcome: Outcome }))),
-  /** Null when it couldn't be read. */
+  /** Null when it couldn't be read. An older watch has none: it didn't ask, so nothing is said of it. */
   cost: Schema.optional(Schema.NullOr(ProofCost)),
 });
 export type ProofProgress = typeof ProofProgress.Type;
@@ -449,10 +449,14 @@ const watchedFor = {
   given: Schema.optional(Schema.Number),
   seen: Schema.optional(Schema.Literal(true)),
 };
-/** How far the proof was after a watch that didn't end it, when Aristotle said. */
-const progress = Schema.optional(ProofProgress);
-/** What it had cost by then, where how far it was couldn't be read; null when neither could. */
-const cost = Schema.optional(Schema.NullOr(ProofCost));
+/** How far the proof was at a look that didn't find it ended. */
+const far = {
+  progress: Schema.optional(ProofProgress),
+  /** What it had cost, where the rest couldn't be read; null when neither could. */
+  cost: Schema.optional(Schema.NullOr(ProofCost)),
+};
+export const ProofFar = Schema.Struct(far);
+export type ProofFar = typeof ProofFar.Type;
 
 /** One watch of a proof: questions waiting, the run ended, or still going after so long. */
 export const ProofWatched = Schema.Union([
@@ -472,8 +476,7 @@ export const ProofWatched = Schema.Union([
      */
     looks: Schema.optional(Schema.Literals([true, "once"])),
     ...watchedFor,
-    progress,
-    cost,
+    ...far,
   }),
   Schema.Struct({ state: Schema.Literal("ended"), result: ProofResult, ...watchedFor }),
   /**
@@ -489,6 +492,7 @@ export const ProofWatched = Schema.Union([
     /** Aristotle gave no properties, so the result says nothing of them. */
     unread: Schema.optional(Schema.Literal(true)),
     ...watchedFor,
+    ...far,
   }),
   /** Not looked at: another ticket's run went into the project while this one was paused. */
   Schema.Struct({ state: Schema.Literal("overtaken") }),
@@ -496,8 +500,7 @@ export const ProofWatched = Schema.Union([
     state: Schema.Literal("running"),
     url: Schema.optional(Schema.String),
     ...watchedFor,
-    progress,
-    cost,
+    ...far,
   }),
 ]);
 

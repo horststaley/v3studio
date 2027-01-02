@@ -1,6 +1,6 @@
 // What a proof that is still going has refuted and has cost, as its page, its card and the project's
 // dispatcher tell it, end to end against the fake Aristotle CLI: no real run, key or credit.
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { WakeEvent } from "../lib/wakes.ts";
 import {
@@ -280,6 +280,55 @@ describe("what a proof that is going has refuted", () => {
     expect(late(ended).split("\n\n")[1]).toBe(
       "Refuted so far, as Aristotle says: “d holds.”, “c holds.”, “b holds.” and 1 more. It checks that only when the run ends.",
     );
+  });
+
+  it("is on the page at once when the owner waits on after that card", async () => {
+    let asked = 0;
+    const ended = await runTicket(
+      scenario({
+        task: going([[open("a")]], { lookProgress: { 1: [refuted("a")] } }),
+        aristotle: { costs: [{ "t-1": 4_120_000 }] },
+        prove: { wait: "1 second" },
+        answer: async (name, world) => {
+          if (name === "proof/1/ask") return "Prove it";
+          if (!LATE.test(name)) return name.startsWith("merge/") ? "Merge" : undefined;
+          if (++asked > 1) return "Go on without it";
+          // Once a look beside the card has found it: the next one asks the cost again.
+          const looks = () => world.aristotle()?.costsAsked?.length ?? 0;
+          const before = looks();
+          await vi.waitFor(() => expect(looks()).toBeGreaterThan(before + 1), 30_000);
+          return "Wait on";
+        },
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    const card = ended.steps.findIndex(({ name }) => LATE.test(name));
+    const watches = ended.steps.map((step) => (waits(ended).includes(step) ? step : undefined));
+    expect(watches.slice(0, card).findLast(Boolean)!.title).not.toContain("refuted");
+    const next = watches.slice(card).find(Boolean);
+    expect(next!.title).toBe("Aristotle: 1 refuted, 412 credits so far");
+    expect(next!.taskPoints!.join(" ")).toContain("a fails when head is 8.");
+  });
+
+  it("is on the page at once when the proof goes on after a pause", async () => {
+    const ended = await runTicket(
+      scenario({
+        task: {
+          pauses: [{ looks: 3, summary: "", properties: [refuted("a")] }],
+          result: { status: "COMPLETE", summary: "", properties: [proved("a")] },
+        },
+        answer: (name) =>
+          name === "proof/1/ask"
+            ? "Prove it"
+            : name === "proof/1/paused/1"
+              ? null
+              : name.startsWith("merge/")
+                ? "Merge"
+                : undefined,
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(waits(ended).at(-1)!.title).toBe("Aristotle: 1 refuted");
   });
 
   it("is its result, not news, once the proof ended while that card was open", async () => {

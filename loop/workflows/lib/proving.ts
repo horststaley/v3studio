@@ -33,6 +33,7 @@ import {
   PauseOver,
   ProofChecked,
   ProofMissing,
+  ProofFar,
   type ProofProgress,
   ProofReady,
   type ProofRecord,
@@ -1115,9 +1116,27 @@ const lookAt = Effect.fn("lookAt")(function* (
   return { listed, cost };
 });
 
-/** What may `note`, and `lookAt` the proof, on its way to an `A`. */
+/** `lookAt`, as a step keeps how far the proof was; `last` is how far it was at the look before. */
+const farAt = Effect.fn("farAt")(function* (
+  ctx: Proving,
+  job: Job,
+  sent: Sent,
+  reported: ReadonlyArray<{ readonly id: string; readonly mark: string }>,
+  before: aristotle.Before | undefined,
+  last: ProofProgress | undefined,
+) {
+  const now = yield* lookAt(ctx, job, sent, before);
+  // The cost is worth telling also where how far it is can't be read.
+  if (now.listed === null) return { cost: now.cost } satisfies ProofFar;
+  const at = yield* nowIso;
+  return {
+    progress: proof.progressOf(now.listed, reported, at, before?.properties, last, now.cost),
+  } satisfies ProofFar;
+});
+
+/** What may `note`, and look how far the proof is, on its way to an `A`. */
 type Looking<A> =
-  ReturnType<typeof note | typeof lookAt> extends Effect.Effect<infer _, infer E, infer R>
+  ReturnType<typeof note | typeof farAt> extends Effect.Effect<infer _, infer E, infer R>
     ? Effect.Effect<A, E, R>
     : never;
 
@@ -1160,26 +1179,13 @@ const timed = Effect.fn("timed")(function* (
   if (read.state === "ended") return read;
   if (read.state === "paused") {
     yield* onPage(read.result.url);
-    yield* lookAt(ctx, job, sent, before);
+    const far = yield* farAt(ctx, job, sent, reported, before, last);
     const credits = read.why === "budget" ? null : yield* aristotle.creditsLeft(ctx.config);
-    return { ...read, credits };
+    return { ...read, credits, ...far };
   }
   if (read.state === "running" && read.url !== sent.url) yield* onPage(read.url);
-  const now = yield* lookAt(ctx, job, sent, before);
-  const going = read.state === "asked" ? { ...read, looks: "once" as const } : read;
-  // The cost is worth telling also where how far it is can't be read.
-  if (now.listed === null) return { ...going, cost: now.cost };
-  return {
-    ...going,
-    progress: proof.progressOf(
-      now.listed,
-      reported,
-      yield* nowIso,
-      before?.properties,
-      last,
-      now.cost,
-    ),
-  };
+  const far = yield* farAt(ctx, job, sent, reported, before, last);
+  return { ...read, ...(read.state === "asked" ? { looks: "once" as const } : {}), ...far };
 });
 
 /** One of the run's own open questions. */
@@ -1815,9 +1821,7 @@ const runs = Effect.fn("runs")(function* (
   const waitMs = Duration.toMillis(span(ctx.wait));
   const beforeMs = Duration.toMillis(span(ctx.watchBefore));
   const reported = to.kind === "continue" ? to.reported : [];
-  let progress: ProofProgress | undefined;
-  /** The last cost read while how far it is couldn't be; null where it never could either. */
-  let cost: aristotle.Cost | null | undefined;
+  let far: ProofFar = {};
   const handled = new Set<string>();
   let waited = 0;
   // Whether this wait already ran past its time once for a look after a question.
@@ -1834,7 +1838,7 @@ const runs = Effect.fn("runs")(function* (
   const quiet = (name: string) =>
     sleep(name, pause(QUIET), {
       // The same words as the watch before it, so the proof's row keeps its numbers meanwhile.
-      label: { title: proof.waitingTitle(progress, cost), ...inProof, ...kept },
+      label: { title: proof.waitingTitle(far.progress, far.cost), ...inProof, ...kept },
     });
   for (let watch = 1; ; watch++) {
     const most = (ms: number) => Math.max(1000, Math.min(ms, waitMs - waited));
@@ -1843,8 +1847,8 @@ const runs = Effect.fn("runs")(function* (
       {
         returns: ProofWatched,
         label: {
-          title: proof.waitingTitle(progress, cost),
-          task: proof.waitingTask(offer.files, progress, started.at, purpose, cost),
+          title: proof.waitingTitle(far.progress, far.cost),
+          task: proof.waitingTask(offer.files, far.progress, started.at, purpose, far.cost),
           ...inProof,
           outcome: proof.watchOutcome,
           // The question or the result has its own entry, so a watch shows only while it runs.
@@ -1862,7 +1866,7 @@ const runs = Effect.fn("runs")(function* (
         }
         // At every watch, for a proof that started before its run kept this.
         yield* note(ctx, job, offer, { state: "started", on: onOf(sent, before) });
-        return yield* timed(ctx, job, sent, reported, before, most(watchMs), paused, progress);
+        return yield* timed(ctx, job, sent, reported, before, most(watchMs), paused, far.progress);
       }),
     );
     if (watched.state === "overtaken") return { kind: "lost", why: OVERTAKEN } satisfies Came;
@@ -1870,14 +1874,7 @@ const runs = Effect.fn("runs")(function* (
     if (watched.state !== "paused") waitsOn = undefined;
     const given = watched.given ?? most(beforeMs);
     waited += watched.waited;
-    if ("progress" in watched) progress = watched.progress ?? progress;
-    if ("cost" in watched && watched.cost !== undefined) {
-      cost = watched.cost ?? cost ?? null;
-      // The numbers stay as they last were, with their time. An older watch's have no cost.
-      if (progress !== undefined) {
-        progress = { ...progress, cost: watched.cost ?? progress.cost ?? null };
-      }
-    }
+    if (watched.state !== "ended") far = proof.later(far, watched);
     const stopped =
       watched.state === "ended" || watched.state === "paused" ? watched.result : undefined;
     const page =
@@ -2152,6 +2149,16 @@ const runs = Effect.fn("runs")(function* (
     // Also after a stale result or a question still open, so a stuck run reaches the owner.
     if (waited >= waitMs) {
       const late = name(`late/${watch}`);
+      const last = far.progress;
+      const look = Effect.gen(function* () {
+        const news = yield* aristotle.newsOf(ctx.config, sent.project, sent.task, before, [
+          ...handled,
+        ]);
+        // What one that ended found is its result, which the next watch takes.
+        return news === "ended"
+          ? { news, far: {} }
+          : { news, far: yield* farAt(ctx, job, sent, reported, before, last) };
+      });
       const on = yield* askLate(
         ctx,
         late,
@@ -2161,8 +2168,8 @@ const runs = Effect.fn("runs")(function* (
             purpose,
             ticket: ctx.ticket().displayKey,
             waited: ctx.wait,
-            far: proof.farNow(progress, p.zone, cost),
-            refuted: proof.refutedNow(progress),
+            far: proof.farNow(far.progress, p.zone, far.cost),
+            refuted: proof.refutedNow(far.progress),
             url: sent.url,
             timeout: question,
           },
@@ -2172,12 +2179,7 @@ const runs = Effect.fn("runs")(function* (
         // open, as a run past it goes through this again after an update.
         Effect.gen(function* () {
           yield* note(ctx, job, offer, { state: "started", on: onOf(sent, before) });
-          const found = yield* aristotle.newsOf(ctx.config, sent.project, sent.task, before, [
-            ...handled,
-          ]);
-          // What one that ended found is its result, which the next watch takes.
-          if (found !== "ended") yield* lookAt(ctx, job, sent, before);
-          return found;
+          return (yield* look).news;
         }),
         purpose,
         cards.WENT_ON.late(purpose),
@@ -2201,6 +2203,18 @@ const runs = Effect.fn("runs")(function* (
         if (on === "paused") paused = "last";
         watchOnce();
         continue;
+      }
+      if (on === true) {
+        // The card can have been open for long, and the looks beside it keep nothing for the page.
+        const now = yield* step(
+          `${late}/far`,
+          {
+            returns: ProofFar,
+            label: { title: "Looking how far the proof is", ...inProof, ...kept },
+          },
+          Effect.map(look, (found) => found.far),
+        );
+        far = proof.later(far, now);
       }
       // More time, or the next watch takes its result.
       waited = 0;
