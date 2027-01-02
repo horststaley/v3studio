@@ -14,6 +14,7 @@ import {
   pickOf,
   siteName,
   siteProblem,
+  takesSitesUnder,
   timeText,
   typedNumber,
   withoutWord,
@@ -120,8 +121,24 @@ describe("a site", () => {
     expect(problem("Docs.example.com", ["docs.example.com"])).toBe(
       "docs.example.com is on the list already.",
     );
+    expect(problem("https://docs.example.com/a")).toContain("*.example.com");
     // Without a pattern the server alone says, as it saves.
     expect(problem("localhost", [], field("text", { pick: "sites" }))).toBeNull();
+  });
+
+  it("is told apart from a name the list never takes, and no example is one it refuses", () => {
+    const whole = field("text", {
+      pick: "sites",
+      pattern: "^(?!github\\.com$)(?:[a-z0-9-]+\\.)+[a-z]+$",
+    });
+    expect([takesSitesUnder(sites), takesSitesUnder(whole)]).toEqual([true, false]);
+    expect(problem("docs.example.com", [], whole)).toBeNull();
+    expect(problem("GitHub.com", [], whole)).toBe("github.com can't be on this list.");
+    for (const typed of ["*.example.com", "https://github.com/a"]) {
+      expect(problem(typed, [], whole)).toBe(
+        "Write the site's name alone, such as docs.example.com, without https:// and without a page.",
+      );
+    }
   });
 });
 

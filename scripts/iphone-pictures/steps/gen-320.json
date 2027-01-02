@@ -75,7 +75,7 @@
       "control:Workflow settings",
       "control:Project dispatcher",
       "control:More settings",
-      "control:Add a site"
+      "control:Add a site, Sites it may open"
     ],
     "shows": "Its name alone"
   }

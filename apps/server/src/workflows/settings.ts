@@ -646,8 +646,8 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
     throw new Error(`${at}: only a number field takes \`picks\` and \`takes\`.`);
   }
   if (input.picks !== undefined) {
-    // An optional field's value may be missing, but none of its picks may.
-    if (!Array.isArray(input.picks) || !input.picks.every(Number.isInteger)) {
+    // An optional field's value may be missing, but none of its picks may, nor be a hole in the list.
+    if (!Array.isArray(input.picks) || ![...input.picks].every(Number.isInteger)) {
       throw new Error(`${at}'s picks are a list of whole numbers.`);
     }
     // The app says both beside "Custom", and takes no number outside them.

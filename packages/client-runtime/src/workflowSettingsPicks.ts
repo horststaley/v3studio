@@ -80,6 +80,14 @@ export const nextTime = (words: ReadonlyArray<string>): string | null => {
 /** A site as it is stored. */
 export const siteName = (typed: string) => typed.trim().toLowerCase();
 
+/** A site's name, or `*.` and a name, whether or not a field takes it. */
+const SITE =
+  /^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** Whether `field` takes a name with every site under it, such as `*.example.com`. */
+export const takesSitesUnder = (field: WorkflowSettingsField): boolean =>
+  field.pattern === undefined || new RegExp(field.pattern).test("*.example.com");
+
 /** Why `typed` can't be added to `words`, or null. The server checks again as it saves. */
 export const siteProblem = (
   field: WorkflowSettingsField,
@@ -89,8 +97,14 @@ export const siteProblem = (
 ): string | null => {
   const site = siteName(typed);
   if (field.pattern !== undefined && !new RegExp(field.pattern).test(site)) {
+    const under = takesSitesUnder(field);
+    if (SITE.test(site) && (under || !site.startsWith("*."))) {
+      return resolve(msg`${{ site }} can't be on this list.`);
+    }
     return resolve(
-      msg`Write the site's name alone, such as ${{ one: "docs.example.com" }} or ${{ all: "*.example.com" }}, without https:// and without a page.`,
+      under
+        ? msg`Write the site's name alone, such as ${{ one: "docs.example.com" }} or ${{ all: "*.example.com" }}, without https:// and without a page.`
+        : msg`Write the site's name alone, such as ${{ one: "docs.example.com" }}, without https:// and without a page.`,
     );
   }
   return hasWord(words, site) ? resolve(msg`${{ site }} is on the list already.`) : null;

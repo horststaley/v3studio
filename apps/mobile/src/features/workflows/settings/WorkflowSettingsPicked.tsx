@@ -8,6 +8,7 @@ import {
   numberText,
   siteName,
   siteProblem,
+  takesSitesUnder,
   timeText,
   typedNumber,
   withoutWord,
@@ -176,8 +177,8 @@ export function PickedTimes({
 }: PickedProps & { readonly several: boolean }) {
   const gt = useGT();
   const [open, setOpen] = useState<number | null>(null);
-  /** A time picked that another row has: it isn't taken. */
-  const [twice, setTwice] = useState<string | null>(null);
+  /** A time picked in row `at` that another row has: it isn't taken. Android's picker is closed by then. */
+  const [twice, setTwice] = useState<{ readonly at: number; readonly time: string } | null>(null);
   const words = several ? wordsIn(value) : [typeof value === "string" ? value.trim() : ""];
   const added = nextTime(words);
   const toggle = (at: number | null) => {
@@ -219,18 +220,18 @@ export function PickedTimes({
             value={clockTime(word) ?? "09:00"}
             onClose={() => setOpen(null)}
             onChange={(next) => {
-              if (hasWord(words, next, at)) return setTwice(next);
+              if (hasWord(words, next, at)) return setTwice({ at, time: next });
               setTwice(null);
               onChange(withWord(words, next, at));
             }}
           />
         ) : null}
-        {open === at && twice !== null ? (
+        {twice?.at === at ? (
           <Text
             accessibilityLiveRegion="polite"
             className="px-4 pb-2 text-sm text-danger-foreground"
           >
-            {gt`${{ time: timeText(twice) }} is on the list already.`}
+            {gt`${{ time: timeText(twice.time) }} is on the list already.`}
           </Text>
         ) : null}
       </View>
@@ -261,10 +262,13 @@ export function PickedSites({ field, value, disabled, onChange }: PickedProps) {
   const gt = useGT();
   const m = useMessages();
   const words = wordsIn(value);
+  const add = gt`Add a site`;
   const ask = (initialValue: string) =>
     void Dialog.prompt({
-      title: gt`Add a site`,
-      message: gt`Its name alone, such as ${{ one: "docs.example.com" }}. For every site under it too, write ${{ all: "*.example.com" }}.`,
+      title: add,
+      message: takesSitesUnder(field)
+        ? gt`Its name alone, such as ${{ one: "docs.example.com" }}. For every site under it too, write ${{ all: "*.example.com" }}.`
+        : gt`Its name alone, such as ${{ one: "docs.example.com" }}.`,
       initialValue,
       confirmText: gt({ context: "add a site to a list" })`Add`,
       onConfirm: (typed) => {
@@ -298,7 +302,14 @@ export function PickedSites({ field, value, disabled, onChange }: PickedProps) {
           </Text>
         </WordRow>
       ))}
-      {disabled ? null : <AddRow icon="plus" label={gt`Add a site`} onPress={() => ask("")} />}
+      {disabled ? null : (
+        <AddRow
+          icon="plus"
+          label={add}
+          accessibilityLabel={gt`${{ label: add }}, ${{ value: field.title }}`}
+          onPress={() => ask("")}
+        />
+      )}
     </>
   );
 }

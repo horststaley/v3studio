@@ -122,19 +122,20 @@ describe("the picked settings", () => {
       45,
     );
     await using screen = await render(<Control />);
-    const trigger = screen.getByRole("combobox", { name: "Looks" });
+    const trigger = screen.getByRole("combobox", { name: /^Looks/ });
     await expect.element(trigger).toHaveTextContent("45, about 90 minutes");
     await expect.element(trigger).toHaveAccessibleName("Looks, 45, about 90 minutes");
     await userEvent.click(trigger);
     await userEvent.click(page.getByRole("option", { name: "60, about 2 hours" }));
     expect(saved).toEqual([60]);
+    await expect.element(trigger).toHaveAccessibleName("Looks, 60, about 2 hours");
 
     await userEvent.click(trigger);
     await userEvent.click(page.getByRole("option", { name: "Custom…" }));
     await userEvent.fill(screen.getByRole("textbox", { name: "Custom number" }), "90");
     await userEvent.tab();
     expect(saved.at(-1)).toBe(90);
-    await expect.element(trigger).toHaveTextContent("90, about 3 hours");
+    await expect.element(trigger).toHaveAccessibleName("Looks, 90, about 3 hours");
   });
 
   it("finds a time zone by its name, and shows one that the list doesn't have", async () => {

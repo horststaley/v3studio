@@ -363,10 +363,12 @@ it("a field that can't be picked as it says stops the file loading", () => {
   wrong({ kind: "text", pick: "sites", pattern: "(" }, "pattern is a regular expression");
   wrong({ kind: "text", picks: [1] }, "only a number field takes `picks` and `takes`");
   wrong({ kind: "number", picks: 5 }, "picks are a list of whole numbers");
-  wrong(
-    { kind: "number", optional: true, min: 1, max: 9, picks: [null] },
-    "picks are a list of whole numbers",
-  );
+  for (const picks of [[null], Array(1)]) {
+    wrong(
+      { kind: "number", optional: true, min: 1, max: 9, picks },
+      "picks are a list of whole numbers",
+    );
+  }
   wrong({ kind: "number", max: 20, picks: [5] }, "has a `min` and a `max`");
   wrong({ kind: "number", min: 1, max: 20, picks: [5, 50] }, "picks: A is at most 20.");
   wrong({ kind: "text", optional: true, pick: "zone" }, "is never optional");
