@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { filterCommandPaletteItems, type CommandPaletteItem } from "./commandPaletteItems";
+import {
+  filterCommandPaletteItems,
+  threadTakesCommand,
+  type CommandPaletteItem,
+} from "./commandPaletteItems";
 
 const NOW = Date.UTC(2026, 9, 23);
 
@@ -44,4 +48,14 @@ describe("filterCommandPaletteItems", () => {
     ]);
     expect(keys(filterCommandPaletteItems(items, "keyboard short", [], NOW))).toEqual(["siva:one"]);
   });
+});
+
+it("leaves files, the terminal and changes out of the Studio chat, which has no folder", () => {
+  const studio = { workflowRun: { role: "studio" } } as never;
+  const commands = ["files", "agents", "terminal", "review", "copyThreadReference"] as const;
+  expect(commands.filter((command) => threadTakesCommand(studio, command))).toEqual([
+    "agents",
+    "copyThreadReference",
+  ]);
+  expect(commands.every((command) => threadTakesCommand(null, command))).toBe(true);
 });

@@ -11,7 +11,7 @@ import { BOXED_CLAUDE } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.
 /** The server that gives a thread its T3 tools, of which this chat has only its own. */
 const T3_SERVER = "t3-code";
 
-/** How much the chat holds before its older part is summed up, as in a project dispatcher's. */
+/** How much the chat holds before its older part is summed up, whatever its account sets. */
 export const STUDIO_COMPACT_WINDOW = "125000";
 
 /** Whether an account's agents run in a loop box, which has no place for this chat. */

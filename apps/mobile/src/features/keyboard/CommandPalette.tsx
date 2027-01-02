@@ -81,6 +81,7 @@ import { useActiveNewTaskEnvironmentId } from "../../state/active-new-task";
 import {
   filterCommandPaletteItems,
   nextPaletteIndex,
+  threadTakesCommand,
   type CommandPaletteItem,
   type CommandPaletteResult,
 } from "./commandPaletteItems";
@@ -516,13 +517,15 @@ export function CommandPalette(props: {
         ["copyThreadReference", gt`Copy PR link or thread`, ["mr", "reference", "clipboard"]],
       ] as const;
       actions.push(
-        ...threadActions.map(([command, title, searchTerms]) => ({
-          key: command,
-          kind: "action" as const,
-          title,
-          searchTerms,
-          run: () => runCommand(command),
-        })),
+        ...threadActions
+          .filter(([command]) => threadTakesCommand(activeThread, command))
+          .map(([command, title, searchTerms]) => ({
+            key: command,
+            kind: "action" as const,
+            title,
+            searchTerms,
+            run: () => runCommand(command),
+          })),
       );
       if (canShareWithGuest) {
         actions.push({

@@ -19,6 +19,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { startDocumentTitle } from "~/appInit";
+import { openCommandPalette } from "~/commandPaletteBus";
 import { getRouter } from "~/router";
 // Imported here so that their first transform isn't in a test's time.
 import "~/components/ChatView";
@@ -111,7 +112,7 @@ const card: WorkflowRunsSnapshot = {
       subject: {
         kind: "thread",
         key: chat.id,
-        address: { threadId: chat.id, projectId: "scratch" },
+        address: { threadId: chat.id },
         title: "",
         url: null,
       },
@@ -126,7 +127,7 @@ const card: WorkflowRunsSnapshot = {
       name: "change",
       request: {
         title: "Change Tailspin's settings?",
-        body: "**Rounds**: 2 → 3",
+        data: { body: "Review rounds\n\n- Before: 2\n- After: 3" },
         choices: ["Yes", "No"],
       },
       askedAt: at,
@@ -221,6 +222,8 @@ it("shows no project, and takes no files or commands", async () => {
   await expect.element(editor).toHaveTextContent("/");
   await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
 
+  await userEvent.keyboard("{Backspace}");
+
   await page
     .getByRole("button", { name: /right panel/i })
     .first()
@@ -228,6 +231,10 @@ it("shows no project, and takes no files or commands", async () => {
   for (const name of [/^Files/, /^Terminal/]) {
     await expect.element(page.getByRole("button", { name }).first()).toBeDisabled();
   }
+  // Nor does the search for files look in the folder that the server keeps the chat in.
+  openCommandPalette({ query: "Go to file" });
+  await page.getByRole("option", { name: /^Go to file/ }).click();
+  await expect.element(page.getByText("Open a project to search its files.")).toBeVisible();
 });
 
 it("leads from an answer to the page of a setting", async () => {
@@ -320,6 +327,8 @@ it("opens from Workflows, with the card that waits for the owner", async () => {
   expect(studio.opened).toHaveBeenCalledOnce();
   const cards = page.getByRole("region", { name: "Questions that wait for you" });
   await expect.element(cards.getByText("Change Tailspin's settings?")).toBeVisible();
+  await expect.element(cards.getByText("Before: 2")).toBeVisible();
+  await expect.element(cards.getByText("After: 3")).toBeVisible();
   await expect.element(cards.getByRole("button", { name: "Yes" })).toBeVisible();
 });
 

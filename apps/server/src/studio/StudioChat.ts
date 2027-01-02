@@ -172,16 +172,20 @@ const make = Effect.gen(function* () {
         (which) => workflows.list(which),
       ).pipe(Effect.mapError(() => fail(NOT_NOW))))
         .flat()
-        .filter(({ workflow, endedAt }) => workflow === STUDIO_WORKFLOW && endedAt === null);
+        .filter(({ workflow }) => workflow === STUDIO_WORKFLOW);
       const held = yield* known;
       if (held !== undefined) return yield* shown(held);
-      const opening = runs.find(({ status }) => status !== "paused");
+      const opening = runs.find(({ endedAt, status }) => endedAt === null && status !== "paused");
       if (opening === undefined) {
-        // A paused one may have made the chat already. If not, it is stopped: resumed after another
-        // was started, it would make a second chat.
-        for (const runId of new Set(runs.map((run) => run.runId))) {
+        // One that paused or was stopped before it kept the chat may have made it all the same.
+        const before = new Map(runs.map((run) => [run.runId, run]));
+        for (const runId of before.keys()) {
           const { shell } = yield* look(runId);
           if (shell !== undefined) return yield* shown(shell);
+        }
+        // A paused one without a chat would make a second if it was resumed after this.
+        for (const [runId, { endedAt }] of before) {
+          if (endedAt !== null) continue;
           yield* workflows
             .cancel(runId, "The Studio chat was opened again")
             .pipe(Effect.mapError(() => fail(NOT_NOW)));

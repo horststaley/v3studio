@@ -49,7 +49,7 @@ const world = (
   const started: Array<{ readonly workflow: string; readonly payload: unknown }> = [];
   const runs = new Map<
     string,
-    { thread: string | null; endedAt: string | null; status: "running" | "paused" }
+    { thread: string | null; endedAt: string | null; status: "running" | "paused" | "cancelled" }
   >();
   const cancelled: Array<string> = [];
   let stored: string | undefined;
@@ -165,6 +165,10 @@ const world = (
     pause: (thread: string | null) => {
       Object.assign(runs.get("run-1")!, { status: "paused", thread });
     },
+    /** The owner stopped the first run before it kept its thread. */
+    stop: () => {
+      Object.assign(runs.get("run-1")!, { status: "cancelled", endedAt: "now" });
+    },
     /** The workflow goes on. */
     release: () => {
       held = false;
@@ -235,6 +239,9 @@ it.effect("finds the chat of a run that paused before it kept it, also out of th
     w.shells.get("thread-1")!.archivedAt = "yesterday";
     assert.deepEqual(yield* open, first);
     assert.isNull(w.shells.get("thread-1")!.archivedAt);
+    // Nor is it lost when the owner then stops that run.
+    w.stop();
+    assert.deepEqual(yield* open, first);
     assert.lengthOf(w.started, 1);
     assert.lengthOf(w.cancelled, 0);
   }).pipe(Effect.provide(w.layer));

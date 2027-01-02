@@ -1,4 +1,7 @@
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import { insertLead } from "@t3tools/client-runtime/state/thread-search";
 import {
   foldSearchQuery,
@@ -14,6 +17,20 @@ import {
   type SearchTermsMatch,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
+
+import type { HardwareKeyboardCommand } from "./hardwareKeyboardCommands";
+
+const FOLDER_COMMANDS: ReadonlySet<HardwareKeyboardCommand> = new Set([
+  "files",
+  "terminal",
+  "review",
+]);
+
+/** Whether the open thread has what a command opens. The Studio chat is in no project's folder. */
+export const threadTakesCommand = (
+  thread: Pick<EnvironmentThreadShell, "workflowRun"> | null,
+  command: HardwareKeyboardCommand,
+) => thread?.workflowRun?.role !== "studio" || !FOLDER_COMMANDS.has(command);
 
 export interface CommandPaletteItem {
   readonly key: string;
