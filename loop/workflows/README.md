@@ -75,8 +75,8 @@ head the warden gated.
    steps and every reviewer get it in every later round, quoted as the owner's own words. A
    dispatcher's advice under either question has a button that sends it as that instruction,
    exactly as the card shows it; until the owner presses it, it is only advice. An
-   approval may name small points: it stays an approval, and they go to the round's page, the
-   merge question's Merge choice and the PR description's own "Known limits from review" section.
+   approval may name small points: it stays an approval, and they go to the round's page, in
+   full onto the merge question, and to the PR description's own "Known limits from review" section.
 6. When every reviewer approves the head of a project that proves, the run may have Aristotle
    prove part of it first, and a ticket can ask for a check before the build ("Proving with
    Aristotle", below). Then the run asks the warden to
@@ -96,6 +96,18 @@ head the warden gated.
    has in the app) was shown them, the owner gets the merge question before the gate, with that line in its
    title. The step says of each reviewer whether it looked. The merge question shows the run's
    pictures, each marked when taken at a commit other than the head.
+
+   The question is titled with the ticket's own title, and says in plain words what the merge
+   changes and what isn't certain. The builder writes that between two marks at the top of the PR
+   description (`lib/summary.ts`), and corrects it when a fix changes what it says. The run
+   reads it with the checks that passed, before the round's reviews (`ci/<round>`), and keeps it there.
+   Each reviewer gets that text and checks it against the change in the round it does anyway: a wrong
+   or missing claim is a finding. The card shows the same text, whatever somebody writes in the
+   description meanwhile, and an edit of the description alone starts no round. It is shown as
+   plain text on one line for each part, cut at a fixed length and marked as the builder's. The
+   reviewers' small points are folded under a line with their number. Without a readable summary
+   the card says so and asks all the same. All of this is in the question's `data.change`; the
+   warden reads none of it.
 
    The merge question has three answers: Merge, Hold, which stops the run, and "Send it back",
    which needs a reason and counts only from an app the owner signed in to; from anywhere else it
@@ -1343,7 +1355,7 @@ choice), the builder's
 answers reaching the next round (and with nothing pushed), a ticket started again after its run
 ended, a push during review, rounds running out,
 points that don't fall (the owner's instruction reaching every later agent, also after a restart,
-and a run past round 5 when that landed), an approval with small points, a refused gate, the merge question, a Merge from a device that isn't on the warden's list, a merge the owner sends back (twice before
+and a run past round 5 when that landed), an approval with small points, a refused gate, the merge question and the summary on it (`test/mergeCard.test.ts`), a Merge from a device that isn't on the warden's list, a merge the owner sends back (twice before
 it merges, with nothing pushed for it, a push meanwhile, a restart before the fix, and a run that asked before
 this answer existed), a failed job's log (and an App that may not read it), a draft taken out of draft
 (and the checks that starts, and GitHub refusing it), the owner's hold, a gate

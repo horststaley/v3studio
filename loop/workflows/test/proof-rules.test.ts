@@ -329,7 +329,7 @@ describe("how a result reads", () => {
     expect(mergeLine({ ...view, status: "OUT_OF_BUDGET" })).toBe(
       "Aristotle: run ended out of budget; 1 refuted, 1 unresolved, 1 not checked again.",
     );
-    // Even with long counts and a long ending, the whole line fits the title after its words.
+    // Even with long counts and a long ending, the whole line fits the title after a short one.
     const of = (outcome: "proved" | "refuted" | "unresolved") =>
       Array.from({ length: 999 }, (_, n) => ({ ...result.properties[0]!, id: `${n}`, outcome }));
     const longest = mergeLine({
@@ -338,9 +338,8 @@ describe("how a result reads", () => {
       properties: [...of("proved"), ...of("refuted"), ...of("unresolved")],
       earlier: of("refuted"),
     });
-    expect(
-      `Merge GEN-12345's PR? The gate needs your answer. ${longest}`.length,
-    ).toBeLessThanOrEqual(200);
+    // Where a long ticket title leaves it no room, what the yes approves has it whole.
+    expect(`Merge GEN-12345, Add a thing? ${longest}`.length).toBeLessThanOrEqual(200);
     expect(longest).toMatch(
       /^Aristotle: run ended complete with errors; 999 refuted, 999 refuted earlier, .*\.$/,
     );

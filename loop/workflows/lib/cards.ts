@@ -3,6 +3,8 @@
 // its exact format, so explanations go in the title and the choices, never the body. An answer
 // counts only with the asking it answers, which the server stamps on it.
 
+import type { WorkflowMergeChange } from "@t3tools/contracts/workflow";
+
 import type { Pause, Short } from "./aristotle.ts";
 import { spelled, written } from "./briefs.ts";
 import { type Differs, type Purpose, shortOf, startOf } from "./proof.ts";
@@ -102,7 +104,7 @@ export interface AskLabel {
   readonly section?: string | { readonly text: string; readonly stopped?: string };
 }
 
-const cut = (text: string, max: number) =>
+export const cut = (text: string, max: number) =>
   text.length <= max ? text : `${startOf(text, max - 1)}…`;
 
 /**
@@ -184,17 +186,33 @@ export const permit = (
 };
 
 /**
- * The merge question's title, and what its yes approves, which gives `why` whole when the title
- * has no room for all of it: the proof's counts come last there.
+ * A question's `data.advice`: the button that a dispatcher's advice under it goes on. `note` is for
+ * the dispatcher, which reads the question as data and could take `choice` for the card's own advice.
+ */
+const adviceGoesOn = (choice: string) => ({
+  choice,
+  note: "This only names the button that a dispatcher's advice is sent with. The card itself recommends none of its choices.",
+});
+
+/** The most a merge question's title holds of its ticket's, which leaves room for why it asks. */
+const TICKET_TITLE = 80;
+
+/**
+ * The merge question's title, which names the change, then why it asks when there is more to say
+ * than that; and what its yes approves, which gives `why` whole when the title has no room for all
+ * of it: the proof's counts come last there.
  */
 export const mergeWords = (asked: {
   readonly ticket: string;
+  readonly title: string;
   readonly why: string;
   readonly note?: string;
 }) => {
   // Why there's no proof may name a file as an agent did.
   const why = spelled(asked.why);
-  const whole = `Merge ${asked.ticket}'s PR? ${why}`;
+  // The question's own mark ends it, not one the ticket's title ends with.
+  const change = cut(spelled(asked.title.replace(/[\s.?!]+$/, "")), TICKET_TITLE);
+  const whole = `Merge ${asked.ticket}, ${change}? ${why}`.trimEnd();
   const title = cut(whole, 200);
   return {
     title,
@@ -226,6 +244,7 @@ export type MergeSaid =
  * The merge question for one head, under the name the warden reads, which takes no answer but
  * `Merge` as a yes to that head. The apps show the run's pictures on it, each marked when taken
  * at a commit other than `head`, and let the dispatcher's advice go as the reason to send it back.
+ * `change` is for the owner to read: the warden takes the body alone as what they agreed to.
  */
 export const merge = (
   asked: {
@@ -235,7 +254,11 @@ export const merge = (
     /** Which asking about `head` this is, from 1. */
     readonly asking: number;
     readonly ticket: string;
+    /** The ticket's title. */
+    readonly title: string;
+    /** Why it's asked, when that is more than the owner's answer being due. */
     readonly why: string;
+    readonly change: WorkflowMergeChange;
     /** More on what was approved, which the title, cut short, could lose. */
     readonly note?: string;
     /** Pages to look at first, such as the proof's. */
@@ -267,7 +290,8 @@ export const merge = (
         head: asked.head,
         body,
         pictures: { at: asked.head },
-        advice: { choice: SEND_BACK },
+        change: asked.change,
+        advice: adviceGoesOn(SEND_BACK),
       },
       links: asked.links ?? [],
       timeout: asked.timeout,
@@ -344,7 +368,7 @@ export const stuck = (
         { value: "Stop", description: "The run stops, and the PR stays open." },
       ],
       // The dispatcher's advice under it goes, as the card shows it, as the owner's instruction.
-      data: { body: asked.body, advice: { choice: INSTRUCT } },
+      data: { body: asked.body, advice: adviceGoesOn(INSTRUCT) },
       timeout: asked.timeout,
     }),
     goOn,

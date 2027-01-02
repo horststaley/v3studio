@@ -2543,10 +2543,10 @@ export const afterApproval = Effect.fn("afterApproval")(function* (
       } as const);
 });
 
-/** What the merge question for `head` says of its proof, after its own words. */
+/** What the merge question for `head` says of its proof, after its own words, if it has any. */
 export const mergeWhy = (proofs: Proofs | undefined, head: string, why: string) => {
   const said = proofs?.said.get(head);
-  return said === undefined ? why : `${why} ${said.line}`;
+  return said === undefined ? why : `${why} ${said.line}`.trim();
 };
 
 /** The merge question's link to `head`'s proof on Aristotle, if one started. */
