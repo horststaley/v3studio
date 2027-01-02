@@ -14,11 +14,12 @@ and Rust.
   owner's, and GitHub refuses it from here, as it does a push that changes CI files. The
   credential is added outside the box: there is no key in here to find or to print.
 - **The network:** every connection goes through the loop's egress proxy, over https on its usual
-  port. GitHub, the usual package registries and the sites the owner allowed are open; the tools
-  are set up for it. When another site is refused with a 403, npm and Python show why; `curl` and
-  `git` show only the 403, and `curl -v` the rest. If you need the site, ask the owner for it with
-  your T3 tool `t3_dispatch`, action `site`, and go on with other work until the answer comes. A
-  site the owner said no to stays closed. Private networks and this machine always are.
+  port, or over SSH to a site the owner opened for that (see "SSH"). Over https, GitHub, the usual
+  package registries and the sites the owner allowed are open; the tools are set up for it. When
+  another site is refused with a 403, npm and Python show why; `curl` and `git` show only the 403,
+  and `curl -v` the rest. If you need the site, ask the owner for it with your T3 tool
+  `t3_dispatch`, action `site`, and go on with other work until the answer comes. A site the owner
+  said no to stays closed. Private networks and this machine always are.
 - **SSH:** `ssh` and `git` over SSH reach a site only once the owner opened it with action `site`
   and `ssh` true, and GitHub never. They are set up for it: change no ssh settings. For each site:
   1. Make a key of its own, which stays in your home and is only for that site:
@@ -27,8 +28,8 @@ and Rust.
      the other file. If your home doesn't last between wakes, ask the owner to set it up first.
   2. Know the site's own key before you connect. Take it from the site's https page, or ask the
      owner. Put each fingerprint the page gives on a line of `~/.ssh/fingerprints`, as
-     `SITE SHA256:...`, or each whole key on a line of `~/.ssh/known_hosts`. What `ssh` itself shows
-     you is no source for it.
+     `SITE SHA256:...`, or each whole key on a line of `~/.ssh/known_hosts`, as
+     `SITE ssh-ed25519 AAAA...`. What `ssh` itself shows you is no source for it.
   3. If `ssh` says the host key isn't known or has changed, stop and tell the owner. Never turn the
      check off, and never write down the key it was shown to get past it.
 - **Publishing:** send, publish or change something on a site only on the owner's Yes to exactly
