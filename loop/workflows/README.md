@@ -295,8 +295,13 @@ jobs:
 - A skipped check isn't a passed one. The warden's gate wants every check of a required name to have
   succeeded, in every suite of the head, so one skipped `Last checks` refuses the merge, even beside
   one that passed. That is why the job changes its name for other labels instead of being skipped.
-- Add the check's name to the repository's `required_checks` in the warden's config only if every PR
-  there is merged by the loop: a PR without the label never has it.
+- The check may be a required one of the base branch. Until the label is on, GitHub calls it missing and holds
+  the merge, but the run goes by the checks that are there: it neither waits for it nor takes it for a failure
+  before it puts the label on. The warden's gate then wants it too. A pull request merged by hand needs the
+  label as well.
+- Give the project enough looks for the longest queue and run of these checks together. "Looks before it
+  gives up" counts from the label, all of the checks at once: with "Look at the checks every" at 2 minutes, 540 looks
+  are 18 hours. The same number holds for the ordinary checks, counted on their own.
 - The app offers the checks seen on the ten PRs updated last. Put the label on a PR by hand once, so that there is one to pick.
 
 The label stays on a PR that merged or whose run stopped. Checks that somebody else's label starts on the same

@@ -89,6 +89,8 @@ export interface PullState {
   base: string;
   /** Conflicts with its base, until the next push. */
   conflicted?: boolean;
+  /** A check that its base requires, which GitHub holds the merge for until it passed there. */
+  requires?: string;
   /** Its description. */
   body?: string;
   draft?: boolean;
@@ -822,6 +824,11 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
       if (pull === undefined) return send(404, { message: "Not Found" });
       const unknown = state.unknown.get(pull.number) ?? 0;
       if (unknown > 0) state.unknown.set(pull.number, unknown - 1);
+      const blocked =
+        pull.requires !== undefined &&
+        !(state.checks.get(pull.head) ?? []).some(
+          ({ name, conclusion }) => name === pull.requires && conclusion === "success",
+        );
       return send(200, {
         number: pull.number,
         node_id: `PR_${pull.number}`,
@@ -830,7 +837,14 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
         merged: pull.merged,
         merged_at: pull.merged ? "2026-12-16T00:00:00Z" : null,
         merge_commit_sha: pull.merged ? sha(`merged ${pull.head}`) : null,
-        mergeable_state: unknown > 0 ? "unknown" : pull.conflicted === true ? "dirty" : "clean",
+        mergeable_state:
+          unknown > 0
+            ? "unknown"
+            : pull.conflicted === true
+              ? "dirty"
+              : blocked
+                ? "blocked"
+                : "clean",
         body: pull.body ?? null,
         labels: (pull.labels ?? []).map((name) => ({ name })),
         html_url: `https://github.com/${REPO}/pull/${pull.number}`,

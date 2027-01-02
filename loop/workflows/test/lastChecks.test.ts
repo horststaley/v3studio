@@ -118,6 +118,10 @@ describe("a project's last checks", () => {
     let before: Array<string> = [];
     const ended = await run({
       refusesFirst: true,
+      // The base requires their check too, which isn't there before the label.
+      onTurn: (step, { github }) => {
+        if (step === "review/1/reviewer-1") github.pulls.get(7)!.requires = CHECK;
+      },
       starts: (github, { head }) => report(github, head, "success"),
       sees: (steps, { github }) => {
         if (github.labelled.length === 0) before = steps.map((step) => step.name);

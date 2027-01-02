@@ -160,6 +160,18 @@ describe("the last checks", () => {
   });
   const last = { last: "Last checks" };
 
+  it.live("hold back nothing before their label, though the base requires them", () =>
+    Effect.gen(function* () {
+      const github = yield* after(["Test", "success", 2]);
+      github.state.pulls.get(7)!.requires = "Last checks";
+      // No check and no suite of theirs is there yet, and GitHub says "blocked".
+      expect(yield* ciOn(github.config, REPO, 7, last)).toMatchObject({
+        state: "passing",
+        last: "absent",
+      });
+    }),
+  );
+
   it.live("cancelled before they began read as waiting, and blame no one", () =>
     Effect.gen(function* () {
       const github = yield* after(["Simulator", "cancelled", 0], ["Last checks", "failure", 2]);
