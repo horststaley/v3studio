@@ -3,7 +3,7 @@
     "name": "skipped",
     "press": ["control:Needs you", "Merge DEMO-12", "control:Skip"],
     "shows": "control:Skip",
-    "gone": "control:Merge it"
+    "gone": "control:Hold"
   },
   {
     "name": "skipped-waits",
@@ -16,7 +16,7 @@
     "name": "skipped-beside",
     "press": ["control:Needs you", "Merge DEMO-12", "control:Skip"],
     "shows": "Merge DEMO-12",
-    "gone": "control:Merge it",
+    "gone": "control:Hold",
     "on": ["duo-open"]
   },
   {

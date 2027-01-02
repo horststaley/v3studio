@@ -47,8 +47,8 @@ const PHONES: ReadonlyArray<Phone> = [
 
 interface Page {
   readonly name: string;
-  /** What to press, one after the other: a tab first. */
-  readonly press: ReadonlyArray<string>;
+  /** What to press, one after the other: a tab first. Or what must be gone before the next press. */
+  readonly press: OwnPage["press"];
   /** What must be there before the picture is taken, not under the keyboard or another window. */
   readonly shows?: string;
   /** What must be gone by then. */
@@ -97,17 +97,17 @@ export const PAGES: ReadonlyArray<Page> = [
     press: [NEEDS_YOU],
     shows: "Can two beds have the same name?",
   },
-  { name: "card", press: [NEEDS_YOU, MERGE], shows: "control:Merge it" },
+  { name: "card", press: [NEEDS_YOU, MERGE], shows: "control:Hold" },
   // This answer asks for a reason, so the keyboard comes up over it.
   {
     name: "answering",
-    press: [NEEDS_YOU, MERGE, "control:Not yet"],
+    press: [NEEDS_YOU, MERGE, "control:Send it back"],
     shows: "key:space",
   },
   // The next card that waits, by itself.
   {
     name: "answered",
-    press: [NEEDS_YOU, MERGE, "control:Merge it"],
+    press: [NEEDS_YOU, MERGE, "control:Hold"],
     shows: "control:Skip",
     gone: MERGE,
   },
@@ -131,7 +131,7 @@ export const PAGES: ReadonlyArray<Page> = [
   // The answer to the only question that waits.
   {
     name: "nothing-left",
-    press: [NEEDS_YOU, MERGE, "control:Merge it"],
+    press: [NEEDS_YOU, MERGE, "control:Hold"],
     shows: "Nothing needs you right now.",
     last: true,
   },
@@ -320,8 +320,13 @@ export const photograph = Effect.fn("photograph")(function* (
     }
     yield* activate(target);
   });
-  const press = (target: string) =>
-    IN_BAR.has(target) ? pressInBar(target) : shown(target).pipe(Effect.andThen(activate(target)));
+  const goneBy = (target: string) => sim("expect", target, "--gone", "--timeout", "15");
+  const press = (target: OwnPage["press"][number]) => {
+    if (typeof target !== "string") return goneBy(target.gone);
+    return IN_BAR.has(target)
+      ? pressInBar(target)
+      : shown(target).pipe(Effect.andThen(activate(target)));
+  };
   /** Waits until this tab is there, or the other one, and returns the one that is. */
   const tabThere = (tab: string, other = tab) =>
     expected(tab, 1).pipe(
@@ -577,8 +582,8 @@ export const photograph = Effect.fn("photograph")(function* (
       }
       const name = `${index + 1}-${page.name}`;
       step = stepName(phone, pose, page);
-      const [tab = "", ...rest] = page.press;
-      const last = rest.at(-1);
+      const [tab, ...rest] = page.press;
+      const last = rest.findLast((target) => typeof target === "string");
       const shows = Effect.gen(function* () {
         if (page.shows !== undefined) yield* shown(page.shows);
       });
@@ -618,7 +623,7 @@ export const photograph = Effect.fn("photograph")(function* (
         last === undefined ? shows : shows.pipe(Effect.catch((error) => touch(last, error)));
       const ready = Effect.fnUntraced(function* (showing: typeof opened) {
         yield* showing;
-        if (page.gone !== undefined) yield* sim("expect", page.gone, "--gone", "--timeout", "15");
+        if (page.gone !== undefined) yield* goneBy(page.gone);
       });
       const open = openTab(tab).pipe(
         Effect.andThen(Effect.forEach(rest, press, { discard: true })),

@@ -7,15 +7,20 @@ import {
   readWorkflowQuestion,
   workflowAnswerInput,
   workflowPictureMark,
+  workflowPictureRows,
   workflowShortCommit,
   type WorkflowPictureMark,
   type WorkflowPicturedStep,
   type WorkflowQuestionChoice,
 } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
-import { T, useGT, useMessages, Var } from "gt-react";
-import { ExternalLinkIcon } from "lucide-react";
+import type {
+  WorkflowMergeChange,
+  WorkflowQuestion,
+  WorkflowStepPicture,
+} from "@t3tools/contracts/workflow";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
+import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
 import { createContext, useContext, useState, type ReactNode } from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
@@ -27,6 +32,7 @@ import { textDirection } from "../../textDirection";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
@@ -52,9 +58,6 @@ export function WorkflowStepPictures(props: {
   /** The commit a question asks about: a picture taken at another is marked. */
   readonly at?: string | null | undefined;
 }) {
-  const gt = useGT();
-  const m = useMessages();
-  const nowMs = useNowMs();
   const { pictures, picturesRefused } = props.beat;
   const urls = useAssetUrls(
     props.environmentId,
@@ -69,40 +72,25 @@ export function WorkflowStepPictures(props: {
     <div className="mt-3 space-y-2">
       {pictures.length === 0 ? null : (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {pictures.map((picture, index) => {
-            const url = urls[index] ?? null;
-            const when = formatRelativeTimeLabel(picture.takenAt, m, nowMs);
-            return (
-              <figure key={picture.attachmentId} className="min-w-0">
-                {url === null ? (
-                  <div className="aspect-video rounded-md border bg-muted" />
-                ) : (
-                  <a href={url} target="_blank" rel="noreferrer" className="block">
-                    <img
-                      src={url}
-                      alt={picture.caption}
-                      width={picture.width}
-                      height={picture.height}
-                      decoding="async"
-                      loading="lazy"
-                      className="aspect-video w-full rounded-md border object-cover object-top"
-                    />
-                  </a>
-                )}
-                <figcaption className="mt-1 text-xs break-words">{picture.caption}</figcaption>
-                <p className="text-xs break-words text-muted-foreground">
-                  {picture.commit === null
-                    ? gt`${{ view: picture.view }} · taken by the ${{ role: picture.role }}, ${{ when }}`
-                    : gt`${{ view: picture.view }} · taken by the ${{ role: picture.role }} at ${{ commit: workflowShortCommit(picture.commit) }}, ${{ when }}`}
-                </p>
-                <WorkflowPictureMarkLine
-                  mark={
-                    props.at === undefined
-                      ? null
-                      : workflowPictureMark(picture, props.beat.name, props.at)
-                  }
-                />
-              </figure>
+          {workflowPictureRows(pictures).map((row) => {
+            const figures = row.map((picture) => (
+              <StepPicture
+                key={picture.attachmentId}
+                picture={picture}
+                url={urls[pictures.indexOf(picture)] ?? null}
+                mark={
+                  props.at === undefined
+                    ? null
+                    : workflowPictureMark(picture, props.beat.name, props.at)
+                }
+              />
+            ));
+            return row.length === 1 ? (
+              figures
+            ) : (
+              <div key={row[0].attachmentId} className="col-span-2 grid grid-cols-2 gap-2">
+                {figures}
+              </div>
             );
           })}
         </div>
@@ -111,6 +99,42 @@ export function WorkflowStepPictures(props: {
         <p className="text-xs break-words text-muted-foreground">{picturesRefused}</p>
       )}
     </div>
+  );
+}
+
+function StepPicture(props: {
+  readonly picture: WorkflowStepPicture;
+  readonly url: string | null;
+  readonly mark: WorkflowPictureMark | null;
+}) {
+  const gt = useGT();
+  const { picture, url } = props;
+  const when = formatRelativeTimeLabel(picture.takenAt, useMessages(), useNowMs());
+  return (
+    <figure className="min-w-0">
+      {url === null ? (
+        <div className="aspect-video rounded-md border bg-muted" />
+      ) : (
+        <a href={url} target="_blank" rel="noreferrer" className="block">
+          <img
+            src={url}
+            alt={picture.caption}
+            width={picture.width}
+            height={picture.height}
+            decoding="async"
+            loading="lazy"
+            className="aspect-video w-full rounded-md border object-cover object-top"
+          />
+        </a>
+      )}
+      <figcaption className="mt-1 text-xs break-words">{picture.caption}</figcaption>
+      <p className="text-xs break-words text-muted-foreground">
+        {picture.commit === null
+          ? gt`${{ view: picture.view }} · taken by the ${{ role: picture.role }}, ${{ when }}`
+          : gt`${{ view: picture.view }} · taken by the ${{ role: picture.role }} at ${{ commit: workflowShortCommit(picture.commit) }}, ${{ when }}`}
+      </p>
+      <WorkflowPictureMarkLine mark={props.mark} />
+    </figure>
   );
 }
 
@@ -163,6 +187,82 @@ export function WorkflowQuestionPictures(props: {
         </div>
       ))}
     </div>
+  );
+}
+
+/**
+ * What a merge question's builder and reviewers say of the change. Each is an agent's text, so it
+ * shows as it is, never as Markdown, and set off from the card's own words.
+ */
+export function WorkflowQuestionChange({ change }: { readonly change: WorkflowMergeChange }) {
+  const gt = useGT();
+  const [open, setOpen] = useState(false);
+  const { summary, points } = change;
+  return (
+    <div className="mt-2 space-y-2.5 text-sm">
+      {summary === null ? (
+        <p className="text-muted-foreground">
+          <T>
+            The pull request has no summary that can be shown here. Open it to see what changes.
+          </T>
+        </p>
+      ) : (
+        <div className="space-y-2 border-s-2 border-border ps-3">
+          <div>
+            <h4 className="text-xs font-medium text-muted-foreground">
+              <T>What changes</T>
+            </h4>
+            <p dir={textDirection(summary.changes)} className="break-words">
+              {summary.changes}
+            </p>
+          </div>
+          {summary.unsure === null ? null : (
+            <div>
+              <h4 className="text-xs font-medium text-muted-foreground">
+                <T>What isn't certain</T>
+              </h4>
+              <p dir={textDirection(summary.unsure)} className="break-words">
+                {summary.unsure}
+              </p>
+            </div>
+          )}
+          <p className="text-xs text-muted-foreground">
+            <T>Written by the builder, checked by the reviewers</T>
+          </p>
+        </div>
+      )}
+      {points.length === 0 ? null : (
+        <Collapsible open={open} onOpenChange={setOpen}>
+          <CollapsibleTrigger className="flex items-center gap-1.5 rounded-sm text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+            <ChevronRightIcon
+              aria-hidden
+              className={cn(
+                "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                open && "rotate-90",
+              )}
+            />
+            {gt`${plural({ count: points.length }, { one: part`${{ count: points.length }} small point from the reviewers`, other: part`${{ count: points.length }} small points from the reviewers` })}`}
+          </CollapsibleTrigger>
+          <CollapsiblePanel animate={false}>
+            <ul className="mt-1.5 list-disc space-y-1 ps-8 text-xs">
+              {points.map((point, index) => (
+                // oxlint-disable-next-line react/no-array-index-key -- two reviewers can say the same, and the list never changes
+                <li key={index} dir={textDirection(point)} className="break-words">
+                  {point}
+                </li>
+              ))}
+            </ul>
+          </CollapsiblePanel>
+        </Collapsible>
+      )}
+    </div>
+  );
+}
+
+/** What a merge question's answer is for, commit and all, small below what the change does. */
+export function WorkflowQuestionTarget({ body }: { readonly body: string | null }) {
+  return body === null ? null : (
+    <p className="mt-3 text-xs break-words text-muted-foreground">{body}</p>
   );
 }
 
@@ -333,7 +433,9 @@ export function WorkflowQuestionCard({
       {stepTitle === null || stepTitle === view.title ? null : (
         <p className="mt-0.5 text-xs break-words text-muted-foreground">{stepTitle}</p>
       )}
-      {view.body ? (
+      {view.change !== null ? (
+        <WorkflowQuestionChange change={view.change} />
+      ) : view.body ? (
         <ChatMarkdown text={view.body} cwd={undefined} className="mt-1 text-sm" />
       ) : null}
       {evidence}
@@ -370,6 +472,7 @@ export function WorkflowQuestionCard({
           }
         />
       )}
+      {view.change === null ? null : <WorkflowQuestionTarget body={view.body} />}
       <WorkflowSignedNote question={question} />
       <div className="mt-2.5 flex flex-wrap items-start gap-2">
         {view.choices.map((choice, index) => (

@@ -13,6 +13,7 @@ import { startLinear } from "./demo-linear.ts";
 import { startLogins } from "./demo-logins.ts";
 import { adviseOn, askedLast, encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
 import { giveChat, startWork } from "./demo-dispatcher.ts";
+import { lengthenChats } from "./demo-long-chats.ts";
 import { addSeedOrder, addThread, askForLogin } from "./demo-secret.ts";
 import { waterTicket } from "./demo-tickets.ts";
 
@@ -32,6 +33,9 @@ export interface Demo {
   /** Brings back the logins that the walk deleted. */
   readonly refillLogins: Effect.Effect<void>;
 }
+
+/** What the loop names the demo's merge question about this pull request: by its made-up commit. */
+const mergeOf = (pull: number) => `merge/${String(pull).repeat(20)}`;
 
 const decodeQuestions = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Array(Schema.Struct({ runId: Schema.String, name: Schema.String }))),
@@ -126,6 +130,7 @@ export const startDemo = Effect.fn("startDemo")(
       // Below the seed order, which an open Duo's list has no room for further down.
       minutes: 1510,
     });
+    yield* lengthenChats(dbPath);
     yield* serve;
     yield* askForLogin(dbPath);
     yield* linear.bringOver(port);
@@ -153,15 +158,15 @@ export const startDemo = Effect.fn("startDemo")(
     // A command returns once its run is there, which may be before its question.
     yield* adviseOn(
       dbPath,
-      "advised",
+      mergeOf(24),
       "The reminder names no plant, so a bed with three kinds gets the same line three times.",
     ).pipe(Effect.retry({ times: 30, schedule: Schedule.spaced("1 second") }));
     // The walk asks DEMO-12 again after each answer: below all of these, a Duo's list has no room for it.
     for (const name of [
       "design",
       "naming",
-      "frost",
-      "advised",
+      mergeOf(21),
+      mergeOf(24),
       "late",
       "paused",
       "prove",
@@ -200,7 +205,7 @@ export const startDemo = Effect.fn("startDemo")(
         catch: () => new ScenarioError({ message: "The demo server gave no pairing code." }),
       }),
       askMerge: (key) =>
-        withdraw((name) => name === "merge").pipe(Effect.andThen(ask("merge", key))),
+        withdraw((name) => name === mergeOf(12)).pipe(Effect.andThen(ask("merge", key))),
       withdrawAll: withdraw(() => true),
       refillLogins: loginStore.refill,
     } satisfies Demo;

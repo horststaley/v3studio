@@ -389,7 +389,7 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
       const touch = "tap Merge DEMO-12";
       const taps = (calls: ReadonlyArray<string>) =>
         calls.filter((call) => call.startsWith("tap "));
-      const page = "expect control:Merge it ";
+      const page = "expect control:Hold ";
       let touched = false;
       const lost = yield* walk(
         (call) => {
@@ -405,7 +405,7 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
       const fine = yield* walk(() => false);
       assert.deepEqual([taps(fine.calls), fine.touched], [[], []]);
       // A touch that doesn't help, or finds nothing to touch, leaves the step missed for the same reason.
-      for (const fails of [page, /expect control:Merge it |tap /]) {
+      for (const fails of [page, /expect control:Hold |tap /]) {
         const never = yield* walk((call) => call.search(fails) >= 0, { steps });
         assert.lengthOf(never.missed, 1);
         assert.include(never.missed[0]?.why, page);
@@ -712,6 +712,22 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
       });
       assert.equal(missed[0]?.step, "duo-open usage");
       assert.include(calls, "ax-action activate Usage");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("opens nothing more while what a page wants gone is still there", () =>
+    Effect.gen(function* () {
+      const pages = yield* own(
+        `[{ "name": "next", "press": ["control:Chats", "One", { "gone": "Title" }, "Two"], "shows": "Title" }]`,
+      );
+      const passed = yield* walk(() => false, { pages });
+      assert.deepEqual(passed.missed, []);
+      assert.include(passed.calls, "ax-action activate Two");
+      const { calls, missed } = yield* walk((call) => call.includes("expect Title --gone"), {
+        pages,
+      });
+      assert.equal(missed[0]?.step, "duo-open next");
+      assert.notInclude(calls, "ax-action activate Two");
     }).pipe(Effect.scoped),
   );
 
