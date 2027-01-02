@@ -206,6 +206,7 @@ const letIn = Effect.fn("letIn")(function* <A, I>(
           { value: STOP_WAITING, description: "Go on without it. You can start the setup again." },
         ],
         data: {
+          onlyYou: true,
           body: `${
             which === "gate"
               ? "The server's own GitHub App can't reach the repository, so no agent could work in it and no merge could be checked."

@@ -22,10 +22,14 @@ Folding, unfolding or resizing must not change an open page's native `screenKey`
 can't replace a screen below the top one: it closes the top page instead.
 
 Needs you shows its open card beside the list on a wide window, inside the list's own page. When the
-window narrows, a card with a started answer goes on as a pushed `NeedsYouItem` page, once `useLayoutSettled` says that the
-fold is over: a card stack doesn't wait for UIKit's size change, and the page would keep a header laid out
-halfway through it. Its draft lives in
-[`needs-you-drafts.ts`](../../apps/mobile/src/state/needs-you-drafts.ts), not in the card, and goes away once the item is answered.
+window narrows, a card with a started answer, or one past the first of a walk, goes on as a pushed
+`NeedsYouItem` page, once `useLayoutSettled` says that the fold is over: a card stack doesn't wait for
+UIKit's size change, and the page would keep a header laid out halfway through it. Its draft lives in
+[`needsYouDrafts.ts`](../../packages/client-runtime/src/state/needsYouDrafts.ts), not in the card, and
+goes away once the item is answered. Which card is open, and which comes next, is in
+[`needsYouWalk.ts`](../../packages/client-runtime/src/state/needsYouWalk.ts), shared with the web. A
+`NeedsYouItem` page opened with `walk` shows that walk's card, whichever it is; one opened from a
+notification or a chat shows its own card and goes back after the answer.
 
 ## UIKit and `react-native-screens` fork constraints
 

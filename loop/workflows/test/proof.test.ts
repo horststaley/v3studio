@@ -112,7 +112,7 @@ const asked = (world: World, name: string) =>
   world.answered.find((answered) => answered.name === name)!.request as {
     title: string;
     choices: Array<string>;
-    data: { body: string };
+    data: { body: string; onlyYou?: boolean };
   };
 /** The fix the builder pushes for round 1 changes the C file. */
 const fixing: Agent = (turn, world) => {
@@ -1605,6 +1605,7 @@ describe("proving a PR with Aristotle", () => {
         expect(card.title).toBe(
           "GEN-89's proof didn't start: Aristotle had no credits left. Try again?",
         );
+        expect(card.data).toMatchObject({ onlyYou: true });
         expect(merge(ended)).toContain("No proof: Aristotle had no credits left.");
         // The account's name is in the step for the owner alone.
         expect(JSON.stringify(result(ended, "proof/1/start")?.result)).toContain("Acme Orchard");

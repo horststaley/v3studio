@@ -25,8 +25,10 @@ import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 export function ThreadApprovalCard({
   entry,
   onOpenThread,
+  onAnswered,
 }: {
   entry: ChildThreadApproval;
+  onAnswered?: () => void;
   /** Left out where the card already has its own way to the thread. */
   onOpenThread?: ((threadId: ThreadId, environmentId?: EnvironmentId) => void) | undefined;
 }) {
@@ -100,6 +102,7 @@ export function ThreadApprovalCard({
               );
             }
             setResponding(false);
+            if (result._tag === "Success") onAnswered?.();
             return result;
           }}
         />

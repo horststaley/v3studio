@@ -345,6 +345,7 @@ export function WorkflowQuestionCard({
   context,
   evidence,
   onOpenThread,
+  onAnswered,
 }: {
   readonly environmentId: EnvironmentId;
   readonly question: WorkflowQuestion;
@@ -357,6 +358,8 @@ export function WorkflowQuestionCard({
   /** Under the question: what the run did before it asked. */
   readonly evidence?: ReactNode;
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
+  /** Called once an answer given on this card was taken. */
+  readonly onAnswered?: () => void;
 }) {
   const gt = useGT();
   const view = readWorkflowQuestion(question);
@@ -399,6 +402,7 @@ export function WorkflowQuestionCard({
       input: workflowAnswerInput(question, choice, given),
     });
     setBusy(false);
+    if (result._tag === "Success") onAnswered?.();
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
     toastManager.add(
       stackedThreadToast({
