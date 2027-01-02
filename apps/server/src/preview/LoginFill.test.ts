@@ -344,6 +344,14 @@ describe("sign-in fill", () => {
         expect(await value(`[name=${name}]`), `${on} ${where}`).toBe(PASSWORD);
       }
     }
+    // So is one that the page puts in the place of the repeat it had.
+    const renewed = `oninput="const again = this.form.elements.again; again.replaceWith(again.cloneNode())"`;
+    await open(
+      `${SITE}/renewed-repeat`,
+      `<form>${user}${fresh("new", renewed)}${fresh("again")}</form>`,
+    );
+    expect(await fill()).toEqual(both);
+    for (const name of ["new", "again"]) expect(await value(`[name=${name}]`)).toBe(PASSWORD);
     // The owner's own fill leaves a new password to them, as before.
     await open(`${SITE}/own`, `<form>${fresh("new")}${fresh("again")}</form>`);
     expect(await fillLogin(cdp, SITE, { password: PASSWORD })).toEqual({ outcome: "noField" });

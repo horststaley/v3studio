@@ -452,11 +452,11 @@ const FILL_LOGIN_SCRIPT = `function (expected, values, stored) {
   // A new password goes into both of its fields or, where the page doesn't take the repeat, neither.
   const setPassword = (input, value) => {
     if (!setValue(input, value, "password")) return false;
-    // The page may have brought up the repeat only as the first was typed, on either side of it.
+    // Typing into the first may have brought up the repeat, or a new one, on either side of it.
     candidates = recollect();
     const now = choose();
     const kind = now.repeat === input ? "password" : "repeat";
-    const repeat = fields.repeat ?? now[kind];
+    const repeat = now.repeat ? now[kind] : fields.repeat;
     if (!repeat || setValue(repeat, value, kind)) return true;
     clear([input]);
     refusedNow = true;
