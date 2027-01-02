@@ -344,9 +344,11 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
             return {
               state: "unfinished",
               why: [
-                ...(stopped || short !== undefined ? [shortWhy(undefined, short, stopped)] : []),
-                works && refused !== undefined
-                  ? `V3 Studio couldn't stop its run on Aristotle, which may still use credits: ${refused}`
+                ...((stopped && !works) || short !== undefined
+                  ? [shortWhy(undefined, short, stopped && !works)]
+                  : []),
+                works
+                  ? `V3 Studio couldn't stop its run on Aristotle, which may still use credits: ${refused ?? why}`
                   : `V3 Studio couldn't read ${short === undefined ? "it" : "its run on Aristotle"}: ${why}`,
               ].join(". "),
               ...(ended.passes === true ? { passes: true } : {}),
@@ -387,12 +389,12 @@ export const nightWorkflows = (loop: Loop, times: typeof TIMES = TIMES) => {
             }
           }
           const backoff = Math.min(times.again * 2 ** Math.min(unread - 1, 10), times.going);
-          // One that was just stopped ends within moments, and one that goes on is stopped on time.
+          // One that was just stopped mostly ends within moments, and one that goes on is stopped on time.
           const wait = !works
             ? backoff
             : !late
               ? Math.min(again.rest ?? times.going, times.going)
-              : refused === undefined
+              : refused === undefined && stops === 1
                 ? times.again
                 : times.going;
           yield* sleep(`${part}/${nth}/wait`, wait, {

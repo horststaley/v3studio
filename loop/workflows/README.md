@@ -317,21 +317,21 @@ one at a time for a project and the oldest first, which is the night's page unde
   count. Where Aristotle doesn't say, as for an account with conversations, it is from when the run was
   made. It cancels by the run's own id, and only where the project has the exact name this night's job gives
   it and the run is the one that the project was made for. The night's page shows each try as a step.
-  GitHub's job stops none for its time, and V3 Studio looks at a night only once its job has ended, so a job
-  that waits longer than that delays the stop. If V3 Studio is down at that hour, it stops the run once it
-  is up again. If Aristotle refuses, it tries again every quarter of an hour for about a day, with that in
-  the run's title, and then ends the night as incomplete and says that its run may still use credits.
+  GitHub's job stops none that has begun for its time, and V3 Studio looks at a night only once its job has
+  ended, so a job that waits longer than that delays the stop. If V3 Studio is down at that hour, it stops
+  the run once it is up again. If Aristotle refuses, or the run goes on all the same, it tries again every
+  quarter of an hour for about a day, and then ends the night as incomplete and says that its run may still
+  use credits.
 - **A fault** goes to the project's dispatcher with a number, once for the same words at the same function,
   and is kept until the dispatcher settles it: as a ticket, as turned down by you, or as no fault. Later
   nights skip code that one has reviewed, so one that isn't settled is told again every three days, also
   when no dispatcher was there to tell at first. A night that passes settles nothing. One that finds a
   settled fault again, as after a run by hand, tells it anew, with what it was settled as. The message also
   names what was found in that function before.
-- **A run that broke off** still counts for what it refuted, though the night shows as stopped. But
-  Aristotle checks a run's results only at its end: where its job didn't see that end, the night speaks of
-  possible faults, and the message tells the dispatcher that each is only a claim. Not where the night
-  doesn't count as one that reviewed, as when its job was stopped or broke off on GitHub: the next one
-  covers its code.
+- **A run that broke off** still counts for what it refuted, though the night shows as stopped. But Aristotle
+  checks a run's results only at its end: where its job didn't see that end, the night speaks of possible
+  faults, and the message tells the dispatcher that each is only a claim. It names none where its job was
+  stopped, broke off on GitHub, or lost its run or its key on the way: the next one covers that code.
 - **Many faults**, of one place side by side, go to the dispatcher in one message while they fit. It proposes one ticket
   for each cause, not for each property.
 - **Only refuted properties read from Aristotle** lead to a ticket, never a red job alone.

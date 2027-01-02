@@ -510,7 +510,8 @@ describe("what a night's job shows", () => {
     [6, { state: "short", code: 6 }],
     [3, { state: "short", code: 3 }],
     [7, { state: "short", code: 7, why: "GitHub's job lost track of its run on Aristotle" }],
-    [5, { state: "unfinished", why: "its Aristotle key is missing or was refused" }],
+    // Aristotle can refuse it also once the run goes, which V3 Studio then has to find.
+    [5, { state: "short", code: 5, why: "its Aristotle key is missing or was refused" }],
   ] as const)("is the exit code %i alone when it didn't finish", (code, end) => {
     const ran = review(code, undefined, "An organization admin can buy credits at", "1", "FAILED");
     expect(ran.end).toEqual(end);
@@ -918,6 +919,7 @@ const studio = async () => {
     limitedLookups?: ReadonlyArray<number>;
     lookupBlocked?: boolean;
     refusesCancels?: number;
+    stopsLate?: boolean;
     calls: ReadonlyArray<ReadonlyArray<string>>;
   }
   const change = (to: (state: Fake) => void) => {
@@ -1375,6 +1377,27 @@ describe("reading Aristotle's nights", () => {
               ]);
               expect(read.title).toBe("example: a night's run on Aristotle can't be stopped");
               expect(new Set(s.cancels())).toEqual(new Set(["p-2-0-run"]));
+            }),
+          );
+        }),
+      )
+      .finally(s.close);
+  });
+
+  it("says that it couldn't stop one that goes on though Aristotle took each stop", async () => {
+    const s = await studio();
+    await s.w
+      .run(
+        Effect.gen(function* () {
+          yield* begun(s);
+          yield* s.w.serve(
+            Effect.gen(function* () {
+              s.change((state) => void (state.stopsLate = true));
+              yield* s.night(1, { how: 5, found: PROVED, works: 99, began: 4 });
+              expect(ends(yield* s.w.nights)).toEqual([
+                "stopped: The night is incomplete. Changed code: not checked, as its Aristotle key is missing or was refused. V3 Studio couldn't stop its run on Aristotle, which may still use credits: Aristotle still shows it at work",
+              ]);
+              expect(s.cancels()).toEqual(["p-1-0-run", "p-1-0-run"]);
             }),
           );
         }),

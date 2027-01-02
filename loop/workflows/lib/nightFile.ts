@@ -81,8 +81,6 @@ const EXITS: Readonly<Record<number, string>> = {
   5: "its Aristotle key is missing or was refused",
   7: "GitHub's job lost track of its run on Aristotle",
 };
-/** Those of them after which Aristotle has no run of it. */
-const STARTED_NONE: ReadonlyArray<number> = [2, 5];
 /**
  * What it exits with once its time is up. An older file's job has cancelled its run on Aristotle then;
  * any other leaves it going, and says so.
@@ -162,9 +160,6 @@ const endOf = (part: Part, jobs: ReadonlyArray<Job>, whole: boolean): Ended => {
   if (code === 1) return { state: "finished", passed: false, counted, ...passes };
   if (Number.isNaN(code)) return { state: "short", code: null, ...passes };
   const why = EXITS[code];
-  if (why !== undefined && STARTED_NONE.includes(code) && ended(counts) !== "success") {
-    return unfinished(why);
-  }
   return {
     state: "short",
     code,

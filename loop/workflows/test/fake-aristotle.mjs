@@ -482,8 +482,11 @@ if (command === "cancel") {
     process.stderr.write("Error: the server didn't take it\n");
     process.exit(3);
   }
-  project.ended = "CANCELED";
-  delete project.endsAtLookup;
+  // One that Aristotle takes its time to stop still shows as at work.
+  if (state.stopsLate !== true) {
+    project.ended = "CANCELED";
+    delete project.endsAtLookup;
+  }
   write(state);
   print({ agent_task_id: args.at(-1), status: "CANCELED" });
   process.exit(0);

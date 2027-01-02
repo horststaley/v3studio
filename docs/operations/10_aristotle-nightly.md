@@ -18,14 +18,15 @@ project's dispatcher look at what it found ("Each night", in the [loop's guide](
   Aristotle can state more, or of other code, so nothing else may count on it. Each night says how many it stated.
 - It starts by GitHub's clock or by hand, never from a pull request. By hand with no new commit, it reviews the last
   night's code again. A start by hand can also name a commit to review from, and then the next night doesn't go on from it.
-- **A run may outlast its job.** After `MINUTES` the job ends red and says that the review is still going, which counts as a
-  night that reviewed. Once the job has ended, V3 Studio reports the run when that ends, and stops it 3 hours after it
+- **A run may outlast its job.** After `MINUTES` the job ends red and says that the review is still going, which counts as
+  a night that reviewed. One that still waits for its turn on Aristotle by then the job cancels, and the next night
+  covers its code. Once the job has ended, V3 Studio reports the run when that ends, and stops it 3 hours after it
   began, as a limit on cost (`HOURS_MOST` in `loop/workflows/lib/night.ts`; the first paid night used about 8 credits a
   minute). Without V3 Studio nothing stops a run left going: it uses credits until it ends, or someone cancels it with
   `aristotle cancel "<project's name>"`.
 - **V3 Studio finds a run by its project's name alone,** so also when GitHub's job broke off or its log is gone. If
-  Aristotle doesn't take that name, the job stops the run, the night doesn't count, and the next one covers its code. The
-  job stops a review that has begun only then, or if someone stops the job.
+  Aristotle doesn't take that name, the job stops the run unless it has ended, the night doesn't count, and the next one
+  covers its code. The job stops a review that has begun only then, or if someone stops the job.
 - **Aristotle can pause a run,** as when credits run out. V3 Studio then reports the night as incomplete and is done with
   it. If you resume that run, nothing stops it after 3 hours or reports it, and no night starts a review until it ends.
   While it is paused, nights go on.
@@ -50,6 +51,7 @@ project's dispatcher look at what it found ("Each night", in the [loop's guide](
    allow `main` alone. Do this first: a workflow that names an environment that isn't there makes one any branch may use.
 2. Add the Aristotle key to that environment, as the secret `ARISTOTLE_API_KEY`. It must be of the same Aristotle account
    as the login V3 Studio reads with, or V3 Studio finds no night by its name. Each night is billed to it.
+   Two repositories on one account need different names, whoever owns them, or each waits for the other's nights.
 3. Put the file below at `.github/workflows/aristotle-nightly.yml`, by that name, with this repository's own `FOLDER`,
    `CODE`, `PROPERTIES` and `MINUTES`. Look first at what they pick, which needs no key and starts nothing:
 
