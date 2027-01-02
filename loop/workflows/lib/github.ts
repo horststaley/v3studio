@@ -16,6 +16,7 @@ import {
 } from "./decide.ts";
 import { LOG_READ_BYTES, logEnd, logShare } from "./logs.ts";
 import type { Ci, Gate, JobLog, Landed, Pull } from "./schemas.ts";
+import { readSummary } from "./summary.ts";
 import { gateRefusal } from "./words.ts";
 
 export interface GitHubConfig {
@@ -286,6 +287,7 @@ export const pullsFrom = (config: GitHubConfig, repo: string, branches: Readonly
  * Where CI stands on the PR's head now: its check runs and the latest status of each context.
  * GitHub runs no CI on a PR that conflicts with its base, so pending CI on one is a conflict.
  * GitHub works that out a moment after a push: until it has, CI just reads as pending.
+ * It has the description's summary wherever a review can come next, with `conflicts` also before CI ended.
  */
 export const ciOn = Effect.fn("ciOn")(function* (
   config: GitHubConfig,
@@ -309,14 +311,17 @@ export const ciOn = Effect.fn("ciOn")(function* (
       pull.head,
       json.labels?.map((label) => label.name),
     );
+    const begun =
+      at.ci.state === "passing" || (also.conflicts === true && at.ci.state === "pending");
+    const told = begun ? { ...at, ci: { ...at.ci, summary: readSummary(json.body ?? "") } } : at;
     if (at.ci.state !== "pending" && !(also.conflicts === true && at.ci.state === "passing")) {
-      return at;
+      return told;
     }
     return json.mergeable_state === "dirty"
       ? { ...at, ci: { ...at.ci, state: "conflict" } }
       : json.mergeable_state === "unknown"
-        ? { ...at, ci: { ...at.ci, unsure: true } }
-        : at;
+        ? { ...told, ci: { ...told.ci, unsure: true } }
+        : told;
   });
   const logs =
     read.ci.state === "failing" || (also.logsSoFar === true && read.ci.state === "pending");

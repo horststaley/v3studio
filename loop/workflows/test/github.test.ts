@@ -162,6 +162,26 @@ describe("pullsFrom", () => {
 });
 
 describe("ciOn", () => {
+  it.live("has the description's summary once the checks passed, or that there is none", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      github.state.status(HEAD, {
+        context: "ci/build",
+        state: "success",
+        description: null,
+        creator: { login: "ci[bot]" },
+      });
+      const passing = { head: HEAD, state: "passing", failing: [] };
+      expect(yield* ciOn(github.config, REPO, 7)).toEqual({ ...passing, summary: null });
+      github.state.pulls.get(7)!.body =
+        "<!-- loop summary -->\n### What changes\nIt rains.\n<!-- loop summary/end -->";
+      expect(yield* ciOn(github.config, REPO, 7)).toEqual({
+        ...passing,
+        summary: { changes: "It rains.", unsure: null },
+      });
+    }),
+  );
+
   it.live("reads pending CI on a PR that conflicts with its base as the conflict", () =>
     Effect.gen(function* () {
       const github = yield* gated();
