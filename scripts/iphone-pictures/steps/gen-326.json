@@ -2,12 +2,14 @@
   {
     "name": "ask-login",
     "press": ["control:Needs you", "Order the tulip bulbs"],
-    "shows": "control:Make a strong password"
+    "shows": "control:Make a strong password",
+    "on": ["duo-folded", "pro-upright"]
   },
   {
     "name": "ask-login-made",
     "press": ["control:Needs you", "Order the tulip bulbs", "control:Make a strong password"],
-    "shows": "Made on this device."
+    "shows": "Made on this device.",
+    "on": ["duo-folded", "pro-upright"]
   },
   {
     "name": "ask-login-sign-on",
@@ -29,6 +31,7 @@
   {
     "name": "ask-login-replace",
     "press": ["control:Needs you", "Renew the shop's password"],
-    "shows": "control:Replace its password or key"
+    "shows": "control:Replace its password or key",
+    "on": ["duo-folded", "pro-upright"]
   }
 ]
