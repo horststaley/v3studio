@@ -92,6 +92,10 @@ export function needsYouAbout(
   return [about, title].filter(Boolean);
 }
 
+/** The project an item names. The Studio chat is in none: the one the server keeps it in isn't named. */
+const threadProjectId = (thread: EnvironmentThreadShell | undefined): ProjectId | null =>
+  thread === undefined || thread.workflowRun?.role === "studio" ? null : thread.projectId;
+
 function runSubject(run: WorkflowRun | null): {
   readonly subject: NeedsYouSubject | null;
   readonly projectId: ProjectId | null;
@@ -151,7 +155,7 @@ export function needsYouQuestionItem(
     title: readWorkflowQuestion(question).title,
     run,
     subject,
-    projectId: projectId ?? thread?.projectId ?? null,
+    projectId: projectId ?? threadProjectId(thread),
     projectEnvironmentId:
       projectId === null && thread !== undefined ? threadEnvironmentId : environmentId,
   };
@@ -192,7 +196,7 @@ export function needsYouItems(input: {
         since: (request === "input" ? thread.pendingUserInputAt : null) ?? thread.updatedAt,
         request,
         thread,
-        projectId: thread.projectId,
+        projectId: threadProjectId(thread),
         projectEnvironmentId: thread.environmentId,
       },
     ];
@@ -360,6 +364,16 @@ const asksAboutThread = (item: NeedsYouQuestion, thread: AskedThread): boolean =
   item.run?.subject !== undefined &&
   workflowReferenceThreadId(item.run.subject) === thread.id;
 
+/** The questions of runs about the thread itself, such as the cards the Studio chat put up. */
+export function threadOwnQuestions(
+  items: ReadonlyArray<NeedsYouItem>,
+  thread: AskedThread,
+): ReadonlyArray<NeedsYouQuestion> {
+  return items.filter(
+    (item): item is NeedsYouQuestion => item.kind === "question" && asksAboutThread(item, thread),
+  );
+}
+
 /**
  * The questions a dispatcher thread shows: its project's, and those of runs about the thread
  * itself, such as its proposals after the thread moved to another project.
@@ -382,8 +396,5 @@ export function threadLoginQuestions(
   items: ReadonlyArray<NeedsYouItem>,
   thread: AskedThread,
 ): ReadonlyArray<NeedsYouQuestion> {
-  return items.filter(
-    (item): item is NeedsYouQuestion =>
-      item.kind === "question" && item.question.kind === "login" && asksAboutThread(item, thread),
-  );
+  return threadOwnQuestions(items, thread).filter(({ question }) => question.kind === "login");
 }

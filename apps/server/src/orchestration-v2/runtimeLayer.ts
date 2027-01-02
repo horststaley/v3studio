@@ -65,6 +65,8 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as PushNotifier from "../push/PushNotifier.ts";
+import * as StudioChat from "../studio/StudioChat.ts";
+import * as StudioSettings from "../studio/StudioSettings.ts";
 import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
 import * as PhoneKeys from "../workflows/phoneKeys.ts";
 import * as WorkflowPictures from "../workflows/WorkflowPictures.ts";
@@ -334,6 +336,19 @@ const layerPushNotifierProvided = PushNotifier.layer.pipe(
     ),
   ),
 );
+// The Studio chat's settings go by the same workflows' declarations.
+const layerStudioSettingsProvided = StudioSettings.layer.pipe(
+  Layer.provide(Layer.merge(layerWorkflowsProvided, layerProjectService)),
+);
+const layerStudioChatProvided = StudioChat.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerWorkflowsProvided,
+      layerThreadManagementProvided,
+      layerManagedProjectFoldersProvided,
+    ),
+  ),
+);
 const layerSecretRequestsProvided = SecretRequests.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
@@ -465,6 +480,8 @@ export const layerProduction = Layer.mergeAll(
   layerScheduledTaskProvided,
   layerWorkflowsProvided,
   layerPushNotifierProvided,
+  layerStudioSettingsProvided,
+  layerStudioChatProvided,
   PhoneKeys.layer,
   // Pictures from loop boxes: the upload route, the role tools and run reads share it.
   WorkflowPictures.layer,

@@ -48,7 +48,7 @@ import {
   OrchestrationV2TurnItemStatus,
   type OrchestrationV2ThreadHandoff,
   isProviderNativeSubagentThread,
-  OrchestrationV2WorkflowOrigin,
+  LinkedWorkflowOrigin,
 } from "./orchestrationV2.ts";
 import {
   ProviderOptionSelection,
@@ -740,7 +740,7 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
   /** Set by a linked environment whose workflow run continues a thread it started here; refused otherwise. */
-  workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+  workflowRun: Schema.optional(LinkedWorkflowOrigin),
 });
 export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInput.Type;
 

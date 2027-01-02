@@ -166,7 +166,7 @@ const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string | Msg; hint: str
     hint: msg("Tap to start, tap to stop"),
   },
 };
-const UNLOAD_LABELS: Record<SpeechModelUnloadTimeout, string | Msg> = {
+export const UNLOAD_LABELS: Record<SpeechModelUnloadTimeout, string | Msg> = {
   never: msg({ context: "unload the speech model" })`Never`,
   immediately: msg("Immediately"),
   min_2: msg("After 2 minutes"),

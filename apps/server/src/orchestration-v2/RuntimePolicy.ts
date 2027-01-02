@@ -2,7 +2,7 @@ import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { managedRuntimeModeCeilingMessage } from "@t3tools/contracts/managedPolicy";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { isRuntimeModeAbove, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -13,9 +13,12 @@ import * as Schema from "effect/Schema";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import { runsInBox } from "../studio/studioAgent.ts";
 import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+
+const CLAUDE = ProviderDriverKind.make("claudeAgent");
 
 export class RuntimePolicyResolveError extends Schema.TaggedError<RuntimePolicyResolveError>()(
   "RuntimePolicyResolveError",
@@ -49,11 +52,22 @@ export class RuntimePolicyAboveCeilingError extends Schema.TaggedError<RuntimePo
   }
 }
 
+/** The Studio chat's agent is held to the chat's own actions, which only Claude's program can be, outside a box. */
+export class RuntimePolicyStudioProviderError extends Schema.TaggedError<RuntimePolicyStudioProviderError>()(
+  "RuntimePolicyStudioProviderError",
+  { threadId: ThreadId, providerInstanceId: ProviderInstanceId },
+) {
+  override get message(): string {
+    return "The Studio chat runs only on a Claude model whose account isn't in a box. Pick one for this chat to go on.";
+  }
+}
+
 export const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingError);
 
 export const RuntimePolicyV2Error = Schema.Union([
   RuntimePolicyResolveError,
   RuntimePolicyAboveCeilingError,
+  RuntimePolicyStudioProviderError,
 ]);
 export type RuntimePolicyV2Error = typeof RuntimePolicyV2Error.Type;
 
@@ -149,6 +163,29 @@ export const layerFromProjectStore: Layer.Layer<
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
         yield* refuseAboveCeiling(managedPolicy, input.thread);
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
+        const studio = input.thread.workflowRun?.role === "studio";
+        if (
+          studio &&
+          ((instance !== undefined && instance.driverKind !== CLAUDE) ||
+            runsInBox(
+              yield* serverSettings.getSettings.pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new RuntimePolicyResolveError({
+                      projectId: input.thread.projectId,
+                      providerInstanceId: input.modelSelection.instanceId,
+                      cause,
+                    }),
+                ),
+              ),
+              input.modelSelection.instanceId,
+            ))
+        ) {
+          return yield* new RuntimePolicyStudioProviderError({
+            threadId: input.thread.id,
+            providerInstanceId: input.modelSelection.instanceId,
+          });
+        }
         const supportedRuntimeModes =
           instance === undefined
             ? undefined
@@ -184,7 +221,8 @@ export const layerFromProjectStore: Layer.Layer<
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
         };
-        if (input.includeWorkspace === false)
+        // The Studio chat works in no repository, and is given no GitHub token.
+        if (input.includeWorkspace === false || studio)
           return ProviderAdapter.ProviderAdapterRuntimePolicy.make(policy);
         // The turn can still run in its own cwd, as a single-folder thread does.
         const readWorkspace = workspaceFolders

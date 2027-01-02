@@ -221,3 +221,9 @@ export const projectSetup = (project: string) => `loop/project-setup/${project}/
 
 /** The first ticket a project's setup filed. */
 export const projectFirstTicket = (project: string) => `loop/project-first-ticket/${project}/`;
+
+/**
+ * The Studio chat's thread, which opening the chat goes back to. Under the engine's own prefix,
+ * where only a workflow can write.
+ */
+export const STUDIO_THREAD = "engine/studio/thread";

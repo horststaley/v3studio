@@ -23,28 +23,44 @@ type Dispatched = Extract<OrchestrationV2Command, { readonly type: "message.disp
 const isDispatcherThread = (thread: Pick<OrchestrationV2AppThread, "workflowRun">) =>
   thread.workflowRun?.role === "dispatcher" && thread.workflowRun.workflow === DISPATCHER_WORKFLOW;
 
-/** What the server alone sends, to carry on or report work of the thread. */
-const isServerWork = (message: Partial<Dispatched>) =>
-  message.notification !== undefined ||
-  message.delegatedCompletion !== undefined ||
+/** What the server alone sends to carry on the thread's own work, in words of its own. */
+const carriesOn = (message: Partial<Dispatched>) =>
   message.idleCompaction !== undefined ||
   message.restartContinuationOfRunId !== undefined ||
   message.usageLimitContinuationOfRunId !== undefined ||
   message.steerFollowUpOfRunId !== undefined;
 
+/** What the server alone sends, to carry on or report work of the thread. */
+const isServerWork = (message: Partial<Dispatched>) =>
+  message.notification !== undefined ||
+  message.delegatedCompletion !== undefined ||
+  carriesOn(message);
+
+type Written = Pick<Dispatched, "createdBy"> & Partial<Dispatched>;
+
 /**
- * Whether a message waits for the dispatcher's next wake. Not the owner's from a signed-in app, the
- * loop's own wake (`system`), or the server's own work. A client's message is always `user`, and
- * can't pass for the server's by the fields it sets.
+ * Whether a message is another's: not the owner's from a signed-in app, the loop's own (`system`),
+ * or the server's own work. A client's message is always `user`, and can't pass for the server's by
+ * the fields it sets. A schedule says itself who saved it, so its message is always another's.
  */
+const isFromAnother = (message: Written, isOwnWork = isServerWork) =>
+  message.scheduledTaskId !== undefined ||
+  (message.fromSignedInApp !== true &&
+    message.createdBy !== "system" &&
+    (message.createdBy === "user" || !isOwnWork(message)));
+
+/**
+ * Whether the Studio chat refuses a message. It has no work elsewhere to hear of, so a notice of the
+ * server's, which can quote what others wrote, is another's there too, but for its own program's.
+ */
+export const isNotForStudio = (message: Written) =>
+  isFromAnother(message, (sent) => carriesOn(sent) || sent.creationSource === "provider");
+
+/** Whether a message waits for the dispatcher's next wake. */
 export const waitsForWake = (
   thread: Pick<OrchestrationV2AppThread, "workflowRun">,
-  message: Pick<Dispatched, "createdBy"> & Partial<Dispatched>,
-) =>
-  isDispatcherThread(thread) &&
-  message.fromSignedInApp !== true &&
-  message.createdBy !== "system" &&
-  (message.createdBy === "user" || !isServerWork(message));
+  message: Written,
+) => isDispatcherThread(thread) && isFromAnother(message);
 
 /** A message as the loop reads it, until a wake told it. */
 const Waiting = Schema.Struct({

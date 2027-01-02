@@ -952,6 +952,7 @@ function ThreadRouteContent(
       : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
   const delegatedFromThread = useQuietThreadShell(delegatedFromRef);
+  const isStudioChat = selectedThread?.workflowRun?.role === "studio";
   // A linked environment's delegated task names its parent; other linked work its origin.
   const headerOriginLabel =
     delegatedFrom !== null
@@ -1670,15 +1671,23 @@ function ThreadRouteContent(
             <ThreadRouteHeader
               {...(selectedThreadListed ? { thread: selectedThread } : {})}
               title={selectedThread.title}
-              project={selectedThreadProject}
+              // The chat about settings is in no project.
+              project={isStudioChat ? null : selectedThreadProject}
               statusLabel={threadStatusLabel}
               statusAccent={syncingMessages}
               environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
               originLabel={headerOriginLabel}
               gitControls={threadGitControlProps}
               activityMenu={activityMenu}
-              hasThreadCwd={selectedThreadCwd !== null}
-              cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
+              withoutProject={isStudioChat}
+              hasThreadCwd={!isStudioChat && selectedThreadCwd !== null}
+              cwd={
+                isStudioChat
+                  ? null
+                  : requiresWorktreePath
+                    ? selectedThreadWorktreePath
+                    : selectedThreadCwd
+              }
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}

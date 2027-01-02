@@ -50,6 +50,14 @@ export function resolveProjectIconGlyph(
 
 const SYMBOL_BY_LUCIDE_NAME: Partial<Record<string, AppSymbolName>> = {
   "message-square-dashed": "text.bubble",
+  "message-circle-more": "ellipsis.bubble",
+};
+
+/** The Studio chat's, as Settings shows it: the chat is in no project that has one. */
+export const STUDIO_CHAT_ICON: ProjectIconOverride = {
+  kind: "lucide",
+  name: "message-circle-more",
+  color: "gray",
 };
 
 export function resolveProjectIconSymbol(

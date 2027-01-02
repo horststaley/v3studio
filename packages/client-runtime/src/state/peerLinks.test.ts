@@ -31,6 +31,7 @@ import {
   createPeerLinkEnvironmentAtoms,
   linkThroughRoutes,
   threadCanChangeProject,
+  threadCanStartHandoff,
 } from "./peerLinks.ts";
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
@@ -189,6 +190,22 @@ it("offers no move to another project for a dispatcher's thread", () => {
     true,
   );
   expect(threadCanChangeProject({ ...thread, workflowRun: { ...step, role: "dispatcher" } })).toBe(
+    false,
+  );
+});
+
+it("offers no move to another server for the Studio chat", () => {
+  const step = {
+    environmentId: EnvironmentId.make("environment-1"),
+    runId: "run-1",
+    workflow: "loop-studio",
+    step: "chat",
+  };
+  expect(threadCanStartHandoff({ handoff: null, workflowRun: null })).toBe(true);
+  expect(
+    threadCanStartHandoff({ handoff: null, workflowRun: { ...step, role: "dispatcher" } }),
+  ).toBe(true);
+  expect(threadCanStartHandoff({ handoff: null, workflowRun: { ...step, role: "studio" } })).toBe(
     false,
   );
 });

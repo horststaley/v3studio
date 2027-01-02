@@ -1387,6 +1387,8 @@ export default function ChatView(props: ChatViewProps) {
       ? scopeProjectRef(activeThreadEnvironmentId, activeThreadProjectId)
       : null;
   const activeProject = useProject(activeProjectRef);
+  // The chat about settings has no project, folder or scripts to show.
+  const isStudioChat = activeThread?.workflowRun?.role === "studio";
   const canMoveWorkspace = useAtomValue(canMoveThreadWorkspaceAtom(environmentId));
   const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
   const missingPath = missingWorkspacePath(serverRuntime?.lastError);
@@ -1419,7 +1421,7 @@ export default function ChatView(props: ChatViewProps) {
             canOperateThread &&
             activeThreadShell?.archivedAt === null &&
             activeThreadShell.lineage.relationshipToParent !== "subagent" &&
-            threadCanStartHandoff(activeThreadShell.handoff),
+            threadCanStartHandoff(activeThreadShell),
         }
       : null;
   const activeProjectSettings = resolveProjectSettings(
@@ -1427,7 +1429,8 @@ export default function ChatView(props: ChatViewProps) {
     activeProject?.id ?? null,
     activeProject ?? undefined,
   );
-  const activeProjectScripts = activeProject ? resolveProjectScripts(settings, activeProject) : [];
+  const activeProjectScripts =
+    activeProject && !isStudioChat ? resolveProjectScripts(settings, activeProject) : [];
   const { projectCloneBannerItem, projectCloneSendBlockReason } =
     useProjectCloneBanner(activeProjectRef);
   const activeProjectDefaultModelSelection =
@@ -2078,7 +2081,7 @@ export default function ChatView(props: ChatViewProps) {
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
   const remoteOpenState = useRemoteOpenState(openInEnvironmentId);
   const showOpenInPicker = shouldShowOpenInPicker({
-    activeProjectName: activeProject?.title,
+    activeProjectName: isStudioChat ? undefined : activeProject?.title,
     activeThreadEnvironmentId: openInEnvironmentId,
     primaryEnvironmentId: primaryEnvironment?.environmentId ?? null,
     hostEnvironmentId,
@@ -3006,7 +3009,7 @@ export default function ChatView(props: ChatViewProps) {
     persistThreadSettingsForNextTurn,
   });
   const originLink = (() => {
-    if (origin === null) return null;
+    if (origin === null || isStudioChat) return null;
     if (origin.kind === "workflow") {
       const { environmentId: env, runId: run, workflow, step } = origin.run;
       const title = `${workflow} · ${step}`;
@@ -3407,7 +3410,7 @@ export default function ChatView(props: ChatViewProps) {
       focusComposerStable();
     },
     commands: {
-      ...terminalShortcuts,
+      ...(isStudioChat ? {} : terminalShortcuts),
       ...rightPanelShortcuts,
       ...threadLifecycleShortcuts,
       "rightPanel.close": ({ event }) => {
@@ -4090,7 +4093,7 @@ export default function ChatView(props: ChatViewProps) {
       visible={rightPanelOpen}
       composerDraftTarget={composerDraftTarget}
       keybindings={keybindings}
-      previewScripts={activeProject ? activeProjectScripts : undefined}
+      previewScripts={activeProject && !isStudioChat ? activeProjectScripts : undefined}
       workspace={threadWorkspace}
       filesHead={filesHead}
       getShortcutContext={getShortcutContextStable}
@@ -4139,7 +4142,7 @@ export default function ChatView(props: ChatViewProps) {
     />
   ) : null;
   const panelToggleControlProps = {
-    terminalAvailable: activeProject !== null,
+    terminalAvailable: activeProject !== null && !isStudioChat,
     terminalOpen: terminalUiState.terminalOpen,
     terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),
     threadPanelOpen,
@@ -4251,7 +4254,7 @@ export default function ChatView(props: ChatViewProps) {
                   ? null
                   : (originEnvironmentLabel ?? activeThreadShell.linkOrigin.label)
               }
-              activeProject={activeProject ?? null}
+              activeProject={isStudioChat ? null : (activeProject ?? null)}
               originTitle={originLink?.title ?? null}
               originDescription={originLink?.description ?? null}
               onOpenOrigin={openOriginStable}
@@ -4842,7 +4845,9 @@ export default function ChatView(props: ChatViewProps) {
                   {...(draftId ? { draftId } : {})}
                   composerDraftTarget={composerDraftTarget}
                   activeProjectName={activeProject?.title}
-                  activeProjectScripts={activeProject ? activeProjectScripts : undefined}
+                  activeProjectScripts={
+                    activeProject && !isStudioChat ? activeProjectScripts : undefined
+                  }
                   preferredScriptId={
                     activeProject ? (lastInvokedScriptByProjectId[activeProject.id] ?? null) : null
                   }
@@ -5003,9 +5008,9 @@ export default function ChatView(props: ChatViewProps) {
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
-          terminalAvailable={activeProject !== null && canOperateTerminal}
+          terminalAvailable={activeProject !== null && !isStudioChat && canOperateTerminal}
           diffAvailable={diffAvailable}
-          filesAvailable={activeProject !== null}
+          filesAvailable={activeProject !== null && !isStudioChat}
           pullRequestAvailable={pullRequestSurfaceAvailable}
           pullRequestsAvailable={linkedItemsSurfaceAvailable}
           deviceAvailable={activeThreadRef !== null}

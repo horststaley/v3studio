@@ -9,6 +9,7 @@ import {
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { STUDIO_WORKFLOW } from "@t3tools/contracts/studio";
 import {
   type ServerConfig,
   type ServerFeatureFlags,
@@ -1493,6 +1494,22 @@ export function createServerEnvironmentAtoms<R, E>(
       sources.map(({ environmentId, atom }) => ({ environmentId, result: get(atom) })),
     ).pipe(Atom.withLabel(`environment-data:server:workflows:live-across:${environmentIdsKey}`));
   });
+  const openStudio = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:server:studio:open",
+    tag: WS_METHODS.studioOpen,
+  });
+  // Of the environments asked about, those with a Studio chat this client may open.
+  const studioEnvironmentsAcross = Atom.family((environmentIdsKey: string) =>
+    Atom.make((get) =>
+      get(workflowsLiveAcross(environmentIdsKey)).flatMap(({ environmentId, result }) =>
+        Option.getOrUndefined(AsyncResult.value(result))?.workflows.some(
+          ({ name }) => name === STUDIO_WORKFLOW,
+        ) && get(openStudio.permissionAtom(environmentId))
+          ? [environmentId]
+          : [],
+      ),
+    ).pipe(Atom.withLabel(`environment-data:server:studio:across:${environmentIdsKey}`)),
+  );
   // One change of a run or file at a time per target, so a double click does not act twice.
   const workflowRunConcurrency = {
     mode: "singleFlight" as const,
@@ -1822,6 +1839,11 @@ export function createServerEnvironmentAtoms<R, E>(
     homeWidgetsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:home-widgets:live",
       tag: WS_METHODS.homeWidgetsSubscribe,
+    }),
+    // What the Studio chat changed, for its rows' Undo on every device.
+    studioChanges: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:studio:changes",
+      tag: WS_METHODS.studioChanges,
     }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
@@ -2329,6 +2351,12 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.workflowSettingsUndo,
       scheduler: workflowDefinitionScheduler,
       concurrency: workflowDefinitionConcurrency,
+    }),
+    openStudio,
+    studioEnvironmentsAcross,
+    undoStudioChange: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:studio:undo",
+      tag: WS_METHODS.studioUndo,
     }),
     createGuestShare: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:guest-share:create",

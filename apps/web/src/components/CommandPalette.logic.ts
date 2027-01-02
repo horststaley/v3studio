@@ -46,6 +46,7 @@ import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import type { Project, SidebarThreadSummary, Thread } from "../types";
+import { isStudioChat } from "./studio/studioProject";
 
 export const RECENT_THREAD_LIMIT = 12;
 export const ITEM_ICON_CLASS = "size-4 text-icon-muted";
@@ -494,6 +495,7 @@ export type BuildThreadActionItemsThread = Pick<
       | "handoff"
       | "settledOverride"
       | "pinnedAt"
+      | "workflowRun"
     >
   > & {
     updatedAt: string;
@@ -519,7 +521,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
 
   return visibleThreads.map((thread) => {
     const project = input.projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
-    const projectTitle = project?.title;
+    const projectTitle = isStudioChat(thread) ? undefined : project?.title;
     const searchableProjectTitle = project?.isScratch ? null : projectTitle;
     const descriptionParts: string[] = [];
 

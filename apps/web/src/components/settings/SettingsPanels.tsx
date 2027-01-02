@@ -146,7 +146,7 @@ import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
 import { AutomaticUpdateChecksRow } from "./AutomaticUpdateChecksRow";
 import { ForkNoticeSettingsRow } from "./ForkNoticeSettingsRow";
 
-const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
+export const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
   turn: msg("Wait for the full response"),
   paragraph: msg("Show finished paragraphs"),
 };

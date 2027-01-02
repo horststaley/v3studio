@@ -69,6 +69,7 @@
         "iphone-pictures/check.ts",
         "iphone-pictures/demo-workflow.js",
         "iphone-pictures/demo-setup.js",
+        "iphone-pictures/demo-studio.js",
         "iphone-pictures/demo-claude.mjs",
         "prepare-server-compile-cache.cjs",
         "runtime-connection-check.ts",

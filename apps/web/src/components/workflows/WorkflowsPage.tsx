@@ -5,7 +5,7 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { WorkflowRunSubject } from "@t3tools/contracts/workflow";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { PlusIcon, SlidersHorizontalIcon } from "lucide-react";
+import { BotMessageSquareIcon, PlusIcon, SlidersHorizontalIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
 import { isElectron } from "~/env";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
@@ -42,6 +42,7 @@ import {
   toggleWorkflowPaneTab,
   type WorkflowPaneState,
 } from "./workflowPane.logic";
+import { useStudioChat } from "../studio/useStudioChat";
 import { WorkflowSettingsPage } from "./WorkflowSettingsPage";
 import { WorkflowStartMenu } from "./WorkflowStartMenu";
 
@@ -158,6 +159,7 @@ export function WorkflowsPage() {
       router.history.back();
     } else select({ ...env, ...scopeView, ...run });
   };
+  const studio = useStudioChat();
   const sidebar = useSidebar();
   // Workflows wants the width the threads sidebar takes, in either view; leaving gives it back.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- collapses the app sidebar while Workflows is open and restores it after
@@ -433,6 +435,22 @@ export function WorkflowsPage() {
                 every={editing}
                 onStarted={(runId) => go({ ...env, run: runId })}
               />
+            )}
+            {environmentId === null ||
+            editing ||
+            !studio.environmentIds.includes(environmentId) ? null : (
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label={gt({ context: "name of the chat that changes settings" })`Studio`}
+                disabled={studio.opening !== null}
+                onClick={() => void studio.open(environmentId)}
+              >
+                <BotMessageSquareIcon />
+                <span className="hidden lg:inline">
+                  <T context="name of the chat that changes settings">Studio</T>
+                </span>
+              </Button>
             )}
             {environmentId === null || editing ? null : (
               <Button

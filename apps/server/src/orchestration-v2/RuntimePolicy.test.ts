@@ -1,11 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -70,6 +70,8 @@ function makeThread(input: {
   };
 }
 
+const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+const boxedInstanceId = ProviderInstanceId.make("claude-box");
 const grokInstanceId = ProviderInstanceId.make("grok");
 const antigravityInstanceId = ProviderInstanceId.make("antigravity");
 const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArray<RuntimeMode>>([
@@ -78,6 +80,9 @@ const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArra
 ]);
 const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   ({
+    driverKind: ProviderDriverKind.make(
+      instanceId === boxedInstanceId ? claudeInstanceId : instanceId,
+    ),
     snapshot: {
       getSnapshot: Effect.succeed({
         supportedRuntimeModes: supportedRuntimeModesByInstance.get(instanceId),
@@ -275,6 +280,60 @@ it.effect("leaves a provider instance's own GitHub token in charge of its agents
     ),
   ),
 );
+
+it.effect("gives the Studio chat no folders and no token, and runs it on Claude alone", () => {
+  const given: Array<string> = [];
+  const agentEnvironment = Layer.succeed(
+    AgentSourceControlEnvironment.AgentSourceControlEnvironment,
+    AgentSourceControlEnvironment.AgentSourceControlEnvironment.of({
+      forCheckout: (cwd) =>
+        Effect.sync(() => {
+          given.push(cwd);
+          return { GH_TOKEN: Redacted.make("work-token") };
+        }),
+    }),
+  );
+  return Effect.gen(function* () {
+    const policy = yield* RuntimePolicy.RuntimePolicyV2;
+    const thread: OrchestrationV2AppThread = {
+      ...makeThread({ now: yield* DateTime.now, worktreePath: null }),
+      workflowRun: {
+        environmentId: EnvironmentId.make("environment-runtime-policy"),
+        runId: "run",
+        workflow: "loop-studio",
+        step: "chat",
+        role: "studio",
+      },
+    };
+    const turn = yield* policy.resolve({
+      thread,
+      modelSelection: { instanceId: claudeInstanceId, model: "claude-opus-5-6" },
+    });
+    assert.isUndefined(turn.workspace);
+    assert.isUndefined(turn.environment);
+    assert.deepEqual(given, []);
+    const refused = yield* Effect.flip(policy.resolve({ thread, modelSelection }));
+    assert.include(refused.message, "only on a Claude model");
+    // A model picked on the phone may be an account's whose agents run in a box.
+    const boxed = { instanceId: boxedInstanceId, model: "claude-opus-5-6" };
+    const inBox = yield* Effect.flip(policy.resolve({ thread, modelSelection: boxed }));
+    assert.include(inBox.message, "isn't in a box");
+  }).pipe(
+    Effect.provide(
+      layerWithPolicy(undefined, {
+        agentEnvironment,
+        settings: {
+          providerInstances: {
+            [boxedInstanceId]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              config: { binaryPath: "/usr/local/bin/loop-box-claude" },
+            },
+          },
+        },
+      }),
+    ),
+  );
+});
 
 it.layer(layerTest)("RuntimePolicyV2", (it) => {
   it.effect("runs a mode the provider does not offer in Supervised", () =>

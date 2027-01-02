@@ -1435,7 +1435,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
   const [promptCursorClamper] = useState(createPromptCursorClamper);
   const {
-    trigger: composerTrigger,
+    trigger: typedTrigger,
     setTrigger: setComposerTrigger,
     editTrigger: editComposerTrigger,
     followCaret: followComposerCaret,
@@ -1446,6 +1446,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   } = useComposerTriggerState(() =>
     isLiteralPendingAnswer ? null : detectComposerTrigger(prompt, prompt.length),
   );
+  // The chat about settings takes no files, skills or commands.
+  const isStudioChat = activeThread?.workflowRun?.role === "studio";
+  const composerTrigger = isStudioChat ? null : typedTrigger;
   const [composerHighlightedItemId, setComposerHighlightedItemId] = useState<string | null>(null);
   const composerSuggestionId = useId();
   const composerSuggestionListId = `${composerSuggestionId}-${encodeURIComponent(draftId ?? activeThreadId ?? "new")}-suggestions`;
@@ -1655,6 +1658,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const showComposerTopDrawer = pendingUserInputs.length > 0;
   const showCollapsedMobilePromptRow = isComposerCollapsedMobile;
   const showComposerAttachAction =
+    !isStudioChat &&
     fileStagingLimit !== null &&
     (!activePendingProgress ||
       (supportsQuestionAttachments &&
@@ -5229,6 +5233,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     <span dir="auto" className="block truncate text-start">
                       {offeredPromptSuggestion}
                     </span>
+                  ) : isStudioChat ? (
+                    gt`Ask about your settings`
                   ) : (
                     gt`Ask anything...`
                   )}
@@ -5434,7 +5440,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             ? gt`Choose a project above to start a thread`
                             : showProviderUnavailable
                               ? gt`Enable a provider in Settings to send a message`
-                              : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
+                              : (offeredPromptSuggestion ??
+                                (isStudioChat
+                                  ? gt`Ask about your settings`
+                                  : m(DEFAULT_COMPOSER_PLACEHOLDER)))
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (

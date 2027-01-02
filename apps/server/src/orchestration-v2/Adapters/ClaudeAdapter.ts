@@ -243,12 +243,14 @@ import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryCl
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { STUDIO_COMPACT_WINDOW, studioQueryOptions } from "../../studio/studioAgent.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import {
   claudeLocalSettingsDirectory,
   claudeSignedOutMessage,
+  hasClaudeManagedMcpConfig,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
@@ -312,6 +314,7 @@ import {
   subagentThreadTitle,
 } from "@t3tools/provider-core/server/subagentProjection";
 import {
+  BOXED_CLAUDE,
   CLAUDE_DEFAULT_INSTANCE_ID,
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
@@ -514,9 +517,6 @@ const CLAUDE_ROOT_REFUSAL =
   "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
 // Claude Code's answer to a --resume whose session store is gone, as a result error and on stderr.
 const CLAUDE_CONVERSATION_NOT_FOUND = "No conversation found with session ID:";
-// The program a boxed instance runs Claude Code through (loop/boxes). Claude's home is in the box,
-// where the server cannot read it.
-const BOXED_CLAUDE = "loop-box-claude";
 // A boxed dispatcher's session lasts for months, and every request of every wake reads all of it.
 // Unless the owner chose a window, this keeps that at about the cost of a recap at each wake.
 const BOXED_DISPATCHER_COMPACT_WINDOW = "125000";
@@ -2913,11 +2913,13 @@ function canApplyClaudeSelectionLive(
 
 function claudeLiveSelectionFlagSettings(
   selection: CompiledClaudeModelSelection,
+  /** The Studio chat never gets Ultracode: `studioQueryOptions` leaves it out at the start too. */
+  isStudio: boolean,
 ): ClaudeFlagSettings {
   return {
     ...(selection.effort === undefined ? {} : { effortLevel: selection.effort as EffortLevel }),
     fastMode: selection.settings.fastMode ?? null,
-    ultracode: selection.settings.ultracode ?? null,
+    ultracode: isStudio ? null : (selection.settings.ultracode ?? null),
   };
 }
 
@@ -6662,6 +6664,7 @@ const claudeQueryLeftNoSession = (query: ClaudeLiveQueryContext) =>
 interface ClaudeLiveQueryContext {
   // What the process was opened with; a background compaction runs its copy the same way.
   readonly options: ClaudeAgentSdkQueryOptions;
+  readonly isStudio: boolean;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
   nativeThreadId: string;
@@ -7515,17 +7518,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     thread: Pick<OrchestrationV2AppThread, "workflowRun">,
     launchArgSettings: ClaudeSdkSettings | undefined,
   ): ClaudeSettings =>
-    isBoxedDispatcher(thread) &&
-    adapterOptions.settings.autoCompactWindow === "" &&
-    launchArgSettings?.autoCompactWindow === undefined &&
-    // For whichever model: Claude Code reads these keys more loosely than by the model's id.
-    !Object.values(launchArgSettings?.modelSettings ?? {}).some((model) =>
-      Predicate.hasProperty(model, "autoCompactWindow"),
-    ) &&
-    launchArgSettings?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW === undefined &&
-    adapterOptions.environment.CLAUDE_CODE_AUTO_COMPACT_WINDOW === undefined
-      ? { ...adapterOptions.settings, autoCompactWindow: BOXED_DISPATCHER_COMPACT_WINDOW }
-      : adapterOptions.settings;
+    thread.workflowRun?.role === "studio"
+      ? { ...adapterOptions.settings, autoCompactWindow: STUDIO_COMPACT_WINDOW }
+      : isBoxedDispatcher(thread) &&
+          adapterOptions.settings.autoCompactWindow === "" &&
+          launchArgSettings?.autoCompactWindow === undefined &&
+          // For whichever model: Claude Code reads these keys more loosely than by the model's id.
+          !Object.values(launchArgSettings?.modelSettings ?? {}).some((model) =>
+            Predicate.hasProperty(model, "autoCompactWindow"),
+          ) &&
+          launchArgSettings?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW === undefined &&
+          adapterOptions.environment.CLAUDE_CODE_AUTO_COMPACT_WINDOW === undefined
+        ? { ...adapterOptions.settings, autoCompactWindow: BOXED_DISPATCHER_COMPACT_WINDOW }
+        : adapterOptions.settings;
 
   const resolveAutoCompactWindow = Effect.fn("ClaudeAdapter.resolveAutoCompactWindow")(function* (
     cwd: string | null,
@@ -16978,7 +16983,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : Effect.void
           ).pipe(
             Effect.andThen(
-              live.query.applyFlagSettings(claudeLiveSelectionFlagSettings(selection)),
+              live.query.applyFlagSettings(
+                claudeLiveSelectionFlagSettings(selection, live.isStudio),
+              ),
             ),
             Effect.tapError(() =>
               Effect.sync(() => {
@@ -17348,7 +17355,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : ownSettings,
             mcpOverrides.sdkSettings,
           );
-          const queryOptions = makeClaudeQueryOptions({
+          const ownQueryOptions = makeClaudeQueryOptions({
             modelSelection: turnInput.modelSelection,
             modelCatalog: catalog,
             nativeThreadId,
@@ -17405,6 +17412,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
             claudeInChrome,
           });
+          const isStudio = turnInput.appThread.workflowRun?.role === "studio";
+          const queryOptions = isStudio
+            ? studioQueryOptions(
+                ownQueryOptions,
+                yield* hasClaudeManagedMcpConfig().pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                ),
+              )
+            : ownQueryOptions;
           if (shouldResume) {
             yield* adoptClaudeSessionTaskList({
               environment: adapterOptions.environment,
@@ -17494,6 +17510,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           autoCompactThresholds.delete(nativeThreadId);
           const context: ClaudeLiveQueryContext = {
             options: queryOptions,
+            isStudio,
             runtimePolicy: turnInput.runtimePolicy,
             queryPolicy,
             nativeThreadId,

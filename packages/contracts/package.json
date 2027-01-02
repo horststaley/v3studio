@@ -56,6 +56,7 @@
     "./previewAutomation": "./src/previewAutomation.ts",
     "./previewCapture": "./src/previewCapture.ts",
     "./project": "./src/project.ts",
+    "./studio": "./src/studio.ts",
     "./ticketImport": "./src/ticketImport.ts",
     "./projectClone": "./src/projectClone.ts",
     "./projectTickets": "./src/projectTickets.ts",

@@ -15,6 +15,7 @@ import { adviseOn, askedLast, encodeJson, placeLoop, serverSettings } from "./de
 import { giveChat, startWork } from "./demo-dispatcher.ts";
 import { lengthenChats } from "./demo-long-chats.ts";
 import { addSeedOrder, addThread, askForLogin } from "./demo-secret.ts";
+import { giveStudio, STUDIO_CHAT } from "./demo-studio.ts";
 import { waterTicket } from "./demo-tickets.ts";
 
 export interface Demo {
@@ -117,8 +118,10 @@ export const startDemo = Effect.fn("startDemo")(
       ),
       Effect.scoped,
     );
-    const { garden, workshop, attic, greenhouse } = yield* placeLoop(baseDir, dbPath, (...args) =>
-      run("node", cli(...args)).pipe(Effect.map(({ stdout }) => stdout)),
+    const { environmentId, garden, workshop, attic, greenhouse } = yield* placeLoop(
+      baseDir,
+      dbPath,
+      (...args) => run("node", cli(...args)).pipe(Effect.map(({ stdout }) => stdout)),
     );
     const ask = (kind: string, key: string, ticket?: object) =>
       start("demo-ticket", { kind, project: kind === "naming" ? greenhouse : garden, ticket }, key);
@@ -138,6 +141,8 @@ export const startDemo = Effect.fn("startDemo")(
     for (const kind of ["done", "going", "card"]) {
       yield* start("demo-paid", { kind, project: garden }, `paid-${kind}`);
     }
+    yield* giveStudio(dbPath, environmentId);
+    yield* start("demo-studio-change", { threadId: STUDIO_CHAT }, "studio-card");
     // "Set up a project" as it stands for each: done, under way, unfinished, and asking.
     for (const [kind, name, project] of [
       ["ready", "Workshop", workshop],
@@ -164,6 +169,7 @@ export const startDemo = Effect.fn("startDemo")(
     // The walk asks DEMO-12 again after each answer: below all of these, a Duo's list has no room for it.
     for (const name of [
       "design",
+      "change",
       "naming",
       mergeOf(21),
       mergeOf(24),

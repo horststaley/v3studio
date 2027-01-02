@@ -4,6 +4,7 @@ import {
   dispatcherQuestionsFoldWith,
   dispatcherQuestionsShown,
   dispatcherThreadQuestions,
+  threadOwnQuestions,
   type NeedsYouQuestion,
   threadLoginQuestions,
 } from "@t3tools/client-runtime/state/needs-you";
@@ -132,7 +133,7 @@ function QuestionsFold({ asked }: { readonly asked: ReadonlyArray<NeedsYouQuesti
   if (asked.length === 0) return null;
   const shown = dispatcherQuestionsShown(next, typing);
   return (
-    <section aria-label={gt`Questions this project's runs ask you`} className="mb-2">
+    <section aria-label={gt`Questions that wait for you`} className="mb-2">
       <button
         type="button"
         aria-expanded={shown}
@@ -168,9 +169,9 @@ function QuestionsFold({ asked }: { readonly asked: ReadonlyArray<NeedsYouQuesti
 }
 
 /**
- * In a project's dispatcher thread, the questions its project's runs ask the owner; in any other,
- * whether its agent may use a login. The same cards as Needs you, answered here only by the owner,
- * with any line the dispatcher added.
+ * In a project's dispatcher thread, the questions its project's runs ask the owner; in the Studio
+ * chat, the cards it put up; in any other, whether its agent may use a login. The same cards as
+ * Needs you, answered here only by the owner, with any line the dispatcher added.
  */
 export function DispatcherQuestions({
   thread,
@@ -188,7 +189,9 @@ export function DispatcherQuestions({
   const dispatches = origin?.role === "dispatcher";
   const asked = dispatches
     ? dispatcherThreadQuestions(items, thread)
-    : threadLoginQuestions(items, thread);
+    : origin?.role === "studio"
+      ? threadOwnQuestions(items, thread)
+      : threadLoginQuestions(items, thread);
   return (
     // The messages scroll behind it.
     <div className="rounded-md bg-background">

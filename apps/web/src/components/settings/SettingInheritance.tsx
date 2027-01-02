@@ -64,7 +64,8 @@ const BACKGROUND_ACTIVITY_PROFILE_LABELS: Record<string, string | Msg> = {
   custom: msg({ context: "background activity power profile" })`Advanced`,
 };
 
-function formatValue(
+/** A setting's value in the words the pages use for it. */
+export function formatValue(
   key: keyof ServerSettings,
   value: unknown,
   resolve: MessageResolver = mSource,

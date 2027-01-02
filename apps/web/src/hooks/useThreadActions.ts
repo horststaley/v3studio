@@ -338,6 +338,8 @@ export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
   if (
     !thread?.worktreePath ||
     thread.lineage.sideChat ||
+    // It belongs to no project.
+    thread.workflowRun?.role === "studio" ||
     config?.environment.capabilities.threadProjectFromScratch !== true
   ) {
     return false;

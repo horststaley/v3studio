@@ -544,6 +544,15 @@ import {
   HomeWidgetListResult,
 } from "./homeWidget.ts";
 import {
+  StudioChange,
+  StudioChanges,
+  StudioChangesInput,
+  StudioError,
+  StudioOpenInput,
+  StudioOpenResult,
+  StudioUndoInput,
+} from "./studio.ts";
+import {
   SecretRequestAnswerInput,
   SecretRequestError,
   SecretStorePastedInput,
@@ -766,6 +775,9 @@ export const WS_METHODS = {
   workflowSettingsSave: "workflowSettings.save",
   workflowSettingsUndo: "workflowSettings.undo",
   workflowSettingsChoices: "workflowSettings.choices",
+  studioOpen: "studio.open",
+  studioChanges: "studio.changes",
+  studioUndo: "studio.undo",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   homeWidgetsSubscribe: "homeWidgets.subscribe",
@@ -2845,6 +2857,25 @@ const WsWorkflowSettingsChoicesRpc = Rpc.make(WS_METHODS.workflowSettingsChoices
   error: EnvironmentAuthorizationError,
 });
 
+const WsStudioOpenRpc = Rpc.make(WS_METHODS.studioOpen, {
+  payload: StudioOpenInput,
+  success: StudioOpenResult,
+  error: Schema.Union([StudioError, EnvironmentAuthorizationError]),
+});
+
+const WsStudioChangesRpc = Rpc.make(WS_METHODS.studioChanges, {
+  payload: StudioChangesInput,
+  success: StudioChanges,
+  error: Schema.Union([StudioError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsStudioUndoRpc = Rpc.make(WS_METHODS.studioUndo, {
+  payload: StudioUndoInput,
+  success: StudioChange,
+  error: Schema.Union([StudioError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -3085,6 +3116,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowSettingsUndoRpc,
   WsWorkflowSettingsChoicesRpc,
   WsScheduledTasksSubscribeRpc,
+  WsStudioOpenRpc,
+  WsStudioChangesRpc,
+  WsStudioUndoRpc,
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,
   WsHomeWidgetsApplyEditsRpc,

@@ -37,6 +37,8 @@ export class ThreadWorkspaceError extends Schema.TaggedError<ThreadWorkspaceErro
   }
 }
 
+const STUDIO_STAYS = "The Studio chat belongs to no project, so it stays where it is.";
+
 // Project refusals and the orchestrator's own string rejections are written for users;
 // wrapped lower-level failures are not.
 const isProjectInvalid = Schema.is(ProjectService.ProjectInvalidError);
@@ -129,6 +131,10 @@ const make = Effect.gen(function* () {
       }
     }
 
+    if ([...moveSet.values()].some(({ workflowRun }) => workflowRun?.role === "studio")) {
+      return yield* new ThreadWorkspaceError({ reason: STUDIO_STAYS });
+    }
+
     for (const candidate of moveSet.values()) {
       const records = yield* threads
         .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], UNFINISHED_WORK_RECORD_FILTER)
@@ -217,6 +223,11 @@ const make = Effect.gen(function* () {
       ) {
         return yield* new ThreadWorkspaceError({
           reason: "A dispatcher belongs to its project, so its thread stays there.",
+        });
+      }
+      if (thread.workflowRun?.role === "studio") {
+        return yield* new ThreadWorkspaceError({
+          reason: STUDIO_STAYS,
         });
       }
       const blocker = yield* threads

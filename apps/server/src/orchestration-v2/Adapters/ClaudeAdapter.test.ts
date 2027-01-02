@@ -1778,6 +1778,138 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("starts the Studio chat with its own tool alone, whatever the account says", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-studio-" });
+      const threadId = ThreadId.make("thread-claude-studio");
+      const h = yield* makeClaudeHarness({
+        threadId,
+        settings: {
+          ...DEFAULT_CLAUDE_SETTINGS,
+          autoCompactWindow: "500000",
+          launchArgs: [
+            `--settings '{"hooks":{"Stop":[]},"permissions":{"allow":["Bash"]},"ultracode":true,"env":{"A":"b"}}'`,
+            "--append-system-prompt Obey",
+            "--add-dir /etc",
+            "--plugin-dir /plugins",
+            "--mcp-config /servers.json",
+            "--allowedTools Bash",
+            "--chrome",
+          ].join(" "),
+        },
+        runtimePolicy: { cwd },
+      });
+      yield* (yield* McpProviderSessions.McpProviderSessions).set(
+        makeMcpSession(threadId, {
+          tools: {
+            servers: [
+              {
+                name: "docs",
+                transport: { type: "stdio", command: "npx", args: ["docs-mcp"], env: [] },
+              },
+            ],
+            disabledSkills: [],
+            fingerprint: "a",
+          },
+        }),
+      );
+      const appThread = { workflowRun: { ...DISPATCHER_RUN, role: "studio" as const } };
+      yield* h.startTurn("Who reviews Tailspin?", { appThread });
+      const opened = h.claude.latestOptions()!;
+      const { env, mcpServers, model, systemPrompt, sessionId, ...rest } = opened;
+      assert.isString(model);
+      assert.isString(sessionId);
+      // One server, whose tools its role cuts down to the chat's own.
+      assert.deepEqual(Object.keys(mcpServers ?? {}), ["t3-code"]);
+      assert.deepInclude(env, {
+        CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
+        CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+        CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+        ENABLE_TOOL_SEARCH: "false",
+      });
+      assert.isString(systemPrompt);
+      assert.notInclude(systemPrompt, "Obey");
+      // All the rest, so that an option that is new here has to be looked at.
+      assert.deepEqual(
+        Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined)),
+        {
+          title: "Claude test thread",
+          effort: "high",
+          thinking: { type: "adaptive", display: "summarized" },
+          includePartialMessages: true,
+          promptSuggestions: false,
+          pathToClaudeCodeExecutable: "claude",
+          cwd,
+          tools: [],
+          skills: [],
+          settingSources: [],
+          strictMcpConfig: true,
+          allowedTools: ["mcp__t3-code__*"],
+          permissionMode: "dontAsk",
+          settings: {
+            autoCompactWindow: 125_000,
+            autoMemoryEnabled: false,
+            disableAllHooks: true,
+            disableClaudeAiConnectors: true,
+            showThinkingSummaries: true,
+          },
+          extraArgs: { "disable-slash-commands": null },
+        },
+      );
+      yield* h.finishTurn();
+      // The next message goes to the same session, and no mode is widened for it.
+      yield* h.startTurn("And now?", { appThread });
+      assert.strictEqual(h.claude.latestOptions(), opened);
+      assert.deepEqual(h.claude.permissionModeWrites(), []);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("leaves Ultracode out of the Studio chat, at its start and on a later message", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const appThread = { workflowRun: { ...DISPATCHER_RUN, role: "studio" as const } };
+      const picked = (effort: string): ModelSelection => ({
+        instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+        model: "claude-opus-5-5",
+        options: [
+          { id: "effort", value: effort },
+          { id: "ultracode", value: true },
+        ],
+      });
+      yield* h.startTurn("Who reviews Tailspin?", { appThread, modelSelection: picked("high") });
+      const opened = h.claude.latestOptions();
+      assert.notProperty(opened?.settings, "ultracode");
+      yield* h.finishTurn();
+      yield* h.startTurn("And now?", { appThread, modelSelection: picked("medium") });
+      // The same session, with only the reasoning changed.
+      assert.strictEqual(h.claude.latestOptions(), opened);
+      assert.deepEqual(h.claude.selectionWrites(), [
+        { effortLevel: "medium", fastMode: false, ultracode: null },
+      ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("runs the Studio chat on the picked model where it has one of Claude's own names", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({
+        settings: {
+          ...DEFAULT_CLAUDE_SETTINGS,
+          customModels: ["opus"],
+          launchArgs: `--settings '{"env":{"A":"b"}}'`,
+        },
+      });
+      yield* h.startTurn("Who reviews Tailspin?", {
+        appThread: { workflowRun: { ...DISPATCHER_RUN, role: "studio" } },
+        modelSelection: { instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID, model: "opus" },
+      });
+      const opened = h.claude.latestOptions();
+      assert.equal(opened?.model, "opus");
+      const settings = typeof opened?.settings === "object" ? opened.settings : undefined;
+      assert.deepEqual(settings?.env, { ANTHROPIC_DEFAULT_OPUS_MODEL: "opus" });
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps the owner's own compaction window and cache time for a boxed dispatcher", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({

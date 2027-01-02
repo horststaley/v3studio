@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { STUDIO_CHANGE_WORKFLOW, STUDIO_WORKFLOW } from "@t3tools/contracts/studio";
 import type { WorkflowHook, WorkflowRun } from "@t3tools/contracts/workflow";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -165,6 +166,36 @@ it.effect("under an administrator's ceiling, a caller at the ceiling starts runs
       ),
     ).toMatchObject({ code: "capability_denied" });
     expect(started).toEqual(["release"]);
+  }),
+);
+
+it.effect("nobody starts the Studio chat's workflows from outside, whatever their mode", () =>
+  Effect.gen(function* () {
+    const started: Array<string> = [];
+    const workflows = {
+      start: (name: string) =>
+        Effect.sync(() => (started.push(name), { runId: "run-1", created: true })),
+      get: () => Effect.succeed(emptyRun),
+    };
+    for (const workflow of [STUDIO_WORKFLOW, STUDIO_CHANGE_WORKFLOW]) {
+      const refusal = {
+        message: `Only the Studio chat starts ${workflow}. Open it from the top of Settings.`,
+      };
+      expect(
+        yield* call({
+          action: "start",
+          workflow,
+          idempotencyKey: "mine",
+          input: { chat: "thread:builder" },
+        }).pipe(Effect.provide(handlersWith(workflows, { client: fullAccess }))),
+      ).toMatchObject({ code: "invalid_request", ...refusal });
+      const byHand = Workflows.startByHand(
+        Workflows.Workflows.of({ ...Workflows.disabled, ...workflows }),
+        { workflow, idempotencyKey: "mine" },
+      );
+      expect(yield* Effect.flip(byHand)).toMatchObject(refusal);
+    }
+    expect(started).toEqual([]);
   }),
 );
 

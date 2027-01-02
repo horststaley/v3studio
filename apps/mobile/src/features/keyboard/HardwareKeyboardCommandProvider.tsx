@@ -26,6 +26,7 @@ import { useQuietThreadShell } from "../../state/entities";
 import type { GitActionProgress } from "../../state/use-vcs-action-state";
 import { GitActionProgressOverlay } from "../threads/GitActionProgressOverlay";
 import { CommandPalette } from "./CommandPalette";
+import { threadTakesCommand } from "./commandPaletteItems";
 import {
   dispatchHardwareKeyboardCommand,
   getRegisteredHardwareKeyboardCommands,
@@ -129,8 +130,8 @@ export function HardwareKeyboardCommandProvider({
       commands.add("review");
       if (pathname.split("/")[4] !== "terminal") commands.add("copyThreadReference");
     }
-    return [...commands];
-  }, [activeThreadRef, pathname, registeredCommands, navigation]);
+    return [...commands].filter((command) => threadTakesCommand(activeThread, command));
+  }, [activeThread, activeThreadRef, pathname, registeredCommands, navigation]);
 
   const onCommand = useCallback(
     (command: HardwareKeyboardCommand) => {

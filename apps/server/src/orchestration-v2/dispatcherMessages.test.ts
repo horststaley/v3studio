@@ -33,6 +33,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { ownerTurnOf } from "../workflows/http.ts";
 import { KeyValues, layerKeyValues } from "../workflows/stepServices.ts";
 import * as WorkflowSettings from "../workflows/WorkflowSettings.ts";
+import { isNotForStudio } from "./dispatcherMessages.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
@@ -231,6 +232,24 @@ describe("a message in a dispatcher's chat", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("keeps a schedule's message for the next wake, whoever it says saved it", () =>
+    Effect.gen(function* () {
+      yield* turnOn;
+      const threadId = ThreadId.make("thread-system-schedule");
+      yield* createThread(threadId, "dispatcher");
+      yield* write("nightly", {
+        threadId,
+        createdBy: "system",
+        creationSource: "server",
+        scheduledTaskId: "task-1" as never,
+      });
+      expect(yield* chat(threadId)).toMatchObject({
+        messages: [{ id: "nightly", turn: false }],
+        runs: [],
+      });
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("starts a turn as ever when the owner's app or the loop sends it", () =>
     Effect.gen(function* () {
       yield* turnOn;
@@ -291,6 +310,35 @@ describe("a message in a dispatcher's chat", () => {
       expect((yield* chat()).runs).toHaveLength(1);
     }).pipe(Effect.provide(layer)),
   );
+
+  it("lets into the Studio chat its owner, its workflow, and what goes on with its own work", () => {
+    const runId = RunId.make("run-studio");
+    const server = { createdBy: "agent", creationSource: "server" } as const;
+    const notification = {
+      source: { kind: "system" },
+      outcome: "updated",
+      summary: "Done",
+    } as const;
+    for (const message of [
+      { createdBy: "user", fromSignedInApp: true },
+      { createdBy: "system", creationSource: "server" },
+      { ...server, idleCompaction: "onReturn" },
+      { ...server, restartContinuationOfRunId: runId, notification },
+      { ...server, usageLimitContinuationOfRunId: runId },
+      { ...server, steerFollowUpOfRunId: runId },
+      { createdBy: "agent", creationSource: "provider", notification },
+    ] as const) {
+      expect(isNotForStudio(message)).toBe(false);
+    }
+    for (const message of [
+      { ...server, notification },
+      { ...server, delegatedCompletion: { parentRunId: runId, generation: 1, taskIds: [] } },
+      { createdBy: "user", creationSource: "provider", notification },
+      { createdBy: "user", steerFollowUpOfRunId: runId },
+    ] as const) {
+      expect(isNotForStudio(message)).toBe(true);
+    }
+  });
 
   it.effect("is no part of the history a new session of the dispatcher is given", () =>
     Effect.gen(function* () {

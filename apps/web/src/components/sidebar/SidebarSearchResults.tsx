@@ -8,6 +8,7 @@ import { createStore, useStore } from "zustand";
 
 import { cn } from "~/lib/utils";
 import { textDirection } from "../../textDirection";
+import { threadRowProject } from "../studio/studioProject";
 import { SidebarMenuButton } from "../ui/sidebar";
 import { SidebarSearchResultRow } from "./SidebarThreadRow";
 
@@ -137,6 +138,11 @@ export function SidebarThreadSearchResults({
       {props.results.map((thread, index) => {
         const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
         const projectKey = `${thread.environmentId}:${thread.projectId}`;
+        const shown = threadRowProject(
+          thread,
+          props.projectByKey.get(projectKey) ?? null,
+          props.projectDisplayNameByKey.get(projectKey) ?? null,
+        );
         const isHighlighted = activeIndex === index;
         const searchMatch =
           props.matchByKey.get(
@@ -151,9 +157,9 @@ export function SidebarThreadSearchResults({
             key={threadKey}
             isSettled={props.settledThreadKeys.has(threadKey)}
             thread={thread}
-            project={props.projectByKey.get(projectKey) ?? null}
+            project={shown.project}
             projectIconFallbacks={props.projectIconFallbacksByKey.get(projectKey)}
-            projectDisplayName={props.projectDisplayNameByKey.get(projectKey) ?? null}
+            projectDisplayName={shown.name}
             environmentLabel={props.environmentLabelById.get(thread.environmentId) ?? null}
             environmentMachine={props.environmentMachineById.get(thread.environmentId) ?? "server"}
             providerEntryByInstanceId={

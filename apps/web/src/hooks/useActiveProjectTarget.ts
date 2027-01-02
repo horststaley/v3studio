@@ -2,6 +2,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
+import { isStudioChat } from "~/components/studio/studioProject";
 import { useProjects } from "~/state/entities";
 
 import { useHandleNewThread } from "./useHandleNewThread";
@@ -26,7 +27,8 @@ export function useActiveProjectTarget(): ActiveProjectTarget | null {
     : null;
   const cwd = thread?.worktreePath ?? project?.workspaceRoot;
 
-  if (!thread || !threadId || !project || !cwd) return null;
+  // The Studio chat is in no project, so there are no files to search for it.
+  if (!thread || !threadId || !project || !cwd || isStudioChat(activeThread)) return null;
 
   return {
     environmentId: project.environmentId,

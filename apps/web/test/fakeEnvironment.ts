@@ -49,6 +49,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import type * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -258,6 +259,8 @@ export interface FakeThread {
   /** Makes this a thread a linked environment's agent started, delegated from that thread. */
   readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"];
   readonly delegatedFrom?: OrchestrationV2ThreadShell["delegatedFrom"];
+  /** Makes this a thread a workflow's step started, such as the Studio chat. */
+  readonly workflowRun?: OrchestrationV2ThreadShell["workflowRun"];
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
@@ -310,6 +313,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     ...(thread.pullRequests === undefined ? {} : { pullRequests: thread.pullRequests }),
     ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
     ...(thread.delegatedFrom === undefined ? {} : { delegatedFrom: thread.delegatedFrom }),
+    ...(thread.workflowRun === undefined ? {} : { workflowRun: thread.workflowRun }),
     lineage: {
       rootThreadId: parentOf(thread) ?? thread.id,
       parentThreadId: parentOf(thread) ?? null,
@@ -367,6 +371,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       forkedFrom: null,
       ...(shell.linkOrigin === undefined ? {} : { linkOrigin: shell.linkOrigin }),
       ...(shell.delegatedFrom === undefined ? {} : { delegatedFrom: shell.delegatedFrom }),
+      ...(shell.workflowRun === undefined ? {} : { workflowRun: shell.workflowRun }),
       createdBy: shell.createdBy,
       creationSource: shell.creationSource,
       createdAt: AT,
@@ -724,5 +729,17 @@ export function answerRpc(method: string, handler: RpcHandler): Disposable {
       if (previous) handlers[method] = previous;
       else delete handlers[method];
     },
+  };
+}
+
+/**
+ * Answers a subscription with `first` and then with each value given to `set`. The app keeps some
+ * subscriptions from one test to the next, so make one for the whole file.
+ */
+export function liveAnswer<A>(first: A) {
+  const held = Effect.runSync(SubscriptionRef.make(first));
+  return {
+    answer: () => SubscriptionRef.changes(held),
+    set: (value: A) => Effect.runSync(SubscriptionRef.set(held, value)),
   };
 }

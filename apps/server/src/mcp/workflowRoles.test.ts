@@ -32,6 +32,7 @@ import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import { PreviewToolkit } from "./toolkits/preview/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
+import { StudioToolkit } from "./toolkits/studio/tools.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import { WorkflowToolkit } from "./toolkits/workflow/tools.ts";
@@ -45,6 +46,7 @@ import {
   readOnlyStep,
   ROLE_TOOLS,
   roleAllows,
+  STUDIO_TOOLS,
   roleReaches,
   sameStep,
   unreadStep,
@@ -64,6 +66,7 @@ const declared: Record<string, Tool.Any> = {
   ...PreviewToolkit.tools,
   ...ProjectToolkit.tools,
   ...PullRequestsToolkit.tools,
+  ...StudioToolkit.tools,
   ...ThemeToolkit.tools,
   ...ThreadToolkit.tools,
   ...WorkflowToolkit.tools,
@@ -122,6 +125,19 @@ it("gives a project's dispatcher reads of its project, its runs and its own tool
   for (const role of ["builder", "reviewer", "dispatch"] as const) {
     expect(roleAllows(role, "t3_dispatch"), role).toBe(false);
     expect(roleAllows(role, "t3_workflow"), role).toBe(false);
+  }
+});
+
+it("gives the Studio chat its one tool, and no one else that tool", () => {
+  expect([...STUDIO_TOOLS]).toEqual(["t3_studio"]);
+  expect(Object.keys(StudioToolkit.tools)).toEqual(["t3_studio"]);
+  for (const name of [...Object.keys(declared), "t3_a_tool_added_later"]) {
+    expect(roleAllows("studio", name), name).toBe(name === "t3_studio");
+  }
+  for (const role of ["builder", "reviewer", "dispatch", "dispatcher"] as const) {
+    expect(roleAllows(role, "t3_studio"), role).toBe(false);
+    // It changes settings, so no step's agent writes to it.
+    expect(roleReaches(role, "studio"), role).toBe(false);
   }
 });
 

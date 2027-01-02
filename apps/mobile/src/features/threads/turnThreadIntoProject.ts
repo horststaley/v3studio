@@ -19,6 +19,8 @@ import { readEnvironmentScope } from "../../state/session";
 /** A No project thread that already has its own folder, on a server that can promote it. */
 export function canTurnThreadIntoProject(thread: EnvironmentThreadShell): boolean {
   if (thread.worktreePath === null || thread.lineage.sideChat) return false;
+  // It belongs to no project.
+  if (thread.workflowRun?.role === "studio") return false;
   const config = appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId);
   if (config?.environment.capabilities.threadProjectFromScratch !== true) return false;
   const project = appAtomRegistry.get(

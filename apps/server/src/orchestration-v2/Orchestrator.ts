@@ -73,6 +73,7 @@ import {
   liveQuestionRequestIds,
   canStopNativeSubagent,
   isIntermediateCheckpointBaseline,
+  isStandingRole,
   repositoryRewindCheckpoint,
   parseGoalCommand,
   orchestrationV2RunWorkStartedAt,
@@ -379,6 +380,18 @@ export class OrchestratorCommandRejectedError extends Schema.TaggedError<Orchest
     return `Orchestration command ${this.commandType} (${this.commandId}) was rejected before commit.`;
   }
 }
+
+/** Why the Studio chat refuses what doesn't come from its owner's app. */
+export const studioIsTheOwners = (command: {
+  readonly commandId: CommandId;
+  readonly type: string;
+}) =>
+  new OrchestratorCommandRejectedError({
+    commandId: command.commandId,
+    commandType: command.type,
+    cause:
+      "The Studio chat changes settings, so only an app you signed in to that may change them can write in it.",
+  });
 
 export class OrchestratorProjectionError extends Schema.TaggedError<OrchestratorProjectionError>()(
   "OrchestratorProjectionError",
@@ -3214,7 +3227,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * Only the newest completed run is checked, so every run that can end with nothing to show (a
-   * scheduled run, an idle compaction or a dispatcher's run) notes the last result as it starts.
+   * scheduled run, an idle compaction or a standing thread's run) notes the last result as it starts.
    * Behind an active run the queued start notes it instead, once that run has ended.
    */
   const threadWithLastResult = Effect.fn("Orchestrator.threadWithLastResult")(function* (
@@ -3226,11 +3239,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     message: Pick<OrchestrationV2ConversationMessage, "scheduledTaskId" | "idleCompaction">,
   ) {
     const previous = runs.findLast((run) => run.status === "completed");
-    const dispatches = thread.workflowRun?.role === "dispatcher";
+    const standing = isStandingRole(thread.workflowRun?.role);
     if (
       (message.scheduledTaskId === undefined &&
         message.idleCompaction === undefined &&
-        !dispatches) ||
+        !standing) ||
       previous === undefined ||
       previous.completedAt === null ||
       runs.some(isActiveRun)
@@ -3245,10 +3258,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         thread.unsettledAt != null &&
         DateTime.isLessThanOrEqualTo(previous.completedAt, thread.unsettledAt));
     if (putAway) return thread;
-    // Only a check, an idle compaction or a dispatcher's run can end quiet: no other needs a read.
+    // Only a check, an idle compaction or a standing thread's run can end quiet: no other needs a read.
     const prompt = messages.find((candidate) => candidate.id === previous.userMessageId);
     if (
-      !dispatches &&
+      !standing &&
       prompt !== undefined &&
       prompt.scheduledTaskId === undefined &&
       idleCompactionOf(prompt) === undefined
@@ -5354,8 +5367,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         parentThreadId: null,
         relationshipToParent: null,
         rootThreadId: command.threadId,
-        // A project's dispatcher is the owner's to find and talk to, so it is listed.
-        ...(command.workflowRun === undefined || command.workflowRun.role === "dispatcher"
+        // A project's dispatcher and the Studio chat are the owner's to find, so they are listed.
+        ...(command.workflowRun === undefined || isStandingRole(command.workflowRun.role)
           ? {}
           : { workflowStep: true }),
       },
@@ -5892,6 +5905,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       if (sameThreadGroup(command.group, thread.group)) return;
     }
+    if (thread.workflowRun?.role === "studio") {
+      // A watched pull request would bring what others write on it to the chat's agent.
+      const refused =
+        command.type === "thread.pull-request.watch" && command.watching
+          ? "The Studio chat only takes its owner's messages, so it can't watch a pull request."
+          : // Its launch writes that it has neither a folder nor a branch, which changes nothing.
+            command.type === "thread.metadata.update" &&
+              (command.continuation !== undefined ||
+                (command.worktreePath !== undefined &&
+                  command.worktreePath !== thread.worktreePath) ||
+                (command.branch !== undefined && command.branch !== thread.branch))
+            ? "The Studio chat belongs to no project, so it stays where it is."
+            : undefined;
+      if (refused !== undefined) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: refused,
+        });
+      }
+    }
     if (
       command.type === "thread.metadata.update" &&
       command.expectedWorktreePath !== undefined &&
@@ -6195,6 +6229,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Its tools act for the project its thread is in, while its own project goes on waking it.
       if (thread.workflowRun?.role === "dispatcher" && command.projectId !== thread.projectId) {
         return yield* reject("A dispatcher belongs to its project, so its thread stays there.");
+      }
+      if (thread.workflowRun?.role === "studio") {
+        return yield* reject("The Studio chat belongs to no project, so it stays where it is.");
       }
       if (thread.archivedAt !== null || thread.lineage.relationshipToParent === "subagent") {
         return yield* reject(
@@ -8000,6 +8037,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.sourceThreadId} is not a fork of ${command.targetThreadId}.`,
       });
     }
+    yield* refuseOthersToStudio(command, targetProjection.thread, true);
     if (sourceProjection.thread.deletedAt !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -9160,6 +9198,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  /** The Studio chat reads nothing from the disk, so no file reaches its agent, whoever sends it. */
+  const refuseStudioFiles = (
+    command: OrchestrationV2Command | QueuedRunEditCommand,
+    thread: Pick<OrchestrationV2AppThread, "workflowRun">,
+    attachments: ReadonlyArray<ChatAttachment>,
+  ) =>
+    thread.workflowRun?.role === "studio" && attachments.length > 0
+      ? Effect.fail(
+          new OrchestratorCommandRejectedError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "The Studio chat takes no files or pictures. Write what you need instead.",
+          }),
+        )
+      : Effect.void;
+
+  /** The Studio chat changes settings on its owner's word, so no one else's reaches its agent. */
+  const refuseOthersToStudio = (
+    command: OrchestrationV2ServerCommand,
+    thread: Pick<OrchestrationV2AppThread, "workflowRun">,
+    fromAnother: boolean,
+  ) =>
+    thread.workflowRun?.role === "studio" && fromAnother
+      ? Effect.fail(studioIsTheOwners(command))
+      : Effect.void;
+
   /**
    * Puts a message in a dispatcher's chat with no turn, which its box would refuse to start for, and
    * returns what commits with it: its place, and the write that has the loop's next wake tell it.
@@ -9307,6 +9371,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    yield* refuseStudioFiles(command, projection.thread, command.attachments);
     // An answer declined as a steer comes back as a follow-up of its stored message.
     const askedOn =
       options?.askingProviderThreadId ??
@@ -12416,6 +12481,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (cause) => new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
           ),
         );
+      yield* refuseOthersToStudio(command, parentProjection.thread, true);
       const parentRun = parentProjection.runs.find(
         (candidate) => candidate.id === command.parentRunId,
       );
@@ -15677,6 +15743,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       messageRoles: ["user"],
       firstUserMessageItemForMessageId: queuedRun.userMessageId,
     });
+    yield* refuseOthersToStudio(command, projection.thread, command.fromSignedInApp !== true);
+    yield* refuseStudioFiles(command, projection.thread, command.attachments ?? []);
     const queuedMessage = projection.messages.find(
       (candidate) => candidate.id === queuedRun.userMessageId,
     );
@@ -20451,6 +20519,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 text: guestSend.text,
                 context: { version: 1 as const, records: [], guest: guestSend.guest },
               };
+        yield* refuseOthersToStudio(command, thread, DispatcherMessages.isNotForStudio(dispatched));
         if (DispatcherMessages.waitsForWake(thread, dispatched)) {
           waiting = yield* keepForDispatcher(dispatched, thread, events);
           break;
@@ -21512,6 +21581,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (senderThreadId === undefined || senderThreadId === threadId) continue;
       const sender = yield* projectionStore.getThreadShell(senderThreadId);
       if (sender === null || sender.archivedAt !== null) continue;
+      // It steers no thread, and would refuse the notice.
+      if (sender.workflowRun?.role === "studio") continue;
       const key = `${threadId}:${message.id}`;
       yield* dispatchWithReceipt({
         type: "message.dispatch",

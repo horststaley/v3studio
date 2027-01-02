@@ -16,6 +16,7 @@ import {
   needsYouThreadKey,
   needsYouUnlisted,
   threadLoginQuestions,
+  threadOwnQuestions,
 } from "./needsYou.ts";
 
 const studio = EnvironmentId.make("env-studio");
@@ -159,6 +160,37 @@ describe("needsYouItems", () => {
       threads: [shell("builder", { environmentId: laptop, projectId: quill })],
     });
     expect(item).toMatchObject({ projectId: quill, projectEnvironmentId: laptop, subject: null });
+  });
+
+  it("names no project for what the Studio chat asks, which is in none", () => {
+    const chat = shell("studio", {
+      hasPendingUserInput: true,
+      workflowRun: { runId: "run-5", workflow: "studio", step: "turn:1", role: "studio" },
+    } as Partial<EnvironmentThreadShell>);
+    const items = needsYouItems({
+      workflows: [
+        {
+          environmentId: studio,
+          snapshot: {
+            workflows: [],
+            runs: [run("run-5")],
+            questions: [
+              question("run-5", {
+                thread: { environmentId: studio, threadId: chat.id },
+              } as Partial<WorkflowQuestion>),
+            ],
+          },
+        },
+      ],
+      threads: [chat],
+    });
+    expect(items.map(({ kind, projectId }) => ({ kind, projectId }))).toEqual(
+      expect.arrayContaining([
+        { kind: "question", projectId: null },
+        { kind: "thread", projectId: null },
+      ]),
+    );
+    expect(items).toHaveLength(2);
   });
 
   it("names a proposal's project as it was made, with no chip, even after its thread moved", () => {
@@ -412,6 +444,14 @@ describe("dispatcherThreadQuestions", () => {
     // Another dispatcher thread of the first project shows its questions; no thread's request.
     expect(shown("other", lumen)).toEqual(["run-1", "run-p"]);
     expect(shown("dispatcher", lumen, laptop)).toEqual([]);
+  });
+
+  it("leaves the project's questions out of a thread that shows only its own", () => {
+    const own = (id: string, environmentId = studio) =>
+      threadOwnQuestions(items, { id, environmentId }).map((item) => item.question.runId);
+    expect(own("dispatcher")).toEqual(["run-p"]);
+    expect(own("other")).toEqual([]);
+    expect(own("dispatcher", laptop)).toEqual([]);
   });
 });
 

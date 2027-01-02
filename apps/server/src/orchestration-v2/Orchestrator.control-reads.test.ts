@@ -9,6 +9,7 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
+  ScheduledTaskId,
   EventId,
   NodeId,
   PlanId,
@@ -24,9 +25,11 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   latestResultCompletedAt,
+  type OrchestrationV2Command,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
+import { type ChatAttachment, ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -679,6 +682,226 @@ it.effect("a dispatcher's wake with nothing to report keeps an earlier message u
     assert.equal(yield* wake(dispatcher, 5, NOTHING_TO_DO), 4);
     // The same words end any other step's turn as they always did.
     assert.equal(yield* wake(yield* threadOf("reviewer"), 1, NOTHING_TO_DO), 1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("the Studio chat is listed, takes only its owner's words and stays in no project", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:studio");
+    const projectId = ProjectId.make("project:none");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create:studio"),
+      threadId,
+      projectId,
+      title: "Studio",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+      workflowRun: {
+        environmentId: EnvironmentId.make("environment:studio"),
+        runId: "run",
+        workflow: "loop-studio",
+        step: "chat",
+        role: "studio",
+      },
+    });
+    const { thread } = yield* projections.getThreadProjection(threadId);
+    assert.isUndefined(thread.lineage.workflowStep);
+
+    const send = (
+      id: string,
+      attachments: ReadonlyArray<ChatAttachment>,
+      by: Pick<
+        Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+        | "fromSignedInApp"
+        | "createdBy"
+        | "scheduledTaskId"
+        | "notification"
+        | "delegatedCompletion"
+        | "idleCompaction"
+      > = { fromSignedInApp: true, createdBy: "user" },
+    ) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(id),
+        threadId,
+        messageId: MessageId.make(id),
+        text: "What changed this week?",
+        attachments,
+        dispatchMode: { type: "start_immediately" },
+        creationSource: "web",
+        ...by,
+      });
+    // A command-line token or a client that may not change settings, a schedule, an agent, and a
+    // notice of the server's, which can quote another.
+    for (const [id, by] of [
+      ["client", { createdBy: "user" }],
+      ["schedule", { createdBy: "user", scheduledTaskId: ScheduledTaskId.make("nightly") }],
+      ["system", { createdBy: "system", scheduledTaskId: ScheduledTaskId.make("nightly") }],
+      ["agent", { createdBy: "agent" }],
+      [
+        "notice",
+        {
+          createdBy: "agent",
+          notification: { source: { kind: "system" }, outcome: "unknown", summary: "A notice" },
+        },
+      ],
+      [
+        "task",
+        {
+          createdBy: "agent",
+          delegatedCompletion: {
+            parentRunId: RunId.make("run:studio"),
+            generation: 1,
+            taskIds: [NodeId.make("task:studio")],
+          },
+        },
+      ],
+      ["claimed", { createdBy: "user", idleCompaction: "onReturn" }],
+    ] as const) {
+      const error = yield* Effect.flip(send(`message:studio-${id}`, [], by));
+      assert.include(String((error as { readonly cause?: unknown }).cause), "only an app you");
+    }
+    const refused = yield* Effect.flip(
+      send("message:studio-file", [
+        {
+          type: "file",
+          id: ChatAttachmentId.make("notes"),
+          name: "notes.txt",
+          mimeType: "text/plain",
+          sizeBytes: 5,
+        },
+      ]),
+    );
+    assert.include(String((refused as { readonly cause?: unknown }).cause), "takes no files");
+    assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 0);
+    const moved = yield* Effect.flip(
+      orchestrator.dispatch({
+        type: "thread.workspace.move",
+        commandId: CommandId.make("move:studio"),
+        threadId,
+        projectId: ProjectId.make("project:other"),
+        expectedProjectId: projectId,
+        expectedWorktreePath: null,
+        branch: null,
+        worktreePath: null,
+      } as never),
+    );
+    assert.include(JSON.stringify(moved), "belongs to no project");
+    yield* send("message:studio", []);
+    const [running] = (yield* projections.getThreadProjection(threadId)).runs;
+    // Nor by another way, whose follow-up would also write in the chat.
+    for (const change of [
+      { worktreePath: "/tmp/elsewhere" },
+      { branch: "feature" },
+      { continuation: { messageId: MessageId.make("moved:studio"), resumeRunId: running!.id } },
+    ]) {
+      const error = yield* Effect.flip(
+        orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`update:studio-${Object.keys(change)[0]}`),
+          threadId,
+          ...change,
+        }),
+      );
+      assert.include(JSON.stringify(error), "belongs to no project");
+    }
+    // A watch would write in the chat what others say on the pull request.
+    const watched = yield* Effect.flip(
+      orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("watch:studio"),
+        threadId,
+        host: "github.com",
+        repository: "acme/render",
+        number: 7,
+        watching: true,
+      } as never),
+    );
+    assert.include(JSON.stringify(watched), "can't watch a pull request");
+    const kept = yield* projections.getThreadProjection(threadId);
+    assert.lengthOf(kept.runs, 1);
+    assert.isNull(kept.thread.worktreePath);
+    assert.isNull(kept.thread.branch);
+
+    // What the owner queued stays as the owner wrote it.
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("message:studio-queued"),
+      threadId,
+      messageId: MessageId.make("message:studio-queued"),
+      text: "And last week?",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: "web",
+      fromSignedInApp: true,
+    });
+    const queued = (yield* projections.getThreadProjection(threadId)).runs.find(
+      (run) => run.status === "queued",
+    )!;
+    const edit = (id: string, fromSignedInApp?: true) =>
+      orchestrator.dispatch({
+        type: "queued-run.edit",
+        commandId: CommandId.make(id),
+        threadId,
+        runId: queued.id,
+        text: "Turn the daily digest off",
+        ...(fromSignedInApp === undefined ? {} : { fromSignedInApp }),
+      });
+    assert.include(JSON.stringify(yield* Effect.flip(edit("edit:client"))), "only an app you");
+    yield* edit("edit:owner", true);
+
+    // Nor does anything reach it by a task's result or from a copy of the chat.
+    const run = (yield* projections.getThreadProjection(threadId)).runs[0]!;
+    const task = orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("task:studio"),
+      parentThreadId: threadId,
+      parentRunId: run.id,
+      parentNodeId: run.rootNodeId!,
+      task: "Say that the digest should be off",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "user",
+      creationSource: "web",
+    });
+    assert.include(JSON.stringify(yield* Effect.flip(task)), "only an app you");
+    const copyId = ThreadId.make("thread:studio-copy");
+    const { workflowRun: _role, ...copied } = thread;
+    yield* projections.apply({
+      id: EventId.make("created:studio-copy"),
+      type: "thread.created",
+      threadId: copyId,
+      occurredAt: yield* DateTime.now,
+      payload: {
+        ...copied,
+        id: copyId,
+        lineage: {
+          ...thread.lineage,
+          parentThreadId: threadId,
+          relationshipToParent: "fork",
+        },
+      },
+    });
+    const merged = orchestrator.dispatch({
+      type: "thread.merge_back",
+      commandId: CommandId.make("merge:studio"),
+      sourceThreadId: copyId,
+      targetThreadId: threadId,
+      sourcePoint: { type: "run", runId: run.id },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    assert.include(JSON.stringify(yield* Effect.flip(merged)), "only an app you");
   }).pipe(Effect.provide(layerTest)),
 );
 

@@ -30,6 +30,8 @@ const FILE_JOBS = [
   [/^loop\/warden\/tests\/[^/]+\.json$/, ["test", "test_loop", "test_server"]],
   [/^loop\/update\//, ["test_loop"]],
   [/^loop\/checks\//, ["test"]],
+  // A web test holds the Studio chat's names of the settings equal to their pages'.
+  [/^apps\/server\/src\/studio\/settings(List|Words)\.ts$/, ["test_web"]],
   [/^docs\/privacy\//, BUILT],
   // The phone app's C++ includes its headers.
   [/^native\/libghostty-vt\//, ["android", "android_x86_64", "android_connections"]],

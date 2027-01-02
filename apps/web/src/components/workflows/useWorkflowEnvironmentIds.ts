@@ -62,3 +62,11 @@ export function useWorkflowsStarting(asked: EnvironmentId | null): boolean {
 export function readWorkflowEnvironmentIds(): ReadonlyArray<EnvironmentId> {
   return appAtomRegistry.get(workflowEnvironmentIdsAtom);
 }
+
+/** Whether a server is known to have workflows off: one still connecting or away may have them on. */
+export function readWorkflowsTurnedOff(environmentId: string): boolean {
+  const config = appAtomRegistry
+    .get(environmentPresentations.serverConfigsAtom)
+    .get(environmentId as EnvironmentId);
+  return config !== undefined && config.settings.workflowsEnabled !== true;
+}
