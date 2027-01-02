@@ -8,6 +8,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { SHOWCASE_PROJECTS, seedShowcaseEnvironment } from "../mobile-showcase-environment.ts";
 import { issuePairingCredential, waitForPort } from "../mobile-showcase.ts";
 import { run, ScenarioError } from "../scenarios/shell.ts";
+import { BROWSER_ENV, startBrowser } from "./demo-browser.ts";
 import { startLinear } from "./demo-linear.ts";
 import { startLogins } from "./demo-logins.ts";
 import { adviseOn, askedLast, encodeJson, placeLoop, serverSettings } from "./demo-loop.ts";
@@ -62,7 +63,7 @@ export const startDemo = Effect.fn("startDemo")(
             stdin: "ignore",
             stdout: "ignore",
             stderr: "inherit",
-            env: { ...linear.env, T3CODE_LOGIN_STORE: loginStore.socketPath },
+            env: { ...linear.env, ...BROWSER_ENV, T3CODE_LOGIN_STORE: loginStore.socketPath },
             extendEnv: true,
           },
         ),
@@ -140,6 +141,7 @@ export const startDemo = Effect.fn("startDemo")(
     for (const kind of ["naming", "sent-back", "advised"]) yield* ask(kind, kind);
     yield* startWork(start, garden);
     yield* giveChat(dbPath);
+    yield* startBrowser(dbPath, start, garden);
     // A command returns once its run is there, which may be before its question.
     yield* adviseOn(
       dbPath,

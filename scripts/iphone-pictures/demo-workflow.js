@@ -1,6 +1,6 @@
 // The runs on the demo server, which loads this from its workflows folder and hands it these globals.
 /* global T3, Effect, Schema, dispatcherSteps, experimentBody, loopCards, loginBody */
-const { workflow, ask, sleep, step, subject, title, wait } = T3;
+const { agent, workflow, ask, sleep, step, subject, title, wait } = T3;
 
 const Demo = Schema.Struct({
   kind: Schema.String,
@@ -314,6 +314,36 @@ export const dispatcher = workflow(
       yield* did(`wake/${index + 1}/0`, undefined, answer);
     }
     yield* forever(`events/${WAKES.length + 1}`);
+  }),
+);
+
+/**
+ * A dispatcher with a page open in its chat's browser: the stand-in agent opens what the message
+ * names. It looks again now and then, as a tab that no agent has used for 30 minutes closes.
+ */
+export const browser = workflow(
+  "demo-browser",
+  { version: 1, title: "A dispatcher's errand", payload: Demo, listed: "background" },
+  Effect.fn(function* ({ project }) {
+    yield* title("Which Node.js to use");
+    const page = "https://nodejs.org/en/about/previous-releases";
+    const first = yield* agent.try("look", {
+      role: "dispatcher",
+      project,
+      model: { instanceId: "claudeAgent", model: "claude-opus-5-6" },
+      title: "Which Node.js to use",
+      brief: `Look up which Node.js to use: ${page}`,
+    });
+    const threadId = first.thread?.threadId;
+    if (threadId === undefined) return;
+    for (let round = 1; round <= 9; round++) {
+      yield* sleep(`rest/${round}`, "20 minutes");
+      yield* agent.try(`look/${round}`, {
+        role: "dispatcher",
+        thread: { threadId },
+        brief: `Look again, in case it changed: ${page}`,
+      });
+    }
   }),
 );
 

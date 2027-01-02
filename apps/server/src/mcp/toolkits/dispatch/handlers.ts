@@ -161,7 +161,7 @@ const proposeExperiment = Effect.fn("dispatch.proposeExperiment")(function* (
   return yield* askedNow(workflows, runId);
 });
 
-/** Asks the owner, on a card, to let the dispatcher's box reach a site. */
+/** Asks the owner, on a card, to let the dispatcher's box and browser reach a site. */
 const askForSite = Effect.fn("dispatch.askForSite")(function* (
   workflows: Workflows.Workflows["Service"],
   projectId: ProjectId,
@@ -189,7 +189,7 @@ const askForSite = Effect.fn("dispatch.askForSite")(function* (
   const standing = DispatcherSites.standingOf(sites, site);
   if (standing === "allowed") {
     return yield* invalid(
-      `${site} is open to your box already, over https on its usual port. If it still fails, the trouble is elsewhere.`,
+      `${site} is open to your box and browser already, over https on its usual port. If it still fails, the trouble is elsewhere.`,
     );
   }
   if (standing === "refused") {

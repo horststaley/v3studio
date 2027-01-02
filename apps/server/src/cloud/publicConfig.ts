@@ -63,7 +63,7 @@ export const configuredHostedAppUrlConfig = makePublicValueConfig("T3CODE_HOSTED
   Config.option,
 );
 
-const NIGHTLY_HOSTED_APP_URL = "https://nightly.app.t3.codes";
+export const NIGHTLY_HOSTED_APP_URL = "https://nightly.app.t3.codes";
 
 /**
  * Where agent sign-ins on the T3 Connect address are approved. A nightly build defaults to the

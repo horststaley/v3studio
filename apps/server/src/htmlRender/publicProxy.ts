@@ -3,7 +3,26 @@ import * as NodeNet from "node:net";
 import type * as NodeOS from "node:os";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Function from "effect/Function";
+import * as Schedule from "effect/Schedule";
+
+interface Resolved {
+  readonly address: string;
+  readonly family: number;
+}
+
+/** How the proxy finds and dials a host. Tests stand in for the internet here. */
+export const PublicProxyNet = Context.Reference<{
+  readonly lookup: (host: string) => Promise<ReadonlyArray<Resolved>>;
+  readonly connect: (options: NodeNet.TcpNetConnectOpts) => NodeNet.Socket;
+}>("t3/htmlRender/publicProxy/PublicProxyNet", {
+  defaultValue: () => ({
+    lookup: (host) => NodeDnsPromises.lookup(host, { all: true, verbatim: true }),
+    connect: (options) => NodeNet.connect(options),
+  }),
+});
 
 const LOCAL_ADDRESSES = new NodeNet.BlockList();
 for (const [network, prefix] of [
@@ -30,6 +49,28 @@ for (const [network, prefix] of [
 ] as const) {
   LOCAL_ADDRESSES.addSubnet(network, prefix, "ipv6");
 }
+
+// The rest of what `loop/boxes/proxy` counts as no public address; keep the two alike.
+const UNASSIGNED = new NodeNet.BlockList();
+for (const [network, prefix] of [
+  ["192.0.0.0", 24],
+  ["192.0.2.0", 24],
+  ["192.88.99.0", 24],
+  ["198.51.100.0", 24],
+  ["203.0.113.0", 24],
+] as const) {
+  UNASSIGNED.addSubnet(network, prefix, "ipv4");
+}
+for (const [network, prefix] of [
+  ["2001::", 23],
+  ["2001:db8::", 32],
+  ["2002::", 16],
+  ["3fff::", 20],
+] as const) {
+  UNASSIGNED.addSubnet(network, prefix, "ipv6");
+}
+const GLOBAL_UNICAST = new NodeNet.BlockList();
+GLOBAL_UNICAST.addSubnet("2000::", 3, "ipv6");
 
 // Clash and Mihomo fake-IP DNS answers from here, inside the blocked 198.18.0.0/15.
 const FAKE_IP = new NodeNet.BlockList();
@@ -90,19 +131,40 @@ const isLocal = (
   return embedded !== undefined && isLocal(embedded, 4, networkInterfaces);
 };
 
+/** `isLocal`, and whatever else is not plainly the public internet or is this machine's network. */
+const isOffInternet = (
+  address: string,
+  family: number,
+  networkInterfaces: () => ReturnType<typeof NodeOS.networkInterfaces>,
+): boolean => {
+  const type = family === 6 ? "ipv6" : "ipv4";
+  if (isLocal(address, family, networkInterfaces) || UNASSIGNED.check(address, type)) return true;
+  if (family === 6) {
+    const groups = ipv6Groups(address);
+    const isatap = ((groups[4] ?? 0) & 0xfdff) === 0 && groups[5] === 0x5efe;
+    if (isatap || !GLOBAL_UNICAST.check(address, "ipv6")) return true;
+  }
+  const near = new NodeNet.BlockList();
+  for (const entry of Object.values(networkInterfaces()).flat()) {
+    const prefix = Number(entry?.cidr?.split("/")[1]);
+    if (!entry || !Number.isInteger(prefix)) continue;
+    near.addSubnet(entry.address, prefix, entry.family === "IPv6" ? "ipv6" : "ipv4");
+  }
+  return near.check(address, type);
+};
+
 // Connect only to checked addresses to prevent DNS rebinding.
 const publicAddresses = async (
   host: string,
   fakeIpHosts: Map<string, string>,
-  networkInterfaces: () => ReturnType<typeof NodeOS.networkInterfaces>,
+  lookup: (host: string) => Promise<ReadonlyArray<Resolved>>,
+  refuses: (address: string, family: number) => boolean,
 ) => {
   const addresses = NodeNet.isIP(host)
     ? [{ address: host, family: NodeNet.isIP(host) }]
-    : await NodeDnsPromises.lookup(host, { all: true, verbatim: true }).catch(() => []);
+    : await lookup(host).catch((): ReadonlyArray<Resolved> => []);
   if (addresses.length === 0) return undefined;
-  const local = addresses.some(({ address, family }) =>
-    isLocal(address, family, networkInterfaces),
-  );
+  const local = addresses.some(({ address, family }) => refuses(address, family));
   if (!local) return addresses;
   const fake =
     !NodeNet.isIP(host) &&
@@ -117,6 +179,7 @@ const publicAddresses = async (
 const reply = (code: number) => Buffer.from([5, code, 0, 1, 0, 0, 0, 0, 0, 0]);
 
 const MAX_EARLY_BYTES = 64 * 1024;
+const RECHECK_INTERVAL = "5 seconds";
 
 const refuse = (client: NodeNet.Socket, code: number) => {
   client.end(reply(code), () => client.destroy());
@@ -146,8 +209,36 @@ const readRequest = (data: Buffer) => {
  */
 export const makePublicProxy = Effect.fn("makePublicProxy")(function* (options: {
   readonly allowRemote: boolean;
+  /**
+   * Lets out only HTTPS to the hosts it says yes to. Asked before a name is resolved, again before
+   * it is dialled, and every few seconds while a connection is open, which a no then closes.
+   */
+  readonly allows?: (host: string) => Promise<boolean>;
 }) {
   const networkInterfaces = yield* HostProcess.NetworkInterfaces;
+  const net = yield* PublicProxyNet;
+  const allows = async (host: string) =>
+    options.allows === undefined || (await options.allows(host).catch(Function.constFalse));
+  const refuses = (address: string, family: number) =>
+    (options.allows === undefined ? isLocal : isOffInternet)(address, family, networkInterfaces);
+  const addressesOf = async (host: string, fakeIpHosts: Map<string, string>) => {
+    if (!(await allows(host))) return undefined;
+    const addresses = await publicAddresses(host, fakeIpHosts, net.lookup, refuses);
+    return addresses && (await allows(host)) ? addresses : undefined;
+  };
+  const open = new Map<NodeNet.Socket, string>();
+  if (options.allows !== undefined) {
+    yield* Effect.suspend(() =>
+      Effect.forEach(
+        [...open],
+        ([socket, host]) =>
+          Effect.promise(() => allows(host)).pipe(
+            Effect.map((allowed) => void (allowed || socket.destroy())),
+          ),
+        { concurrency: 8, discard: true },
+      ),
+    ).pipe(Effect.repeat(Schedule.spaced(RECHECK_INTERVAL)), Effect.forkScoped);
+  }
   return yield* Effect.acquireRelease(
     Effect.callback<
       {
@@ -192,6 +283,7 @@ export const makePublicProxy = Effect.fn("makePublicProxy")(function* (options: 
             refusedHosts.add(request.host);
             return refuse(client, 2);
           }
+          if (options.allows !== undefined && request.port !== 443) return refuse(client, 2);
           const early: Array<Buffer> = [request.rest];
           let earlyBytes = request.rest.length;
           const holdEarly = (chunk: Buffer) => {
@@ -200,23 +292,25 @@ export const makePublicProxy = Effect.fn("makePublicProxy")(function* (options: 
             early.push(chunk);
           };
           client.on("data", holdEarly);
-          void publicAddresses(request.host, fakeIpHosts, networkInterfaces).then((addresses) => {
+          void addressesOf(request.host, fakeIpHosts).then((addresses) => {
             if (client.destroyed) return;
             client.off("data", holdEarly);
             if (addresses === undefined) return refuse(client, 2);
             client.pause();
             // Try all checked addresses so broken IPv6 routes do not block IPv4 access.
             const upstream = track(
-              NodeNet.connect({
+              net.connect({
                 host: request.host,
                 port: request.port,
                 autoSelectFamily: true,
                 lookup: (_host, options, callback) =>
                   options.all
-                    ? callback(null, addresses)
+                    ? callback(null, [...addresses])
                     : callback(null, addresses[0]!.address, addresses[0]!.family),
               }),
             );
+            open.set(client, request.host);
+            client.on("close", () => open.delete(client));
             upstream.once("connect", () => {
               client.write(reply(0));
               for (const chunk of early) upstream.write(chunk);

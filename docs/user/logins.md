@@ -33,6 +33,8 @@ An agent sees the names, sites and user names of your logins. When it needs one,
 
 V3 Studio then types the login into the page. It checks right before it types that the page is on a site saved with that login, and it never presses the page's button. What it typed is hidden in the agent's snapshots, with what the page logs and asks for. Until the page goes on to the next one, the agent can't run scripts, press keys together (as for copying), drag, record or wait for a text there, and is told so. A tab that this page opened, or that opened it, waits until then too. You can **take control** of the tab at any time, for example for a captcha.
 
+A project's dispatcher can ask too, for the sites open to it, but never for GitHub or V3 Studio: it is refused, and you aren't asked. See [A dispatcher's browser](./browser.md#a-dispatchers-browser).
+
 It types nothing if the form is an embedded page of another site, or if the page marks no field for a user name, password or code. Passkeys and codes by text or email don't work either. The agent hears what is missing, and you can take over the tab.
 
 **Once signed in, the agent can do on that site what the account can.** Give it an account with few rights where you can.

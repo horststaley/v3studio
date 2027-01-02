@@ -135,6 +135,46 @@ it.effect("targets multiple tabs explicitly while retaining a default tab", () =
   }),
 );
 
+it.effect("asks only the server's own browser for a dispatcher, whose tabs it holds", () =>
+  Effect.gen(function* () {
+    const broker = yield* makeBroker;
+    const asked: Array<{ readonly host: string; readonly dispatcher: boolean | undefined }> = [];
+    const serve = Effect.fnUntraced(function* (clientId: string) {
+      const requests = requestsFrom(yield* broker.connect(makeHost({ clientId })));
+      yield* Stream.runForEach(requests, (request) => {
+        asked.push({ host: clientId, dispatcher: request.dispatcher });
+        return broker.respond({
+          clientId,
+          connectionId: request.connectionId,
+          requestId: request.requestId,
+          ok: true,
+          result: { available: true, tabId: null },
+        });
+      }).pipe(Effect.forkScoped);
+      yield* Effect.yieldNow;
+    });
+    const dispatcher = {
+      ...scope,
+      thread: { ...scope.thread, workflowRole: "dispatcher" as const },
+    };
+    const ask = (by: typeof scope) =>
+      broker.invoke<object>({ scope: by, operation: "open", input: {} });
+
+    // A desktop app, which the thread used before it was a dispatcher's.
+    yield* serve("desktop");
+    yield* ask(scope);
+    expect(yield* ask(dispatcher).pipe(Effect.flip)).toMatchObject({
+      _tag: "PreviewAutomationNoAvailableHostError",
+    });
+    yield* serve(SERVER_BROWSER_AUTOMATION_CLIENT_ID);
+    yield* ask(dispatcher);
+    expect(asked).toEqual([
+      { host: "desktop", dispatcher: undefined },
+      { host: SERVER_BROWSER_AUTOMATION_CLIENT_ID, dispatcher: true },
+    ]);
+  }),
+);
+
 const reasonPrefix = `Error: ${"a".repeat(492)}`;
 const longReason = `${reasonPrefix}😀\n    at <anonymous>:1:7`;
 

@@ -15,6 +15,7 @@ import * as LoginStore from "../../../logins/LoginStore.ts";
 import { endedAfter, endedSince, threadEnded } from "../../../logins/LoginYeses.ts";
 import { EventSinkV2 } from "../../../orchestration-v2/EventSink.ts";
 import type { LoginFieldKind } from "../../../preview/LoginFill.ts";
+import * as DispatcherBrowser from "../../../preview/DispatcherBrowser.ts";
 import * as LoginFill from "../../../preview/LoginFill.ts";
 import * as ServerBrowser from "../../../preview/ServerBrowser.ts";
 import * as Project from "../../../project/ProjectService.ts";
@@ -317,15 +318,22 @@ interface Asked {
   readonly asker: Asker;
   readonly login: LoginSummary;
   readonly reason: string;
+  /** A project's dispatcher asks, which some sites never sign in. */
+  readonly dispatcher: boolean;
 }
+const mayGoTo = Effect.fn("logins.mayGoTo")(function* (site: string, { dispatcher }: Asked) {
+  const never = dispatcher ? yield* DispatcherBrowser.neverSignsIn(site) : null;
+  if (never !== null) return yield* invalid(never);
+});
 const notSaved = (site: string, { name, sites }: LoginSummary) =>
   invalid(`${site} is not a site of ${name}, which is for ${sites.join(", ")}.`);
 
 const giveKey = Effect.fn("logins.giveKey")(function* (
-  { asker, login, reason }: Asked,
+  asked: Asked,
   name: McpServerName,
   header = DEFAULT_HEADER,
 ) {
+  const { asker, login, reason } = asked;
   const { threadId, projectId } = asker;
   if (!/^[A-Za-z0-9-]{1,64}$/.test(header)) {
     return yield* invalid("`header` is a header's name: letters, digits and dashes.");
@@ -346,6 +354,7 @@ const giveKey = Effect.fn("logins.giveKey")(function* (
     ),
   );
   const { site, scope } = yield* find;
+  yield* mayGoTo(site, asked);
   const target = { server: name, header, scope };
   const same = find.pipe(
     Effect.filterOrFail(
@@ -387,10 +396,20 @@ const giveKey = Effect.fn("logins.giveKey")(function* (
 });
 
 const signIn = Effect.fn("logins.signIn")(function* (
-  { asker, login, reason }: Asked,
-  at: { readonly threadId: ThreadId; readonly tabId: string; readonly agentSessionId: string },
+  asked: Asked,
+  {
+    threadId,
+    tabId,
+    agentSessionId,
+  }: {
+    readonly threadId: ThreadId;
+    readonly tabId: string;
+    readonly agentSessionId: string;
+  },
 ) {
-  const { threadId, tabId: tab } = at;
+  const { asker, login, reason, dispatcher } = asked;
+  const at = { threadId, tabId, agentSessionId, dispatcher };
+  const tab = tabId;
   if (!showsAsWritten(tab) || tab.includes(" ")) return yield* invalid("There is no such tab.");
   const browser = yield* ServerBrowser.ServerBrowser;
   const store = yield* LoginStore.LoginStore;
@@ -399,6 +418,7 @@ const signIn = Effect.fn("logins.signIn")(function* (
   if (protocol !== "https:" && !isLoopbackHost(hostname)) {
     return yield* invalid(`${site} is open without https, so no login is typed there.`);
   }
+  yield* mayGoTo(site, asked);
   if (!login.sites.includes(site)) return yield* notSaved(site, login);
   const target = { tab };
   const type = (run: string) =>
@@ -486,6 +506,7 @@ const useLogin = Effect.fn("logins.use")(function* (input: {
     },
     login,
     reason,
+    dispatcher: scope.thread.workflowRole === "dispatcher",
   };
   const { tabId, mcpServer } = input;
   if (tabId !== undefined && mcpServer === undefined) {

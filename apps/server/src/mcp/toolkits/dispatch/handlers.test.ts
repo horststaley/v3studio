@@ -1000,8 +1000,8 @@ it.effect("asks the owner for a new site, and for none that is open, refused or 
       call({ action: "site", site, text }).pipe(Effect.provide(layer));
 
     for (const [site, says] of [
-      ["docs.example.com", "is open to your box already"],
-      ["api.github.com", "is open to your box already"],
+      ["docs.example.com", "is open to your box and browser already"],
+      ["api.github.com", "is open to your box and browser already"],
       ["tracker.example.net", "The owner said no to tracker.example.net"],
       ["https://new.example.org/page", "one site's whole name"],
       ["*.example.org", "one site's whole name"],

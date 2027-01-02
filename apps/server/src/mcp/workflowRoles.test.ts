@@ -107,6 +107,14 @@ it("gives a project's dispatcher reads of its project, its runs and its own tool
   }
   expect([...DISPATCHER_TOOLS].filter((name) => !ROLE_TOOLS.has(name)).toSorted()).toEqual([
     "list_issues",
+    "preview_act",
+    "preview_dialog",
+    "preview_navigate",
+    "preview_open",
+    "preview_resize",
+    "preview_snapshot",
+    "preview_status",
+    "preview_wait_for",
     "read_issue",
     "t3_dispatch",
     "t3_logins",
@@ -115,13 +123,26 @@ it("gives a project's dispatcher reads of its project, its runs and its own tool
   for (const name of [...Object.keys(declared), "t3_a_tool_added_later"]) {
     expect(roleAllows("dispatcher", name), name).toBe(DISPATCHER_TOOLS.has(name));
   }
-  for (const name of ["pull_request_merge", "update_issue", "t3_thread_send", "schedule_task"]) {
+  for (const name of [
+    "pull_request_merge",
+    "update_issue",
+    "t3_thread_send",
+    "schedule_task",
+    // Scripts would read what a stored login typed; a recording would show it.
+    "preview_evaluate",
+    "preview_recording_start",
+    "preview_recording_stop",
+    "preview_set_appearance",
+    "t3_preview_close",
+  ]) {
+    expect(declared[name], name).toBeDefined();
     expect(roleAllows("dispatcher", name), name).toBe(false);
   }
-  // Neither its own tool nor the workflow runs are another role's.
+  // Neither its own tool, the workflow runs nor the browser are another role's.
   for (const role of ["builder", "reviewer", "dispatch"] as const) {
-    expect(roleAllows(role, "t3_dispatch"), role).toBe(false);
-    expect(roleAllows(role, "t3_workflow"), role).toBe(false);
+    for (const name of DISPATCHER_TOOLS) {
+      if (!ROLE_TOOLS.has(name)) expect(roleAllows(role, name), `${role} ${name}`).toBe(false);
+    }
   }
 });
 

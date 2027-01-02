@@ -45,6 +45,7 @@ export const serverSettings = Effect.map(Path.Path, (path) => {
   return {
     environmentName: "Greenhouse",
     workflowsEnabled: true,
+    allowHeadlessBrowserDownload: true,
     defaultModelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-6" },
     providerModelPreferences: {
       [BOXED]: { hiddenModels: ["claude-opus-5-5", "claude-sonnet-5-5"], modelOrder: [] },
@@ -162,6 +163,7 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
           rounds: 5,
           merge_method: "rebase",
           prove: PROVED,
+          dispatcher: { runs: 3, wakes: 6 },
           checkout,
           worktrees: path.join(baseDir, "worktrees"),
         },

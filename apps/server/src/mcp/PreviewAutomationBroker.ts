@@ -535,6 +535,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
   const invoke = Effect.fn("PreviewAutomationBroker.invoke")(function* <A = unknown>(
     input: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0],
   ): Effect.fn.Return<A, PreviewAutomationError> {
+    const forDispatcher = input.scope.thread.workflowRole === "dispatcher";
     const deferred = yield* Deferred.make<unknown, PreviewAutomationError>();
     const route = yield* SynchronizedRef.modify(state, (current) => {
       const assignments = new Map(
@@ -549,7 +550,11 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       const assignmentKey = hostAssignmentKey(input.scope);
       const assigned = assignments.get(assignmentKey);
       const assignedConnection = assigned ? current.clients.get(assigned.clientId) : undefined;
-      const hasLiveAssignment = assignedConnection?.environmentId === input.scope.environmentId;
+      // Only the server's own browser holds a dispatcher to its sites and profile.
+      const mayServe = (host: ClientConnection) =>
+        host.environmentId === input.scope.environmentId &&
+        (!forDispatcher || host.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID);
+      const hasLiveAssignment = assignedConnection !== undefined && mayServe(assignedConnection);
       // Pin interactions to one desktop runtime so cookie/DOM state cannot jump between hosts.
       const ownsTargetTab = (host: ClientConnection, visibleOnly = false) =>
         host.liveTabs.some(
@@ -564,11 +569,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
           : hasLiveAssignment
             ? undefined
             : Array.from(current.clients.values())
-                .filter(
-                  (host) =>
-                    host.environmentId === input.scope.environmentId &&
-                    supportsOperation(host, input.operation),
-                )
+                .filter((host) => mayServe(host) && supportsOperation(host, input.operation))
                 .sort(
                   (left, right) =>
                     Number(input.tabId !== undefined && ownsTargetTab(right)) -
@@ -658,6 +659,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
             tabId: requestContext.tabId,
             tabIdExplicit: input.tabId !== undefined,
             agentSessionId: hostAssignmentKey(input.scope),
+            ...(forDispatcher ? { dispatcher: true } : {}),
             operation: input.operation,
             input: input.input,
             timeoutMs,

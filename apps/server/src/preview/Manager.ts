@@ -65,6 +65,8 @@ export class PreviewManager extends Context.Service<
     readonly registerBeforeClose: (
       handler: (snapshots: ReadonlyArray<PreviewSessionSnapshot>) => Effect.Effect<void>,
     ) => Effect.Effect<void, never, Scope.Scope>;
+    /** Says which threads' server tabs are headless from the start, so no desktop ever loads them. */
+    readonly registerHeadless: (isHeadless: (threadId: string) => Effect.Effect<boolean>) => void;
     readonly list: (input: PreviewListInput) => Effect.Effect<PreviewListResult>;
     readonly events: Stream.Stream<PreviewEvent>;
     readonly subscribeEvents: Effect.Effect<PubSub.Subscription<PreviewEvent>, never, Scope.Scope>;
@@ -136,6 +138,11 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       () => Effect.sync(() => beforeClose.delete(handler)),
     ).pipe(Effect.asVoid);
 
+  let isHeadless: (threadId: string) => Effect.Effect<boolean> = () => Effect.succeed(false);
+  const registerHeadless: PreviewManager["Service"]["registerHeadless"] = (handler) => {
+    isHeadless = handler;
+  };
+
   /** Publish inside the lock to preserve state-transition order. */
   const mutateExistingSession = <R, E>(
     threadId: string,
@@ -178,6 +185,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       const runtime = input.runtime;
       // Persisted client surfaces must not bind to a different tab after a server restart.
       const tabId = `${newPreviewTabId()}${runtime === "server" ? `_${serverEpoch}` : ""}`;
+      const headless = runtime === "server" && (yield* isHeadless(input.threadId));
       const updatedAt = yield* currentIsoTimestamp;
       const snapshot: PreviewSessionSnapshot = {
         threadId: input.threadId,
@@ -195,6 +203,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         ...(runtime === "server" && input.automationOwner !== undefined
           ? { automationOwner: input.automationOwner }
           : {}),
+        ...(headless ? { headless } : {}),
         ...(input.reveal === undefined ? {} : { reveal: input.reveal }),
         ...(input.openerTabId === undefined ? {} : { openerTabId: input.openerTabId }),
         updatedAt,
@@ -484,6 +493,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     adjust,
     close,
     registerBeforeClose,
+    registerHeadless,
     list,
     events,
     subscribeEvents: PubSub.subscribe(eventsPubSub),

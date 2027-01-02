@@ -87,6 +87,10 @@ export const sitesOf = (
   refused: [...new Set(words(values["dispatcher_sites_refused"]))],
 });
 
+/** Whether each word of the owner's No names a site. If not, nothing may open: it may be a No. */
+export const refusalsReadable = ({ refused }: WorkflowDispatcherSites): boolean =>
+  refused.every((word) => SITE.test(word));
+
 const covers = (listed: ReadonlyArray<string>, site: string) =>
   listed.some((one) =>
     one.startsWith("*.") ? site === one.slice(2) || site.endsWith(one.slice(1)) : site === one,
