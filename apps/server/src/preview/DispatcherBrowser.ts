@@ -31,10 +31,12 @@ import {
 /** How long a look at the owner's settings holds, as in the box's proxy. */
 const SITES_HOLD_MS = 5_000;
 const BLOCKED_LIMIT = 100;
+/** Two looks in a row find it off, so settings that can't be read for a moment close no tab. */
+const OFF_LOOK_INTERVAL = "30 seconds";
 
 const isUnder = (host: string, site: string) => host === site || host.endsWith(`.${site}`);
-const isGitHub = (host: string) =>
-  isUnder(host, "github.com") || isUnder(host, "githubcopilot.com");
+const GITHUB = ["github.com", "githubcopilot.com"];
+const isGitHub = (host: string) => GITHUB.some((site) => isUnder(host, site));
 
 /** Where V3 Studio's own web app is served, besides this server. */
 const studioHosts = Effect.gen(function* () {
@@ -55,7 +57,7 @@ export const neverSignsIn = Effect.fn("DispatcherBrowser.neverSignsIn")(function
     return "A project's dispatcher is never signed in to GitHub, so the owner wasn't asked. Read GitHub signed out in the browser, and use `git` and `gh` in your box for the rest.";
   }
   if ((yield* studioHosts).has(host) || isTailnetHost(host)) {
-    return "A project's dispatcher is never signed in to V3 Studio, so the owner wasn't asked.";
+    return "A project's dispatcher is never signed in to V3 Studio, or to anything in the tailnet, so the owner wasn't asked.";
   }
   return null;
 });
@@ -173,6 +175,8 @@ const makeHold = (options: {
   readonly studio: ReadonlySet<string>;
   readonly startProxy: (allows: (host: string) => Promise<boolean>) => Promise<{
     readonly port: number;
+    /** Runs `close` once the dispatcher has been turned off, unless released before. */
+    readonly onceOff: (close: () => void) => void;
     readonly release: () => Promise<void>;
   }>;
 }): DispatcherHold => {
@@ -180,12 +184,14 @@ const makeHold = (options: {
   const refusalOf = async (address: string) =>
     pageRefusal(await options.sites(), options.studio, address);
 
-  const attach = async (context: BrowserContext) => {
+  const attach = async (context: BrowserContext, onceOff: (close: () => void) => void) => {
     const browser = context.browser();
     if (!browser) throw new Error("The dispatcher's browser can't be held to its sites.");
     // The whole browser's session: it also sees a popup's first request, and every frame's.
     const cdp = await browser.newBrowserCDPSession();
-    cdp.on("close", () => void context.close().catch(Function.constVoid));
+    const close = () => void context.close().catch(Function.constVoid);
+    cdp.on("close", close);
+    onceOff(close);
     cdp.on("Fetch.requestPaused", ({ requestId, request, resourceType, frameId }) => {
       const answer = async () => {
         const url = new URL(request.url);
@@ -215,8 +221,10 @@ const makeHold = (options: {
     await cdp.send("Fetch.enable", {
       patterns: [
         { urlPattern: "*", resourceType: "Document" },
-        { urlPattern: "*://github.com/*" },
-        { urlPattern: "*://*.github.com/*" },
+        ...GITHUB.flatMap((site) => [
+          { urlPattern: `*://${site}/*` },
+          { urlPattern: `*://*.${site}/*` },
+        ]),
       ],
     });
   };
@@ -232,7 +240,11 @@ const makeHold = (options: {
       const proxy = await options.startProxy(async (host) =>
         mayLoadFrom(await options.sites(), options.studio, host),
       );
-      return { proxyPort: proxy.port, attach, release: proxy.release };
+      return {
+        proxyPort: proxy.port,
+        attach: (context) => attach(context, proxy.onceOff),
+        release: proxy.release,
+      };
     },
   };
 };
@@ -290,7 +302,19 @@ export const make = Effect.gen(function* DispatcherBrowserMake() {
           const { port } = await runPromise(
             makePublicProxy({ allowRemote: true, allows }).pipe(Scope.provide(scope)),
           );
-          return { port, release };
+          const onceOff = (close: () => void) =>
+            void runPromise(
+              Effect.sleep(OFF_LOOK_INTERVAL).pipe(
+                Effect.andThen(look()),
+                Effect.repeat({ until: (sites) => sites === null }),
+                Effect.andThen(Effect.sleep(OFF_LOOK_INTERVAL)),
+                Effect.andThen(look()),
+                Effect.repeat({ until: (sites) => sites === null }),
+                Effect.andThen(Effect.sync(close)),
+                Effect.forkIn(scope),
+              ),
+            );
+          return { port, onceOff, release };
         } catch (cause) {
           await release();
           throw cause;

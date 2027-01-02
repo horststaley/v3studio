@@ -1425,6 +1425,10 @@ its destination; entries don't repeat that.
   `:101`), which sends only loopback through the environment's tunnel
   (`apps/mobile/modules/t3-preview-tunnel/android/src/main/java/expo/modules/t3previewtunnel/T3TunnelWebView.kt:150`,
   `apps/mobile/modules/t3-preview-tunnel/ios/T3TunnelWebView.swift:277`).
+  A project's dispatcher (GEN-324) gets part of the browser tools for the server's browser, in a
+  profile of its project's own; all its traffic goes through a proxy that dials only public https
+  hosts the owner hasn't refused, and each page must be of a site the owner opened to it
+  (`apps/server/src/preview/DispatcherBrowser.ts`).
 - **Destination:** `storage.googleapis.com` (Chrome for Testing); the search engine the user
   picks (DuckDuckGo, Google, Bing, Brave, Kagi, Ecosia or a custom URL); the distribution's
   package mirrors, when the user runs `v3studio browser setup`; any site the user or an agent opens;
@@ -1447,8 +1451,8 @@ its destination; entries don't repeat that.
   sessions, or from the phone's IP in the mobile webview.
 - **User's control:** using previews, or an agent's HTML render or preview tools; the headless
   browser's Download button and its download setting (default off); the agent browser access
-  setting (global and per project, default on); the search engine setting; the profile a tab
-  uses; the location request setting (default off) and each site's prompt.
+  setting (global and per project, default on); a project's dispatcher setting and its list of
+  sites; the search engine setting; the profile a tab uses; the location request setting (default off) and each site's prompt.
 - **Category:** user-requested service.
 - **Risk:** low: an agent's page loads go out with the user's browser sessions by default.
 - **Recommendation:** keep.

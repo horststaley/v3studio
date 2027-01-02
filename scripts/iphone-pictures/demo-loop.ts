@@ -40,38 +40,39 @@ const model = (slug: string, effort?: string) => ({
 });
 
 /** The demo server's own settings: a made-up name, workflows on, and two Claude providers, both signed out. */
-export const serverSettings = Effect.map(Path.Path, (path) => {
-  const binaryPath = path.join(import.meta.dirname, "demo-claude.mjs");
-  return {
-    environmentName: "Greenhouse",
-    workflowsEnabled: true,
-    allowHeadlessBrowserDownload: true,
-    defaultModelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-6" },
-    providerModelPreferences: {
-      [BOXED]: { hiddenModels: ["claude-opus-5-5", "claude-sonnet-5-5"], modelOrder: [] },
-    },
-    providerInstances: {
-      claudeAgent: { driver: "claudeAgent", enabled: true, config: { binaryPath } },
-      [BOXED]: {
-        driver: "claudeAgent",
-        enabled: true,
-        displayName: "Claude (boxed)",
-        config: {
-          binaryPath,
-          customModels: [
-            {
-              slug: KIMI,
-              name: "Kimi K3.1 Pro",
-              capabilities: levels("high", "low", "high", "max"),
-            },
-            { slug: DEEPSEEK, name: "DeepSeek V4.1 Flash" },
-            { slug: GLM, name: "GLM 5.3", capabilities: levels(null, "low", "high") },
-          ],
+export const serverSettings = (browser: boolean) =>
+  Effect.map(Path.Path, (path) => {
+    const binaryPath = path.join(import.meta.dirname, "demo-claude.mjs");
+    return {
+      environmentName: "Greenhouse",
+      workflowsEnabled: true,
+      ...(browser ? { allowHeadlessBrowserDownload: true } : {}),
+      defaultModelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-6" },
+      providerModelPreferences: {
+        [BOXED]: { hiddenModels: ["claude-opus-5-5", "claude-sonnet-5-5"], modelOrder: [] },
+      },
+      providerInstances: {
+        claudeAgent: { driver: "claudeAgent", enabled: true, config: { binaryPath } },
+        [BOXED]: {
+          driver: "claudeAgent",
+          enabled: true,
+          displayName: "Claude (boxed)",
+          config: {
+            binaryPath,
+            customModels: [
+              {
+                slug: KIMI,
+                name: "Kimi K3.1 Pro",
+                capabilities: levels("high", "low", "high", "max"),
+              },
+              { slug: DEEPSEEK, name: "DeepSeek V4.1 Flash" },
+              { slug: GLM, name: "GLM 5.3", capabilities: levels(null, "low", "high") },
+            ],
+          },
         },
       },
-    },
-  };
-});
+    };
+  });
 
 /**
  * A project "garden" whose loop settings use every kind of field, declared by the commit's own
@@ -84,6 +85,8 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
   cli: (
     ...args: ReadonlyArray<string>
   ) => Effect.Effect<string, ScenarioError, ChildProcessSpawner.ChildProcessSpawner>,
+  /** With garden's dispatcher on, for the walk that shows its browser. */
+  browser: boolean,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -163,7 +166,7 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
           rounds: 5,
           merge_method: "rebase",
           prove: PROVED,
-          dispatcher: { runs: 3, wakes: 6 },
+          ...(browser ? { dispatcher: { runs: 3, wakes: 6 } } : {}),
           checkout,
           worktrees: path.join(baseDir, "worktrees"),
         },
@@ -187,6 +190,13 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
       ...runs,
     ].join("\n"),
   );
+
+  if (browser) {
+    yield* fs.copyFile(
+      path.join(import.meta.dirname, "demo-browser.js"),
+      path.join(baseDir, "workflows", "demo-browser.js"),
+    );
+  }
 
   const minutesAgo = yield* clock;
   // Two projects with tickets of the server's own tracker, and one that has none yet.

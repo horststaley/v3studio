@@ -299,6 +299,9 @@
     "github.githubassets.com": {
       "audit": ["O2"]
     },
+    "githubcopilot.com": {
+      "notContacted": "a site whose cookies and stored logins a dispatcher's browser leaves out, compared against, never fetched"
+    },
     "gitlab.arm.com": {
       "notContacted": "a URL inside a bundled license notice, shown as plain text in the open-source licenses view, never fetched or linked"
     },

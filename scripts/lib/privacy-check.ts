@@ -324,7 +324,8 @@ const exactPaths = (paths: ReadonlyArray<string>) =>
   new RegExp(`^(${paths.map((path) => path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})$`);
 
 // The files that name upstream's hosted app, and how often: its definition, link recognition (thread, prompt,
-// pairing, desktop and mobile link handling), the MCP OAuth fallback and the cloud public config. One more
+// pairing, desktop and mobile link handling, and the hosts a dispatcher's browser refuses), the MCP OAuth
+// fallback and the cloud public config. One more
 // mention, a link built across lines included, is a new use to review.
 export const HOSTED_APP_URL_USES: Readonly<Record<string, number>> = {
   "packages/shared/src/connectAuth.ts": 1,
@@ -334,6 +335,7 @@ export const HOSTED_APP_URL_USES: Readonly<Record<string, number>> = {
   "apps/web/src/components/desktop/DesktopWebLinkCoordinator.tsx": 2,
   "apps/server/src/auth/mcpOAuthHttp.ts": 2,
   "apps/server/src/cloud/publicConfig.ts": 3,
+  "apps/server/src/preview/DispatcherBrowser.ts": 2,
   "apps/mobile/src/App.tsx": 2,
 };
 
@@ -2321,8 +2323,9 @@ export const GUARDS: ReadonlyArray<Guard> = [
     audit: "O7",
     what: "agent HTML's remote content turned on in code",
     // The always-open proxy publicProxy.ts exports for its tests may stay, but nothing may render through it.
+    // A proxy given `allows` is a dispatcher's browser's (C9), which asks the owner's settings for each host.
     pattern:
-      /\bremoteContent\s*(?:[:=]|(?:\?\?|\|\|)=)\s*true\b|(?<!export const publicProxy = makePublicProxy\(\{ )\ballowRemote\s*(?:[:=]|(?:\?\?|\|\|)=)\s*true\b|\byield\* publicProxy\b/,
+      /\bremoteContent\s*(?:[:=]|(?:\?\?|\|\|)=)\s*true\b|(?<!export const publicProxy = makePublicProxy\(\{ )\ballowRemote\s*(?:[:=]|(?:\?\?|\|\|)=)\s*true\b(?!, allows \}\))|\byield\* publicProxy\b/,
     code: true,
   },
   ...offByDefault("C9", "allowHeadlessBrowserDownload", "the headless browser downloading unasked"),

@@ -17,12 +17,14 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { WorkflowDispatcherSites } from "@t3tools/contracts/workflow";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -149,7 +151,7 @@ const answer = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResp
       return html(
         page(
           "Sign in",
-          `<form><input autocomplete="username"><input type="password"><button>Go</button></form>`,
+          `<form><input autocomplete="username"><input type="password" name="word"><button>Go</button></form>`,
         ),
       );
     case "shop.example.com/reach":
@@ -193,6 +195,24 @@ const answer = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResp
       return response
         .writeHead(200, { "content-type": "text/javascript" })
         .end(`document.title += " + ${host}";`);
+    case "shop.example.com/loads-github":
+      return html(
+        page(
+          "Loads",
+          `<script type="module">
+            let asked = 0;
+            for (const host of ["api.github.com", "api.githubcopilot.com"])
+              for (const _ of [1, 2]) {
+                await fetch("https://" + host + "/pixel", { mode: "no-cors", credentials: "include" });
+                asked++;
+              }
+            document.body.append("asked " + asked + " times");
+          </script>`,
+        ),
+      );
+    case "api.github.com/pixel":
+    case "api.githubcopilot.com/pixel":
+      return html("", { "set-cookie": ["sess=half; Secure; SameSite=None; Path=/"] });
     case "github.com/login":
       return html(page("GitHub"), {
         "set-cookie": ["_gh_sess=half; Secure; Path=/", "theme=dark; Secure; Path=/; Max-Age=999"],
@@ -275,6 +295,10 @@ const bench = Effect.fnUntraced(function* (
   ]);
   /** How far the clock of the sites' five seconds is ahead. */
   const later = { ms: 0 };
+  /** Lets one look pass at whether the dispatcher is still on. */
+  const looks = yield* Queue.unbounded<void>();
+  /** Gets one each time such a look is waited for. */
+  const waits = yield* Queue.unbounded<void>();
   const clock = yield* Clock.Clock;
   const now = () => clock.currentTimeMillisUnsafe() + later.ms;
   const layer = ServerBrowser.layer.pipe(
@@ -304,7 +328,10 @@ const bench = Effect.fnUntraced(function* (
                 currentTimeNanos: clock.currentTimeNanos,
                 monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
                 monotonicTimeNanos: clock.monotonicTimeNanos,
-                sleep: (duration) => clock.sleep(duration),
+                sleep: (duration) =>
+                  Duration.toSeconds(duration) === 30
+                    ? Effect.andThen(Queue.offer(waits, undefined), Queue.take(looks))
+                    : clock.sleep(duration),
               }),
               Layer.succeed(DispatcherSites.DispatcherSites, {
                 of: (projectId) => Effect.sync(() => allowed.get(projectId) ?? null),
@@ -361,6 +388,8 @@ const bench = Effect.fnUntraced(function* (
     internet,
     allowed,
     later,
+    looks,
+    waits,
     act,
     browser: Context.get(services, ServerBrowser.ServerBrowser),
     manager: Context.get(services, Manager.PreviewManager),
@@ -573,6 +602,22 @@ it.live("types a stored login into a held tab, and never into one the owner open
       const shown = yield* garden<PreviewAutomationSnapshot>("snapshot", {}, opened.tabId);
       expect(JSON.stringify(shown)).not.toContain("Winter-Kettle");
 
+      // The form is sent by its address, which every answer with an address hides it in.
+      yield* garden("press", { key: "Enter" }, opened.tabId);
+      yield* garden("waitFor", { urlIncludes: "word=" }, opened.tabId);
+      for (const [operation, input] of [
+        ["status", {}],
+        ["status", { urlOnly: true }],
+        ["snapshot", {}],
+        ["open", {}],
+      ] as const) {
+        const answer = JSON.stringify(yield* garden(operation, input, opened.tabId));
+        expect(answer, operation).toContain("/sign-in?word=");
+        expect(answer, operation).not.toContain("Winter-Kettle");
+      }
+      const { sessions } = yield* manager.list({ threadId: ThreadId.make("garden-dispatcher") });
+      expect(JSON.stringify(sessions)).not.toContain("Winter-Kettle");
+
       // A tab without the hold is the owner's: the dispatcher neither uses it nor signs in there.
       const chat = act(scopeOf("garden-chat", "dispatcher"));
       const { tabId } = yield* manager.open({
@@ -582,6 +627,7 @@ it.live("types a stored login into a held tab, and never into one the owner open
       for (const [operation, input] of [
         ["open", { url: "https://shop.example.com/" }],
         ["snapshot", {}],
+        ["status", {}],
       ] as const) {
         expect(
           yield* chat(operation, input, tabId as PreviewTabId).pipe(Effect.flip),
@@ -595,6 +641,40 @@ it.live("types a stored login into a held tab, and never into one the owner open
       expect(
         yield* browser.loginPage({ ...at, threadId: "garden-chat", tabId }).pipe(Effect.flip),
       ).toMatchObject({ message: expect.stringContaining("before the thread was") });
+    }),
+  ),
+);
+
+it.live("closes a dispatcher's tabs once it has been off for two looks in a row", () =>
+  live(
+    Effect.gen(function* () {
+      const { garden, allowed, later, looks, waits, manager } = yield* bench();
+      const events = yield* manager.subscribeEvents;
+      const { tabId } = yield* garden("open", { url: "https://shop.example.com/" });
+      const look = Effect.gen(function* () {
+        yield* Queue.take(waits);
+        later.ms += 30_000;
+        yield* Queue.offer(looks, undefined);
+      });
+      /** The look is over once the next one is waited for. */
+      const looked = Effect.andThen(Queue.take(waits), Queue.offer(waits, undefined));
+      const was = allowed.get(GARDEN)!;
+      // Off at one look and on at the next, as when the settings couldn't be read once.
+      allowed.delete(GARDEN);
+      yield* look;
+      yield* looked;
+      allowed.set(GARDEN, was);
+      yield* look;
+      yield* looked;
+      expect(yield* garden("status", {}, tabId)).toMatchObject({ tabId });
+      allowed.delete(GARDEN);
+      yield* look;
+      yield* look;
+      const closed = yield* Stream.fromSubscription(events).pipe(
+        Stream.filter((event) => event.type === "closed"),
+        Stream.runHead,
+      );
+      expect(Option.getOrThrow(closed)).toMatchObject({ tabId });
     }),
   ),
 );
@@ -687,6 +767,18 @@ it.live("sends no GitHub request with a cookie, so no sign-in there holds", () =
       const github = internet.seen.filter(({ host }) => host.endsWith("github.com"));
       expect(github.length).toBeGreaterThanOrEqual(3);
       expect(github.every(({ cookie }) => cookie === "")).toBe(true);
+
+      // Nor does what another page loads from GitHub, twice each.
+      yield* garden("navigate", { url: "https://shop.example.com/loads-github" }, opened.tabId);
+      yield* garden("waitFor", { text: "asked 4 times" }, opened.tabId);
+      const loaded = internet.seen.filter(({ path }) => path === "/pixel");
+      expect(loaded.map(({ host }) => host).toSorted()).toEqual([
+        "api.github.com",
+        "api.github.com",
+        "api.githubcopilot.com",
+        "api.githubcopilot.com",
+      ]);
+      expect(loaded.every(({ cookie }) => cookie === "")).toBe(true);
     }),
   ),
 );

@@ -45,4 +45,4 @@ A [project's dispatcher](./workflows.md) can use websites for you: look somethin
 - **Never GitHub or V3 Studio**: A dispatcher reads GitHub signed out. Signing in to GitHub there doesn't work, by your own hand either: V3 Studio removes GitHub's cookies before each request. V3 Studio's own address doesn't open.
 - **What it can't do**: Run its own scripts in a page, record a tab, or upload a file from this server. To upload one, take control and choose it yourself.
 - **Before it sends**: It is told to ask you on a card before it sends a form that creates an account, publishes, buys or deletes something. That is an instruction it follows, not a lock.
-- **If nothing opens**: The server may have no browser yet. In the web app press **Download** under **Settings → Browser**, or on your phone open a browser tab in the chat and tap **Download**. **Agent browser access** must be on for the project.
+- **If nothing opens**: The server may have no browser yet. In the web app press **Download** under **Settings → Browser**. **Agent browser access** must be on for the project.

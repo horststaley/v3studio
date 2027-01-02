@@ -608,9 +608,13 @@ const READ_OPERATIONS: ReadonlySet<PreviewAutomationRequest["operation"]> = new 
 ]);
 
 const isDownloadRequired = Schema.is(PreviewBrowser.PreviewBrowserDownloadRequiredError);
+/** An address as a tab's agent and apps see it: without a page's own data or a stored login's secret. */
+const shownUrl = (tab: Pick<ServerTab, "storedLogins">, url: string) =>
+  tab.storedLogins.hide(ServerBrowserPage.withoutDataPayload(url));
+
 /** Its second sentence is for the owner, who has no other word of it in the dispatcher's chat. */
 const NO_BROWSER_FOR_DISPATCHER =
-  'This server has no browser yet: V3 Studio downloads one only when the owner asks. Tell them in this one line: "Your server has no browser for me yet: in the web app press Download under Settings → Browser, or on your phone open a browser tab in this chat and tap Download." Then go on with other work.';
+  'This server has no browser yet: V3 Studio downloads one only when the owner asks. Tell them in this one line: "Your server has no browser for me yet: in the web app press Download under Settings → Browser." Then go on with other work.';
 
 /** What a dispatcher may still do in a tab whose page the owner has closed to it since. */
 const PAGELESS_OPERATIONS: ReadonlySet<PreviewAutomationRequest["operation"]> = new Set([
@@ -786,7 +790,7 @@ const make = Effect.gen(function* () {
     const key = tabKey(tab.threadId, tab.tabId);
     if (tabs.get(key) !== tab) return;
     const crash = {
-      url: ServerBrowserPage.withoutDataPayload(tab.page.url()).slice(0, 2048),
+      url: shownUrl(tab, tab.page.url()).slice(0, 2048),
       code: -2,
       description: "Page crashed",
     };
@@ -1000,7 +1004,7 @@ const make = Effect.gen(function* () {
       return;
     report(tab, {
       _tag: "Success",
-      url: ServerBrowserPage.withoutDataPayload(url).slice(0, 2048),
+      url: shownUrl(tab, url).slice(0, 2048),
       // Agents list the tabs too. Hidden before the cut, which could leave a value's start.
       title: truncatePreviewTitle(tab.storedLogins.hide(title)),
     });
@@ -1640,7 +1644,7 @@ const make = Effect.gen(function* () {
       }
       report(tab, {
         _tag: "Loading",
-        url: ServerBrowserPage.withoutDataPayload(request.url()).slice(0, 2048),
+        url: shownUrl(tab, request.url()).slice(0, 2048),
         title: "",
       });
     });
@@ -1674,7 +1678,7 @@ const make = Effect.gen(function* () {
       const failure = request.failure()?.errorText ?? "";
       const errorText = heldFailure(tab, failure, { url: request.url() })?.words ?? failure;
       pushBounded(tab.networkEntries, {
-        url: tab.storedLogins.hide(ServerBrowserPage.withoutDataPayload(request.url())),
+        url: shownUrl(tab, request.url()),
         method: tab.storedLogins.hide(request.method()),
         status: null,
         failed: true,
@@ -1710,13 +1714,13 @@ const make = Effect.gen(function* () {
         ...ServerBrowserPage.parseNetError(failure),
         ...(errorText === failure ? {} : { description: errorText }),
       };
-      const url = ServerBrowserPage.withoutDataPayload(request.url()).slice(0, 2048);
+      const url = shownUrl(tab, request.url()).slice(0, 2048);
       tab.loadError = { url, code, description };
       report(tab, { _tag: "LoadFailed", url, title: "", code, description });
     });
     page.on("response", (response) => {
       pushBounded(tab.networkEntries, {
-        url: tab.storedLogins.hide(ServerBrowserPage.withoutDataPayload(response.url())),
+        url: shownUrl(tab, response.url()),
         method: tab.storedLogins.hide(response.request().method()),
         status: response.status(),
         failed: false,
@@ -1778,7 +1782,7 @@ const make = Effect.gen(function* () {
     const kept = adopted && tab.hold?.blocked({ frameId: tab.hold.frameId });
     if (kept) {
       const failure = {
-        url: ServerBrowserPage.withoutDataPayload(kept.url).slice(0, 2048),
+        url: shownUrl(tab, kept.url).slice(0, 2048),
         ...ServerBrowserPage.parseNetError("ERR_BLOCKED_BY_CLIENT"),
         description: kept.words,
       };
@@ -1858,7 +1862,7 @@ const make = Effect.gen(function* () {
     }
     report(tab, {
       _tag: "LoadFailed",
-      url: ServerBrowserPage.withoutDataPayload(url).slice(0, 2048),
+      url: shownUrl(tab, url).slice(0, 2048),
       title: "",
       code: -3,
       description: "ERR_ABORTED",
@@ -1901,7 +1905,7 @@ const make = Effect.gen(function* () {
         fileName: suggested.slice(0, 255) || "download",
         path,
         sizeBytes: size,
-        url: ServerBrowserPage.withoutDataPayload(download.url()).slice(0, 2048),
+        url: shownUrl(tab, download.url()).slice(0, 2048),
         completedAt: new Date().toISOString(),
       };
       tab.downloads.push(saved);
@@ -2537,7 +2541,7 @@ const make = Effect.gen(function* () {
     // A desktop failure from before CDP attached is superseded by any navigation we observe.
     if (tab.loadError || !tab.desktop || tab.navigationGeneration > 0) return tab.loadError;
     const reported = desktopChannel.loadFailure({ threadId: tab.threadId, tabId: tab.tabId });
-    return reported && { ...reported, url: ServerBrowserPage.withoutDataPayload(reported.url) };
+    return reported && { ...reported, url: shownUrl(tab, reported.url) };
   };
 
   /** Why a dispatcher's page didn't open, in place of the browser's own code for it. */
@@ -2587,9 +2591,7 @@ const make = Effect.gen(function* () {
         diagnosticUrl.search = "";
         diagnosticUrl.hash = "";
       }
-      const url = diagnosticUrl
-        ? ServerBrowserPage.withoutDataPayload(diagnosticUrl.href)
-        : "the requested page";
+      const url = diagnosticUrl ? shownUrl(tab, diagnosticUrl.href) : "the requested page";
       throw new ServerBrowserPage.ServerBrowserOperationError({
         tag: "PreviewAutomationExecutionError",
         message: `Navigation to ${url} failed: ${failure.description}`,
@@ -2619,7 +2621,7 @@ const make = Effect.gen(function* () {
   };
 
   const statusUrlOf = (tab: ServerTab, loadError = loadErrorOf(tab)): string | null => {
-    const url = ServerBrowserPage.withoutDataPayload(tab.page.url());
+    const url = shownUrl(tab, tab.page.url());
     return loadError?.url ?? (url === "about:blank" ? null : url);
   };
 
@@ -2680,7 +2682,12 @@ const make = Effect.gen(function* () {
       viewportSetting: tab.setting,
       ...(viewport ? { viewport } : {}),
       tabs: [...tabs.values()]
-        .filter((candidate) => candidate.threadId === tab.threadId && candidate.control.isOpen)
+        .filter(
+          (candidate) =>
+            candidate.threadId === tab.threadId &&
+            candidate.control.isOpen &&
+            (tab.hold === null || candidate.hold !== null),
+        )
         .map((candidate) => ({
           tabId: candidate.tabId,
           url: statusUrlOf(candidate),
@@ -3253,6 +3260,7 @@ const make = Effect.gen(function* () {
           request.tabId === undefined
             ? latestThreadTab(request.threadId, request.agentSessionId)
             : tabs.get(tabKey(request.threadId, request.tabId));
+        if (tab) assertHeldFor(request, tab);
         // The tool icon only needs the URL. A busy renderer can hold up title and viewport reads.
         if ((input as { urlOnly?: boolean } | undefined)?.urlOnly === true) {
           tab?.control.assertOpen();
@@ -3691,7 +3699,9 @@ const make = Effect.gen(function* () {
             : ServerBrowserPage.snapshot(rendering),
         );
         const loadError = loadErrorOf(tab);
-        return loadError ? { ...snapshot, url: loadError.url, loadError } : snapshot;
+        return loadError
+          ? { ...snapshot, url: loadError.url, loadError }
+          : { ...snapshot, url: shownUrl(tab, snapshot.url) };
       }
       case "click":
         await recordAction(tab, "click", () =>
@@ -4921,7 +4931,7 @@ const make = Effect.gen(function* () {
           .filter((tab) => tab.threadId === threadId && tab.desktop === null)
           .map((tab) => ({
             tabId: tab.tabId,
-            url: ServerBrowserPage.withoutDataPayload(tab.page.url()),
+            url: shownUrl(tab, tab.page.url()),
           })),
       ),
     ),

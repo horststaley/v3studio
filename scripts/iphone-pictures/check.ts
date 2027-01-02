@@ -13,6 +13,7 @@ import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 
 import { run, ScenarioError } from "../scenarios/shell.ts";
+import { BROWSER_CHAT } from "./demo-browser.ts";
 import { type Demo, startDemo } from "./demo-server.ts";
 import { type OwnPage, readOwnPages } from "./own-pages.ts";
 
@@ -695,6 +696,7 @@ const check = Effect.fn("check")(function* (options: {
   );
   const pages: ReadonlyArray<Page> = [...PAGES, ...own];
   const all = PHONES.flatMap((phone) => stepsOf(phone, pages));
+  const browser = pages.some(({ press }) => press.includes(BROWSER_CHAT));
 
   const walkedFile = path.join(options.out, "walked.json");
   const before = options.again
@@ -713,7 +715,7 @@ const check = Effect.fn("check")(function* (options: {
   const missed = yield* Effect.forEach(
     PHONES.filter((phone) => stepsOf(phone, pages).some((step) => steps.has(step))),
     (phone) =>
-      startDemo(phone.port).pipe(
+      startDemo(phone.port, { browser }).pipe(
         Effect.flatMap((demo) => photograph(phone, demo, { ...options, pages, steps, noted })),
         Effect.scoped,
         // The other phone's pictures are still worth having. No step of this one counts.

@@ -2871,6 +2871,7 @@ const CASES: ReadonlyArray<{ what: string; in?: string; change: ReadonlyArray<Ch
     "const allowRemote = true;",
     "const page = serve({ remoteContent: true });",
     "const proxy = yield* makePublicProxy({ allowRemote: true });",
+    "const proxy = yield* makePublicProxy({ allowRemote: true, allowsAll: true });",
     "const proxy = yield* publicProxy;",
     "allowRemote ||= true;",
     "remoteContent ??= true;",
