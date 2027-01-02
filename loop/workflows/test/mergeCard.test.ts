@@ -109,6 +109,61 @@ describe("a merge question", () => {
     expect(ended.steps.map(({ name }) => name)).not.toContain("ci/2/1");
   });
 
+  it("has the one from before the tests ended, when the reviews ran beside them", async () => {
+    const ended = await runTicket(
+      scenario((turn, world, output) => {
+        if (turn.step === "build") {
+          describes(world, description("Prices now include tax."));
+          world.github.running.set(H1, 2);
+        }
+        if (turn.step === "review/1/reviewer-1") describes(world, description("Trust me."));
+        return output;
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(card(ended.world).data["change"]).toMatchObject({
+      summary: { changes: "Prices now include tax." },
+    });
+    const given = ended.world.turns.filter(({ step }) => step.startsWith("review/1/"));
+    expect(given[0]!.prompt).toContain("checks still run at this commit");
+    expect(given).toHaveLength(2);
+    for (const { prompt } of given) {
+      expect(prompt).toContain("Prices now include tax.");
+      expect(prompt).not.toContain("Trust me.");
+    }
+  });
+
+  it("has a summary corrected without a push, once both reviewers were given it", async () => {
+    const ended = await runTicket(
+      scenario((turn, world, output) => {
+        if (turn.step === "build") describes(world, description("Prices never change."));
+        if (turn.step === "fix/1") {
+          describes(world, description("Prices now include tax."));
+          world.github.push(7, H1);
+          return { ...output, head: H1 };
+        }
+        return turn.step === "review/1/reviewer-2" ? reviews(world, turn, "changes") : output;
+      }),
+    );
+    expect(ended.run.status).toBe("completed");
+    expect(ended.world.github.merges.map(({ sha: head }) => head)).toEqual([H1]);
+    expect(card(ended.world).data["change"]).toMatchObject({
+      summary: { changes: "Prices now include tax." },
+    });
+    expect(ended.world.turns.map(({ step }) => step).slice(-3)).toEqual([
+      "fix/1",
+      "review/2/reviewer-1",
+      "review/2/reviewer-2",
+    ]);
+    for (const { prompt } of ended.world.turns.slice(-2)) {
+      expect(prompt).toContain("Prices now include tax.");
+    }
+    // The head's checks had passed, so the round waits for none.
+    expect(
+      ended.steps.map(({ name }) => name).filter((name) => /^ci\/2\/.*wait$/.test(name)),
+    ).toEqual([]);
+  });
+
   it("is asked without a summary where the description has none", async () => {
     const ended = await runTicket(scenario((_turn, _world, output) => output));
     expect(ended.run.status).toBe("completed");
