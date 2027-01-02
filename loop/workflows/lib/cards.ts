@@ -690,8 +690,8 @@ export const proofLate = (
     readonly purpose: Purpose;
     readonly ticket: string;
     readonly waited: string;
-    /** How far it is, where Aristotle gave its numbers. */
-    readonly far: string | undefined;
+    /** How far it is, or that this couldn't be read. */
+    readonly far: string;
     /** What it refuted so far. */
     readonly refuted?: string | undefined;
     readonly url: string | null;
@@ -727,7 +727,7 @@ export const proofLate = (
       data: {
         ticket: asked.ticket,
         body: [
-          asked.far ?? "How far it is and what it has cost so far couldn't be read.",
+          asked.far,
           "",
           ...(asked.refuted === undefined ? [] : [asked.refuted, ""]),
           "The numbers can stand still for hours and then jump.",

@@ -1107,7 +1107,8 @@ const refutedSoFar = (progress: ProofProgress, room: number): ReadonlyArray<stri
 
 /**
  * How far a run under way was when the loop last looked, as the card that asks whether to wait on
- * says it: undefined where Aristotle gave no numbers. `alone` is a cost it gave without them.
+ * says it. `alone` is what a look gave of the cost without the numbers: null where it couldn't be
+ * read, and undefined where no look asked for it, of which nothing is said.
  */
 export const farNow = (
   progress: ProofProgress | undefined,
@@ -1115,9 +1116,9 @@ export const farNow = (
   alone?: Cost | null,
 ) => {
   if (progress === undefined)
-    return alone === undefined || alone === null
-      ? undefined
-      : `How far it is couldn't be read. ${costLine(alone)}`;
+    return alone === null
+      ? "How far it is and what it has cost so far couldn't be read."
+      : `How far it is couldn't be read.${alone === undefined ? "" : ` ${costLine(alone)}`}`;
   const { proved, refuted, unresolved, open, earlier, changed, at, cost } = progress;
   const costs = cost === undefined ? "" : ` ${costLine(cost)}`;
   // With its day: the card stays as it was asked, and can be read days later.

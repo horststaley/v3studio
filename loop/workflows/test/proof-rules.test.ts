@@ -727,7 +727,14 @@ describe("how a proof reads in the Workflows tab", () => {
     expect(farNow(progressOf([], [], AT), "UTC")).toBe(
       "On Dec 20 at 2:10 PM UTC, Aristotle listed no property of this run yet.",
     );
-    expect(farNow(undefined, "UTC")).toBeUndefined();
+    // An older watch didn't ask for the cost, so the card doesn't say that it couldn't be read.
+    expect(farNow(undefined, "UTC")).toBe("How far it is couldn't be read.");
+    expect(farNow(undefined, "UTC", null)).toBe(
+      "How far it is and what it has cost so far couldn't be read.",
+    );
+    expect(farNow(undefined, "UTC", { credits: 4_120_000, of: "run" })).toBe(
+      "How far it is couldn't be read. Aristotle's run has cost 412 credits so far.",
+    );
   });
 
   it.each([

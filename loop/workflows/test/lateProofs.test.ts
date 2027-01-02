@@ -399,8 +399,8 @@ describe("a restart while that card is open", () => {
       ],
       [
         "cards.ts",
-        "        body: [\n          asked.far ??",
-        '        body: "", was: [\n          asked.far ??',
+        "        body: [\n          asked.far,",
+        '        body: "", was: [\n          asked.far,',
       ],
       ...edits,
     ] as const) {
