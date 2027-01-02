@@ -9,6 +9,7 @@ import {
   dispatcherQuestionsShown,
   dispatcherThreadQuestions,
   needsYouAbout,
+  needsYouGroups,
   needsYouItems,
   type NeedsYouQuestion,
   needsYouQuestionKey,
@@ -298,6 +299,57 @@ describe("needsYouItems", () => {
     expect(
       needsYouItems({ workflows: [{ environmentId: studio, snapshot: undefined }], threads: [] }),
     ).toEqual([]);
+  });
+});
+
+describe("needsYouGroups", () => {
+  const asked = (runId: string, data: { readonly onlyYou?: boolean | string } = {}) =>
+    question(runId, {
+      request: { title: runId, choices: ["Yes"], data },
+    });
+  const groups = (questions: ReadonlyArray<WorkflowQuestion>) =>
+    needsYouGroups(
+      needsYouItems({
+        workflows: [
+          {
+            environmentId: studio,
+            snapshot: { workflows: [], runs: [], questions: [...questions] },
+          },
+        ],
+        threads: [],
+      }),
+    ).map(({ group, items }) => [
+      group,
+      items.map((item) => (item.kind === "question" ? item.question.runId : item.thread.id)),
+    ]);
+
+  it("puts what only the owner can do after the decisions, each as the list has it", () => {
+    expect(groups([asked("app", { onlyYou: true }), asked("merge", {}), asked("design")])).toEqual([
+      ["decide", ["merge", "design"]],
+      ["onlyYou", ["app"]],
+    ]);
+  });
+
+  it("leaves an empty group out", () => {
+    expect(groups([asked("app", { onlyYou: true })])).toEqual([["onlyYou", ["app"]]]);
+    expect(groups([])).toEqual([]);
+  });
+
+  it("takes a question that doesn't say so plainly, and a thread's own, as decisions", () => {
+    const items = needsYouItems({
+      workflows: [
+        {
+          environmentId: studio,
+          snapshot: {
+            workflows: [],
+            runs: [],
+            questions: [asked("odd", { onlyYou: "yes" }), question("bare", { request: "Go on?" })],
+          },
+        },
+      ],
+      threads: [shell("approval", { hasPendingApprovals: true })],
+    });
+    expect(needsYouGroups(items)).toEqual([{ group: "decide", items }]);
   });
 });
 
