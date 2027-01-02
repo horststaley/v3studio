@@ -21,7 +21,7 @@ import { dispatcherThread, ticketRuns } from "./keys.ts";
 import { mergedHere, type ProjectRecord, type WardenRead, wardenView } from "./outside.ts";
 import { isCode } from "./proof.ts";
 import { DispatcherThreads } from "./schemas.ts";
-import { notSites, SITE_PATTERN } from "./sites.ts";
+import { notSites, notSshSites, SITE_PATTERN, SSH_SITE_PATTERN } from "./sites.ts";
 import { settings as wardenSettings } from "./warden.ts";
 
 const Model = Schema.Struct({
@@ -450,6 +450,8 @@ interface Fields {
   readonly dispatcher_sites?: string;
   readonly dispatcher_sites_refused?: string;
   readonly dispatcher_all_sites?: boolean;
+  readonly dispatcher_ssh_sites?: string;
+  readonly dispatcher_ssh_sites_refused?: string;
   readonly dispatcher_thread?: string;
   readonly dispatcher_digest?: boolean;
   readonly dispatcher_digest_times?: string;
@@ -630,6 +632,15 @@ const problems = (
           found.push({
             field,
             message: `Write each site as its name alone, such as docs.example.com or *.example.com, not ${wrong.join(", ")}`,
+          });
+        }
+      }
+      for (const field of ["dispatcher_ssh_sites", "dispatcher_ssh_sites_refused"] as const) {
+        const wrong = notSshSites(fields[field]);
+        if (wrong.length > 0) {
+          found.push({
+            field,
+            message: `Write each site as its whole name, such as git.example.com, not ${wrong.join(", ")}. GitHub is never open over SSH.`,
           });
         }
       }
@@ -1125,10 +1136,10 @@ export const LOOP = {
     dispatcher_sites_refused: {
       kind: "text",
       title: "Sites it may never open",
-      help: "Always closed, even with all other sites open, and it can't ask for them again. Written the same way. Git, npm and its other tools can still reach what the server allows for this project.",
+      help: "Always closed, over SSH too and even with all other sites open, and it can't ask for them again. Written the same way. Git, npm and its other tools can still reach what the server allows for this project.",
       pick: "sites",
       pickHelp:
-        "Always closed, even with all other sites open, and it can't ask for them again. Git, npm and its other tools can still reach what the server allows for this project.",
+        "Always closed, over SSH too and even with all other sites open, and it can't ask for them again. Git, npm and its other tools can still reach what the server allows for this project.",
       pattern: SITE_PATTERN,
       optional: true,
       ...DISPATCHER_MORE,
@@ -1138,6 +1149,28 @@ export const LOOP = {
       title: "Open all other sites",
       help: "It may open every public site without asking, except the ones you closed above. This server and private networks always stay closed.",
       default: false,
+      ...DISPATCHER_MORE,
+    },
+    dispatcher_ssh_sites: {
+      kind: "text",
+      title: "Sites it may open over SSH",
+      help: "It can send and publish there with a key the site accepts. Write each site's whole name, such as git.example.com, with a space between two. Take a name out to close it. The sites above don't include SSH, and GitHub is never open over it.",
+      pick: "sites",
+      pickHelp:
+        "It can send and publish there with a key the site accepts. Each name opens that site alone: remove it to close the site. The sites above don't include SSH. GitHub can't be added: pushes there go through the loop's own checks, over https.",
+      pattern: SSH_SITE_PATTERN,
+      optional: true,
+      ...DISPATCHER_MORE,
+    },
+    dispatcher_ssh_sites_refused: {
+      kind: "text",
+      title: "Sites it may never open over SSH",
+      help: "It can't ask for SSH to them again. Written the same way. Take a name out to let it ask.",
+      pick: "sites",
+      pickHelp:
+        "It can't ask for SSH to them again. Remove a site to let it ask. GitHub can't be added: it is never open over SSH.",
+      pattern: SSH_SITE_PATTERN,
+      optional: true,
       ...DISPATCHER_MORE,
     },
     dispatcher_thread: {

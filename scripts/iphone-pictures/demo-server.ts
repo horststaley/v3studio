@@ -43,7 +43,7 @@ const decodeQuestions = Schema.decodeEffect(
 
 /**
  * A server with made-up projects, threads and tickets, a dispatcher with its background runs, and
- * fifteen questions waiting, until the scope closes.
+ * questions waiting, until the scope closes.
  */
 export const startDemo = Effect.fn("startDemo")(
   function* (port: number) {
@@ -135,6 +135,7 @@ export const startDemo = Effect.fn("startDemo")(
     yield* askForLogin(dbPath);
     yield* linear.bringOver(port);
     // First, so they stand below what the other pictures look for.
+    yield* start("demo-site", { kind: "ssh", project: garden }, "site-ssh");
     for (const kind of ["done", "going", "card"]) {
       yield* start("demo-paid", { kind, project: garden }, `paid-${kind}`);
     }
@@ -168,6 +169,7 @@ export const startDemo = Effect.fn("startDemo")(
       mergeOf(21),
       mergeOf(24),
       "late",
+      "site",
       "paused",
       "prove",
       "spec",

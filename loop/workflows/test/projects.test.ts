@@ -10,7 +10,7 @@ import { declare } from "../../../apps/server/src/workflows/settings.ts";
 import * as WorkflowSettings from "../../../apps/server/src/workflows/WorkflowSettings.ts";
 import "./globals.ts";
 import { fakeGitHub, installAristotle, REPO } from "./harness.ts";
-import { notSites } from "../lib/sites.ts";
+import { notSites, notSshSites } from "../lib/sites.ts";
 import {
   dispatchersOf,
   loadMachine,
@@ -239,6 +239,17 @@ describe("the loop's settings", () => {
         },
       ]);
     }
+    for (const field of ["dispatcher_ssh_sites", "dispatcher_ssh_sites_refused"]) {
+      expect(refusals(field, "git.example.com")).toEqual([]);
+      expect(refusals(field, "git.example.com *.example.org ssh.github.com")).toEqual([
+        {
+          entry: "example",
+          field,
+          message:
+            "Write each site as its whole name, such as git.example.com, not *.example.org, ssh.github.com. GitHub is never open over SSH.",
+        },
+      ]);
+    }
   });
   it("refuses two reviewers on one model", () => {
     const reviewers = example.projects.example["reviewers"] as ReadonlyArray<{
@@ -451,6 +462,26 @@ describe("how the loop's settings are picked", () => {
       "*.com*",
     ]) {
       expect([site, allowed.test(site), notSites(site)]).toEqual([site, false, [site]]);
+    }
+  });
+
+  it("with sites over SSH by their whole names, and never GitHub", () => {
+    const { dispatcher_ssh_sites: open, dispatcher_ssh_sites_refused: never } = LOOP.fields;
+    expect([open.pick, never.pick, never.pattern]).toEqual(["sites", "sites", open.pattern]);
+    const allowed = new RegExp(open.pattern);
+    for (const site of ["git.example.com", "a-b.example.co.uk", "notgithub.com"]) {
+      expect([site, allowed.test(site), notSshSites(site)]).toEqual([site, true, []]);
+    }
+    for (const site of [
+      "*.example.com",
+      "github.com",
+      "ssh.github.com",
+      "git@git.example.com",
+      "git.example.com:22",
+      "localhost",
+      "10.0.0.1",
+    ]) {
+      expect([site, allowed.test(site), notSshSites(site)]).toEqual([site, false, [site]]);
     }
   });
 });

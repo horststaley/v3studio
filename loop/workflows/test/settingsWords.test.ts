@@ -155,6 +155,7 @@ describe("the words of the loop's settings page", () => {
       ],
       dispatcher_sites: "https://example.com/a",
       dispatcher_sites_refused: "https://example.com/a",
+      dispatcher_ssh_sites: "github.com",
       dispatcher_digest_times: "8.30",
       dispatcher_weekly_time: "soon",
       dispatcher_zone: "Paris time",

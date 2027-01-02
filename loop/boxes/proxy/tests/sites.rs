@@ -102,6 +102,15 @@ fn lists(all: bool, allowed: &[&str], refused: &[&str]) -> Lists {
         all,
         allowed: own(allowed),
         refused: own(refused),
+        ssh: Some(Vec::new()),
+    }
+}
+
+/// Lists that open `ssh` over SSH, and nothing else but what `lists` does.
+fn over_ssh(ssh: &[&str], lists: Lists) -> Lists {
+    Lists {
+        ssh: Some(ssh.iter().map(|e| (*e).to_owned()).collect()),
+        ..lists
     }
 }
 
@@ -237,8 +246,19 @@ fn rest(mut from: TcpStream) -> String {
 
 #[test]
 fn a_session_that_is_no_dispatcher_s_opens_no_tunnel_and_asks_for_no_lists() {
-    let r = rig(None, Some(lists(true, &["example.com"], &[])));
-    for target in ["example.com:443", "example.com", "[::1]:443"] {
+    let r = rig(
+        None,
+        Some(over_ssh(
+            &["example.com"],
+            lists(true, &["example.com"], &[]),
+        )),
+    );
+    for target in [
+        "example.com:443",
+        "example.com:22",
+        "example.com",
+        "[::1]:443",
+    ] {
         assert_eq!(
             r.answer(target),
             "HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain; charset=utf-8\r\n\
@@ -332,11 +352,30 @@ fn the_lists_decide_and_a_refusal_says_what_to_do() {
 }
 
 #[test]
-fn what_is_no_public_site_on_443_is_refused_whatever_the_lists_say() {
-    let r = dispatcher(lists(true, &["localhost", "x.loop.internal"], &[]));
+fn what_is_no_public_site_is_refused_whatever_the_lists_say() {
+    let names = [
+        "localhost",
+        "x.loop.internal",
+        "github.com",
+        "gist.github.com",
+        "ssh.github.com",
+    ];
+    let r = dispatcher(over_ssh(&names, lists(true, &names, &[])));
     for (target, status, says) in [
-        ("example.com:80", 403, "only port 443"),
+        (
+            "example.com:80",
+            403,
+            "only ports 443 (https) and 22 (SSH) are open, not 80",
+        ),
         ("example.com:8443", 403, "not 8443"),
+        // GitHub answers SSH on one of its names' port 443 too.
+        ("github.com:22", 403, "GitHub isn't reached over SSH"),
+        ("GitHub.com.:22", 403, "GitHub isn't reached over SSH"),
+        ("gist.github.com:22", 403, "GitHub isn't reached over SSH"),
+        ("ssh.github.com:22", 403, "GitHub isn't reached over SSH"),
+        ("SSH.github.com:443", 403, "GitHub isn't reached over SSH"),
+        ("localhost:22", 403, "localhost is this machine's"),
+        ("10.0.0.7:22", 403, "an IP address"),
         ("127.0.0.1:443", 403, "an IP address"),
         ("1.2.3.4.:443", 403, "an IP address"),
         ("2130706433:443", 403, "an IP address"),
@@ -375,7 +414,96 @@ fn what_is_no_public_site_on_443_is_refused_whatever_the_lists_say() {
 }
 
 #[test]
+fn only_a_yes_over_ssh_opens_port_22_and_it_opens_that_alone() {
+    let r = dispatcher(over_ssh(
+        &["git.example.com", "no.example.com"],
+        lists(false, &["web.example.com"], &["no.example.com"]),
+    ));
+    for (target, says) in [
+        (
+            "web.example.com:22",
+            "the owner hasn't allowed web.example.com over SSH: unless they said no to it, \
+             ask with t3_dispatch, action `site`, with `ssh` true",
+        ),
+        (
+            "git.example.com:443",
+            "the owner hasn't allowed git.example.com: ask with t3_dispatch, action `site`",
+        ),
+        ("no.example.com:22", "the owner said no to no.example.com"),
+    ] {
+        let answer = r.answer(target);
+        assert!(
+            answer.starts_with(&format!("HTTP/1.1 403 {says}\r\n")),
+            "{target}: {answer}"
+        );
+    }
+    assert!(r.untouched());
+
+    let (near, mut far) = r.open("Git.example.com:22");
+    far.write_all(b"SSH-2.0-test\r\n").unwrap();
+    drop(far);
+    assert_eq!(rest(near), "SSH-2.0-test\r\n");
+    assert_eq!(
+        *r.net.dialled.lock().unwrap(),
+        ["140.82.112.3:22".parse().unwrap()]
+    );
+    let end = r.ended();
+    assert!(
+        end.contains(r#""host":"git.example.com","port":22,"#),
+        "{end}"
+    );
+    let allowed = r
+        .lines()
+        .into_iter()
+        .find(|l| l.contains(r#""allow""#))
+        .unwrap();
+    assert!(
+        allowed.contains(r#""port":22,"route":null,"decision":"allow","reason":"a site the owner allows over SSH""#),
+        "{allowed}"
+    );
+
+    // All sites is never SSH, and lists older than SSH sites open https as ever.
+    let all = dispatcher(lists(true, &[], &[]));
+    assert!(
+        all.answer("git.example.com:22")
+            .contains("over SSH: unless they said no")
+    );
+    assert!(all.untouched());
+    let older = dispatcher(Lists {
+        ssh: None,
+        ..lists(true, &[], &[])
+    });
+    let answer = older.answer("git.example.com:22");
+    assert!(
+        answer.starts_with(
+            "HTTP/1.1 503 this server can't open sites over SSH yet: it needs an update"
+        ),
+        "{answer}"
+    );
+    assert!(older.untouched());
+    older.open("git.example.com:443");
+}
+
+#[test]
 fn a_site_that_leads_anywhere_near_is_never_dialled() {
+    let hosts = [
+        "private.example.com",
+        "metadata.example.com",
+        "mixed.example.com",
+        "machine.example.com",
+        "neighbour.example.com",
+        "router.example.com",
+    ];
+    let r = dispatcher(over_ssh(&hosts, lists(false, &[], &[])));
+    for host in hosts {
+        let answer = r.answer(&format!("{host}:22"));
+        assert!(
+            answer.starts_with("HTTP/1.1 403 the host resolves to"),
+            "{host}: {answer}"
+        );
+    }
+    assert!(r.net.dialled.lock().unwrap().is_empty());
+
     let r = dispatcher(lists(true, &[], &[]));
     for (host, status) in [
         ("private.example.com", 403),
@@ -429,6 +557,28 @@ fn a_tunnel_closes_once_its_site_is_refused_or_the_lists_can_t_be_had() {
         assert!(took < Duration::from_secs(12), "{took:?}");
         r.ended();
     }
+}
+
+#[test]
+fn an_ssh_tunnel_closes_once_its_site_is_taken_back_though_https_stays_open() {
+    let open = lists(true, &["git.example.com"], &[]);
+    let r = dispatcher(over_ssh(&["git.example.com"], open.clone()));
+    let (near, far) = r.open("git.example.com:22");
+    let (_web, _web_far) = r.open("git.example.com:443");
+    *r.sites.lists.lock().unwrap() = Some(open);
+    let started = Instant::now();
+    assert_eq!(rest(near), "");
+    assert_eq!(rest(far), "");
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(12), "{took:?}");
+    assert!(r.ended().contains(r#""port":22"#));
+    thread::sleep(OVER_FIVE);
+    let ends = r
+        .lines()
+        .iter()
+        .filter(|l| l.contains("\"tunnel\""))
+        .count();
+    assert_eq!(ends, 1);
 }
 
 #[test]

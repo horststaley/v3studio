@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { afterAnswer, notSites } from "../lib/sites.ts";
+import { afterAnswer, notSites, notSshSites } from "../lib/sites.ts";
 
 describe("a dispatcher's sites in the loop's settings", () => {
   it("names the words that are no site", () => {
@@ -22,13 +22,20 @@ describe("a dispatcher's sites in the loop's settings", () => {
     expect(notSites(`${longest} *.${longest} a${longest}`)).toEqual([`a${longest}`]);
   });
 
+  it("takes one whole name for SSH, and never GitHub's", () => {
+    expect(notSshSites("git.example.com, notgithub.com github.com.example.org")).toEqual([]);
+    const wrong = ["*.example.com", "git.example.com:22", "github.com", "ssh.github.com"];
+    expect(notSshSites(["git.example.com", ...wrong].join(" "))).toEqual(wrong);
+  });
+
   /** An entry of project `p-1` after an answer about `site`, without its project. */
   const after = (
     fields: Record<string, string>,
     site: string,
     answer: Parameters<typeof afterAnswer>[3],
+    ssh?: boolean,
   ) => {
-    const made = afterAnswer({ values: { project: "p-1", ...fields } }, "p-1", site, answer);
+    const made = afterAnswer({ values: { project: "p-1", ...fields } }, "p-1", site, answer, ssh);
     const { project, ...values } = made!.values;
     expect(project).toBe("p-1");
     return { values, shut: made!.shut };
@@ -48,6 +55,25 @@ describe("a dispatcher's sites in the loop's settings", () => {
       values: { ...fields, dispatcher_all_sites: true },
       shut: null,
     });
+  });
+
+  it("keeps an answer about SSH apart from the sites over https", () => {
+    const site = "git.example.com";
+    const fields = { dispatcher_sites: site };
+    const open = { dispatcher_ssh_sites: site, dispatcher_ssh_sites_refused: "" };
+    expect(after(fields, site, "site", true)).toEqual({
+      values: { ...fields, ...open },
+      shut: null,
+    });
+    expect(after({ ...fields, ...open }, site, "no", true).values).toEqual({
+      ...fields,
+      dispatcher_ssh_sites: "",
+      dispatcher_ssh_sites_refused: site,
+    });
+    expect(after({ dispatcher_ssh_sites_refused: site }, site, "site", true).values).toEqual(open);
+    expect(after({ dispatcher_sites_refused: "*.example.com" }, site, "site", true).shut).toBe(
+      "*.example.com",
+    );
   });
 
   it("names the No that keeps a site closed after a Yes", () => {

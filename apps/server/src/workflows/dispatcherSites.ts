@@ -60,6 +60,14 @@ const SITE_NAME = new RegExp(`^${NAME}$`);
 /** A site as the owner lists it: its name, or `*.` and a name for it and every site under it. */
 const SITE = new RegExp(`^(?:\\*\\.)?(?=.{1,253}$)${NAME}$`);
 
+/** GitHub, which no dispatcher reaches over SSH: its pushes go through the loop's gate. */
+export const isGitHub = (site: string) => site === "github.com" || site.endsWith(".github.com");
+
+/** A dispatcher's sites, with those its owner said no to over SSH, which it can't ask for again. */
+export type DispatcherSiteLists = WorkflowDispatcherSites & {
+  readonly sshRefused: ReadonlyArray<string>;
+};
+
 export const isSiteName = (text: string) => text.length <= 253 && SITE_NAME.test(text);
 
 const words = (setting: Schema.Json | undefined): ReadonlyArray<string> =>
@@ -74,18 +82,23 @@ const words = (setting: Schema.Json | undefined): ReadonlyArray<string> =>
  * The sites a dispatcher's settings give it. A word that is no site's name allows nothing; among
  * the refused it stays, and the proxy then lets nothing out rather than overlook a No.
  */
-export const sitesOf = (
-  values: Readonly<Record<string, Schema.Json>>,
-): WorkflowDispatcherSites => ({
-  all: values["dispatcher_all_sites"] === true,
-  allowed: [
-    ...new Set([
-      ...USUAL_SITES,
-      ...words(values["dispatcher_sites"]).filter((word) => SITE.test(word)),
-    ]),
-  ],
-  refused: [...new Set(words(values["dispatcher_sites_refused"]))],
-});
+export const sitesOf = (values: Readonly<Record<string, Schema.Json>>): DispatcherSiteLists => {
+  const sshRefused = words(values["dispatcher_ssh_sites_refused"]);
+  return {
+    all: values["dispatcher_all_sites"] === true,
+    allowed: [
+      ...new Set([
+        ...USUAL_SITES,
+        ...words(values["dispatcher_sites"]).filter((word) => SITE.test(word)),
+      ]),
+    ],
+    refused: [...new Set(words(values["dispatcher_sites_refused"]))],
+    ssh: [...new Set(words(values["dispatcher_ssh_sites"]))].filter(
+      (word) => isSiteName(word) && !isGitHub(word) && !sshRefused.includes(word),
+    ),
+    sshRefused,
+  };
+};
 
 const covers = (listed: ReadonlyArray<string>, site: string) =>
   listed.some((one) =>
@@ -100,6 +113,17 @@ export const standingOf = (
   covers(sites.refused, site)
     ? "refused"
     : sites.all || covers(sites.allowed, site)
+      ? "allowed"
+      : "unasked";
+
+/** Where `site` stands over SSH, which no Yes to it over https, or to all sites, opens. */
+export const sshStandingOf = (
+  sites: DispatcherSiteLists,
+  site: string,
+): "allowed" | "refused" | "unasked" =>
+  covers(sites.refused, site) || sites.sshRefused.includes(site)
+    ? "refused"
+    : sites.ssh.includes(site)
       ? "allowed"
       : "unasked";
 
@@ -137,7 +161,7 @@ export class DispatcherSites extends Context.Service<
     readonly of: (
       projectId: ProjectId,
     ) => Effect.Effect<
-      WorkflowDispatcherSites | null,
+      DispatcherSiteLists | null,
       Effect.Error<ReturnType<Workflows.Workflows["Service"]["stored"]>>
     >;
   }

@@ -182,6 +182,7 @@ export const placeLoop = Effect.fn("placeLoop")(function* (
       `import { SUMMARY_END, SUMMARY_START } from "./loop/lib/keys.ts";`,
       `import { loginBody } from "./loop/lib/loginCard.ts";`,
       `import { LOOP } from "./loop/lib/projects.ts";`,
+      `import { siteCard } from "./loop/lib/sites.ts";`,
       `import { cardPoints, readSummary } from "./loop/lib/summary.ts";`,
       `import { mergeNote } from "./loop/lib/words.ts";`,
       `T3.settings("loop", LOOP);`,
