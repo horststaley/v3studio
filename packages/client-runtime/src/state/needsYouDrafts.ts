@@ -17,24 +17,19 @@ export type NeedsYouDraft =
 
 interface Kept {
   readonly draft: NeedsYouDraft;
+  /** The `since` of the item it was written on, null for one that the list left out. */
+  readonly since: string | null;
   /** Its card stopped waiting with no answer from here: kept only to show what was written. */
   readonly left: boolean;
 }
 type NeedsYouDrafts = ReadonlyMap<string, Kept>;
-
-function withDraft(drafts: NeedsYouDrafts, itemKey: string, draft: NeedsYouDraft | null) {
-  const next = new Map(drafts);
-  if (draft === null) next.delete(itemKey);
-  else next.set(itemKey, { draft, left: false });
-  return next;
-}
 
 /**
  * Each waiting item's draft by the item's key, until its answer is taken here or anywhere else.
  * Kept outside the card, which a folding phone takes from beside the list to its own page.
  */
 export function createNeedsYouDrafts(input: {
-  readonly itemsAtom: Atom.Atom<ReadonlyArray<{ readonly key: string }>>;
+  readonly itemsAtom: Atom.Atom<ReadonlyArray<{ readonly key: string; readonly since: string }>>;
   /**
    * Whether an item missing from the list no longer waits. A new connection starts from the threads
    * saved on the phone, and a server lists only its newest waiting runs.
@@ -65,7 +60,21 @@ export function createNeedsYouDrafts(input: {
       .map(([key]) => key)
       .filter((key) => !waiting.has(key) && get(input.listIsWhole(key)));
   });
+  /** Kept to read, while its thread asks for something else by now. */
+  const outdatedAtom = Atom.make((get) => {
+    const drafts = get(draftsAtom);
+    if (drafts.size === 0) return [];
+    return get(input.itemsAtom).flatMap(({ key, since }) => {
+      const kept = drafts.get(key);
+      return kept?.left === true && kept.since !== null && kept.since !== since ? [key] : [];
+    });
+  });
   const dropAnsweredAtom = Atom.make((get) => {
+    get.subscribe(outdatedAtom, (outdated) => {
+      if (outdated.length === 0) return;
+      const drafts = [...get.once(draftsAtom)];
+      get.set(draftsAtom, new Map(drafts.filter(([key]) => !outdated.includes(key))));
+    });
     get.subscribe(answeredAtom, (answered) => {
       if (answered.length > 0) get.set(leaveAtom, answered);
     });
@@ -77,8 +86,13 @@ export function createNeedsYouDrafts(input: {
         const kept = get(draftsAtom).get(itemKey);
         return kept === undefined || kept.left ? null : kept.draft;
       },
-      (ctx, draft: NeedsYouDraft | null) =>
-        ctx.set(draftsAtom, withDraft(ctx.get(draftsAtom), itemKey, draft)),
+      (ctx, draft: NeedsYouDraft | null) => {
+        const next = new Map(ctx.get(draftsAtom));
+        const item = ctx.get(input.itemsAtom).find(({ key }) => key === itemKey);
+        if (draft === null) next.delete(itemKey);
+        else next.set(itemKey, { draft, since: item?.since ?? null, left: false });
+        ctx.set(draftsAtom, next);
+      },
     ),
   );
   /** The answer begun on an item, also once the item no longer waits: null once one was sent. */

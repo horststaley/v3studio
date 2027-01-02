@@ -33,7 +33,7 @@ describe("a started answer in Needs you", () => {
         return () => {};
       },
     });
-    const items = Atom.make([{ key: rain }, { key: beds }]).pipe(Atom.keepAlive);
+    const items = Atom.make([rain, beds].map((key) => ({ key, since: "1" }))).pipe(Atom.keepAlive);
     const whole = Atom.make(true).pipe(Atom.keepAlive);
     const { draftAtom, begunAtom, leaveAtom } = createNeedsYouDrafts({
       itemsAtom: items,
@@ -46,10 +46,10 @@ describe("a started answer in Needs you", () => {
       begun: (key: string) => registry.get(begunAtom(key)),
       answered: (key: string) => registry.set(draftAtom(key), null),
       leave: (key: string) => registry.set(leaveAtom, [key]),
-      list: (keys: ReadonlyArray<string>) =>
+      list: (keys: ReadonlyArray<string>, since = "1") =>
         registry.set(
           items,
-          keys.map((key) => ({ key })),
+          keys.map((key) => ({ key, since })),
         ),
       listIsWhole: (isWhole: boolean) => registry.set(whole, isWhole),
       closeCard: () => {
@@ -89,6 +89,18 @@ describe("a started answer in Needs you", () => {
     leave(rain);
     list([beds]);
     expect([read(rain), begun(rain)]).toEqual([null, draft]);
+  });
+
+  it("isn't there to read on what its thread asks next, whether its card went away between or not", () => {
+    for (const between of [[beds], [rain, beds]]) {
+      const { begun, leave, list } = drafts();
+      leave(rain);
+      list(between);
+      expect(begun(rain)).toEqual(draft);
+      list([rain, beds], "2");
+      list([beds], "2");
+      expect(begun(rain)).toBeNull();
+    }
   });
 
   it("leaves nothing to read once it was sent, also when its card went away first", () => {

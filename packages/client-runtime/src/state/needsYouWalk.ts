@@ -8,8 +8,11 @@ export const NEEDS_YOU_REST_MS = 500;
 
 /** Going from one waiting card to the next, through the list as it stood when the first was opened. */
 export interface NeedsYouWalk {
-  /** The cards' keys in the order they come: from the first opened down, then those above it. */
-  readonly cards: ReadonlyArray<string>;
+  /**
+   * The cards by their items' keys, in the order they come: from the first opened down, then those
+   * above it. One that was answered or went away isn't `live`: its thread asks again on a new card.
+   */
+  readonly cards: ReadonlyArray<{ readonly key: string; readonly live: boolean }>;
   /** How many of `cards` waited at the start; the rest joined later. */
   readonly waited: number;
   /** Where in the list the first opened card stood, from 0. */
@@ -34,7 +37,7 @@ const isAnswered = (walk: NeedsYouWalk | null, item: Waiting) =>
   walk !== null && walk.answered[item.key] === item.since;
 
 export const needsYouOpenKey = (walk: NeedsYouWalk | null): string | undefined =>
-  walk?.cards[walk.at];
+  walk?.cards[walk.at]?.key;
 
 /** Whether no walk is under way: none was begun, or it went past its last card. */
 export const needsYouWalkOver = (walk: NeedsYouWalk | null): boolean =>
@@ -60,10 +63,10 @@ export function needsYouWalkFrom(
   );
   const first = waiting.findIndex((item) => item.key === key);
   if (first === -1) return before;
-  const keys = waiting.map((item) => item.key);
+  const cards = waiting.map((item) => ({ key: item.key, live: true }));
   return {
-    cards: [...keys.slice(first), ...keys.slice(0, first)],
-    waited: keys.length,
+    cards: [...cards.slice(first), ...cards.slice(0, first)],
+    waited: cards.length,
     first,
     at: 0,
     opening: (before?.opening ?? 0) + 1,
@@ -78,32 +81,42 @@ export function needsYouWalkFrom(
   };
 }
 
-/** The walk with the cards at its end that wait and aren't in it yet: new ones, and a thread that asks again. */
+/**
+ * The walk with the cards at its end that wait and aren't in it yet: new ones, and a thread that asks
+ * again. Not by `since`, which moves on while an approval waits.
+ */
 function joined(walk: NeedsYouWalk, items: ReadonlyArray<NeedsYouItem>): NeedsYouWalk {
-  const joining = needsYouInOrder(items)
-    .filter((item) =>
-      item.key in walk.answered ? !isAnswered(walk, item) : !walk.cards.includes(item.key),
-    )
-    .map((item) => item.key);
+  const live = new Set(walk.cards.filter((card) => card.live).map((card) => card.key));
+  const joining = needsYouInOrder(items).filter(
+    (item) => !live.has(item.key) && !isAnswered(walk, item),
+  );
   if (joining.length === 0) return walk;
-  return {
-    ...walk,
-    cards: [...walk.cards, ...joining],
-    answered: Object.fromEntries(
-      Object.entries(walk.answered).filter(([key]) => !joining.includes(key)),
-    ),
-  };
+  return { ...walk, cards: [...walk.cards, ...joining.map(({ key }) => ({ key, live: true }))] };
 }
+
+/** The walk once those of its cards no longer wait for what they came for. */
+const ended = (walk: NeedsYouWalk, ends: (key: string, index: number) => boolean) => ({
+  ...walk,
+  cards: walk.cards.map((card, index) =>
+    card.live && ends(card.key, index) ? { ...card, live: false } : card,
+  ),
+});
 
 /** The next card that still waits, new ones last; past the end when there is none. */
 function nextCard(
   before: NeedsYouWalk,
   items: ReadonlyArray<NeedsYouItem>,
+  isGone: (key: string) => boolean,
   passed: string | null = null,
 ): NeedsYouWalk {
-  const walk = joined(before, items);
+  const walk = joined(
+    ended(before, (key, index) => index === before.at && isGone(key)),
+    items,
+  );
   const waiting = new Set(items.filter((item) => !isAnswered(walk, item)).map((item) => item.key));
-  const next = walk.cards.findIndex((key, index) => index > walk.at && waiting.has(key));
+  const next = walk.cards.findIndex(
+    (card, index) => index > walk.at && card.live && waiting.has(card.key),
+  );
   return {
     ...walk,
     at: next === -1 ? walk.cards.length : next,
@@ -118,10 +131,17 @@ function nextCard(
 function afterAnswer(
   walk: NeedsYouWalk,
   items: ReadonlyArray<NeedsYouItem>,
+  isGone: (key: string) => boolean,
   item: Waiting,
 ): NeedsYouWalk {
-  const noted = { ...walk, answered: { ...walk.answered, [item.key]: item.since } };
-  if (needsYouOpenKey(walk) === item.key) return nextCard(noted, items);
+  const now = items.find((each) => each.key === item.key);
+  // Its thread can have asked again before the answer came back.
+  const asksAgain = now !== undefined && now.since !== item.since;
+  const noted = {
+    ...ended(walk, (key, index) => key === item.key && (index <= walk.at || !asksAgain)),
+    answered: { ...walk.answered, [item.key]: item.since },
+  };
+  if (needsYouOpenKey(walk) === item.key) return nextCard(noted, items, isGone);
   // The list let go of it before its answer came back, so the walk had already gone on.
   return noted.passed === item.key ? { ...noted, passed: null } : noted;
 }
@@ -169,6 +189,10 @@ export function createNeedsYouWalk(input: {
     const item = items.find((each) => each.key === key);
     return item !== undefined && answerStarted(item, read(input.draftAtom(item.key)));
   };
+  const goneFrom =
+    (items: ReadonlyArray<NeedsYouItem>, read: (isWhole: Atom.Atom<boolean>) => boolean) =>
+    (key: string) =>
+      !items.some((item) => item.key === key) && read(input.listIsWhole(key));
   const openKeyAtom = Atom.make((get) => needsYouOpenKey(get(stateAtom)));
   const openCardAtom = Atom.make((get) => {
     const key = get(openKeyAtom);
@@ -179,11 +203,27 @@ export function createNeedsYouWalk(input: {
     }
     return isStarted(items, key, get) ? "started" : "waiting";
   });
+  const endedAtom = Atom.make((get) => {
+    const walk = get(stateAtom);
+    const isGone = goneFrom(get(input.itemsAtom), get);
+    // The open card is the person's to leave.
+    return (walk?.cards ?? [])
+      .filter((card, index) => card.live && index !== walk?.at && isGone(card.key))
+      .map((card) => card.key);
+  });
   const followAtom = Atom.make((get) => {
     // At once, so the total counts a card that goes away again, and the cards stand as they came.
     get.subscribe(input.itemsAtom, (items) => {
       const walk = get.once(stateAtom);
       if (walk !== null && !needsYouWalkOver(walk)) get.set(stateAtom, joined(walk, items));
+    });
+    get.subscribe(endedAtom, (keys) => {
+      const walk = get.once(stateAtom);
+      if (walk === null || keys.length === 0) return;
+      get.set(
+        stateAtom,
+        ended(walk, (key, index) => index !== walk.at && keys.includes(key)),
+      );
     });
     get.subscribe(openCardAtom, (card) => {
       const walk = get.once(stateAtom);
@@ -193,7 +233,8 @@ export function createNeedsYouWalk(input: {
       if (card === "started") get.set(stateAtom, { ...walk, started: true });
       if (card !== "gone") return;
       const items = get.once(input.itemsAtom);
-      const next = nextCard(walk, items, key);
+      const isGone = goneFrom(items, (atom) => get.once(atom));
+      const next = nextCard(walk, items, isGone, key);
       get.set(stateAtom, {
         ...next,
         started: isStarted(items, needsYouOpenKey(next), (atom) => get.once(atom)),
@@ -208,14 +249,15 @@ export function createNeedsYouWalk(input: {
     (ctx, step: NeedsYouStep) => {
       const walk = ctx.get(stateAtom);
       const items = ctx.get(input.itemsAtom);
+      const isGone = goneFrom(items, (atom) => ctx.get(atom));
       const next =
         step.type === "open"
           ? needsYouWalkFrom(items, step.key, step.byItself === true, walk)
           : walk === null
             ? null
             : step.type === "next"
-              ? nextCard(walk, items)
-              : afterAnswer(walk, items, step.item);
+              ? nextCard(walk, items, isGone)
+              : afterAnswer(walk, items, isGone, step.item);
       ctx.set(
         stateAtom,
         next === null || next.started

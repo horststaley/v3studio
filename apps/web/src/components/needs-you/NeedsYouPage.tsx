@@ -210,7 +210,7 @@ export function NeedsYouPage() {
     held === undefined &&
     !isNotified &&
     walk !== null &&
-    walk.cards.slice(0, walk.at).includes(search.item);
+    walk.cards.slice(0, walk.at).some((card) => card.key === search.item);
   const followed =
     behind || (linked === undefined && search.item !== undefined && search.item === walkKey);
   const walking =

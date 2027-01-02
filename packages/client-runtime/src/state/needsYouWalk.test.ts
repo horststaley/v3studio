@@ -140,18 +140,23 @@ describe("going from one waiting card to the next", () => {
     expect([app.opened(), app.place()]).toEqual(["early", "3 of 3"]);
   });
 
-  it("takes new cards as they come, and still counts one that went away again", () => {
+  it("takes new cards in the order they come", () => {
     const app = walking(rain);
     app.open(rain);
     app.list(rain, frost);
-    app.list(rain, beds, frost);
-    app.list(rain, beds);
-    expect(app.place()).toBe("1 of 3");
     app.list(rain, beds, frost);
     app.skip();
     expect([app.opened(), app.place()]).toEqual(["frost", "2 of 3"]);
     app.skip();
     expect([app.opened(), app.place()]).toEqual(["beds", "3 of 3"]);
+  });
+
+  it("still counts a new card that went away again", () => {
+    const app = walking(rain);
+    app.open(rain);
+    app.list(rain, frost);
+    app.list(rain);
+    expect(app.place()).toBe("1 of 2");
   });
 
   it("passes over a card that was answered elsewhere, without counting down", () => {
@@ -219,6 +224,65 @@ describe("going from one waiting card to the next", () => {
     expect([app.opened(), app.place()]).toEqual(["beds", "2 of 3"]);
     app.answer(beds);
     expect([app.opened(), app.place()]).toEqual(["rain", "3 of 3"]);
+  });
+
+  it("takes a thread that asks again as new, also when it was answered elsewhere before its turn", () => {
+    const app = walking(rain, beds, frost);
+    app.open(rain);
+    app.list(rain, frost);
+    app.list(rain, frost, item("beds", 9));
+    expect(app.place()).toBe("1 of 4");
+    app.skip();
+    expect([app.opened(), app.place()]).toEqual(["frost", "3 of 4"]);
+    app.list(rain, item("beds", 9));
+    expect([app.opened(), app.place()]).toEqual(["beds", "4 of 4"]);
+  });
+
+  it("shows a thread once that asks again after an answer to it out of turn", () => {
+    const app = walking(rain, beds, frost);
+    app.open(rain);
+    app.answer(beds);
+    app.list(rain, frost, item("beds", 9));
+    app.skip();
+    expect([app.opened(), app.place()]).toEqual(["frost", "3 of 4"]);
+    app.skip();
+    expect([app.opened(), app.place()]).toEqual(["beds", "4 of 4"]);
+    app.skip();
+    expect(app.opened()).toBeUndefined();
+  });
+
+  it("counts a thread once whose approval waits while the thread goes on", () => {
+    const app = walking(rain, beds);
+    app.open(rain);
+    app.list(rain, item("beds", 7));
+    app.list(rain, item("beds", 8));
+    expect(app.place()).toBe("1 of 2");
+    app.skip();
+    expect([app.opened(), app.place()]).toEqual(["beds", "2 of 2"]);
+  });
+
+  it("keeps a card's place when only the connection was lost", () => {
+    const app = walking(rain, beds, frost);
+    app.open(rain);
+    app.listIsWhole(false);
+    app.list(rain);
+    app.list(rain, beds, frost);
+    app.listIsWhole(true);
+    app.skip();
+    expect([app.opened(), app.place()]).toEqual(["beds", "2 of 3"]);
+  });
+
+  it("takes a thread that asks again before its answer came back", () => {
+    const app = walking(rain, beds);
+    app.open(rain);
+    app.list(beds);
+    app.list(beds, item("rain", 9));
+    app.answer(rain);
+    expect([app.opened(), app.place()]).toEqual(["beds", "2 of 3"]);
+    app.skip();
+    expect([app.opened(), app.place()]).toEqual(["rain", "3 of 3"]);
+    app.skip();
+    expect(app.opened()).toBeUndefined();
   });
 
   it("counts every opening, also of the same card in the next walk", () => {
