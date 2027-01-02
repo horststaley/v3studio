@@ -889,7 +889,7 @@ a tab, frame or popup and after each redirect, comes only from a site open to th
 read at most five seconds old, and open connections are judged again as often. What a page loads
 besides comes from any public site not refused, so an open page can pass on what is typed into it.
 The server can't know a public address that only leads to it through a router: list that name among
-the sites the dispatcher may never open. GitHub's cookies are removed before each request to it.
+the sites the dispatcher may never open. GitHub's cookies are removed before each request to it and with each answer.
 
 Nothing it reads widens what it may do: a ticket's text can't approve itself. A V3 Studio project
 with a dispatcher on has one loop entry: the settings refuse another entry in it. Of settings saved

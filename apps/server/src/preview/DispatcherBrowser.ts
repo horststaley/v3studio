@@ -52,7 +52,8 @@ const studioHosts = Effect.gen(function* () {
 
 /** Why no stored login of the owner's goes to `site` for a dispatcher; null when one may. */
 export const neverSignsIn = Effect.fn("DispatcherBrowser.neverSignsIn")(function* (site: string) {
-  const host = URL.parse(`https://${site}`)?.hostname ?? site;
+  // A name with a dot at its end leads to the same place.
+  const host = (URL.parse(`https://${site}`)?.hostname ?? site).replace(/\.$/, "");
   if (isGitHub(host)) {
     return "A project's dispatcher is never signed in to GitHub, so the owner wasn't asked. Read GitHub signed out in the browser, and use `git` and `gh` in your box for the rest.";
   }

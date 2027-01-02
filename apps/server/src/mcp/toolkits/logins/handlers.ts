@@ -397,19 +397,11 @@ const giveKey = Effect.fn("logins.giveKey")(function* (
 
 const signIn = Effect.fn("logins.signIn")(function* (
   asked: Asked,
-  {
-    threadId,
-    tabId,
-    agentSessionId,
-  }: {
-    readonly threadId: ThreadId;
-    readonly tabId: string;
-    readonly agentSessionId: string;
-  },
+  page: { readonly threadId: ThreadId; readonly tabId: string; readonly agentSessionId: string },
 ) {
   const { asker, login, reason, dispatcher } = asked;
-  const at = { threadId, tabId, agentSessionId, dispatcher };
-  const tab = tabId;
+  const { threadId, tabId: tab } = page;
+  const at = { ...page, dispatcher };
   if (!showsAsWritten(tab) || tab.includes(" ")) return yield* invalid("There is no such tab.");
   const browser = yield* ServerBrowser.ServerBrowser;
   const store = yield* LoginStore.LoginStore;

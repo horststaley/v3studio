@@ -588,13 +588,20 @@ it.live(
         );
         allowed.set(GARDEN, sites({ refused: ["shop.example.com"] }));
         later.ms += 5_000;
+        expect(yield* garden("status", {}, opened.tabId)).toMatchObject({
+          url: "https://shop.example.com/",
+          title: null,
+          dialog: { type: "confirm", message: "" },
+        });
         // The closed page gets no yes, but its dialog would block leaving it.
         expect(
           yield* garden("dialog", { accept: true }, opened.tabId).pipe(Effect.flip),
         ).toMatchObject({
           message: expect.stringMatching(/said no to shop\.example\.com.* Dismiss the dialog/),
         });
-        yield* garden("dialog", { accept: false }, opened.tabId);
+        expect(yield* garden("dialog", { accept: false }, opened.tabId)).toMatchObject({
+          title: null,
+        });
         expect(yield* garden("snapshot", {}, opened.tabId).pipe(Effect.flip)).toMatchObject({
           message: expect.stringContaining("The owner said no to shop.example.com"),
         });
@@ -769,10 +776,15 @@ it.effect("holds a dispatcher's thread and its subagents', and no other", () =>
 
 it.effect("names the sites no stored login of the owner's goes to for a dispatcher", () =>
   Effect.gen(function* () {
-    for (const site of ["github.com", "gist.github.com", "api.githubcopilot.com"]) {
+    for (const site of ["github.com", "gist.github.com", "api.githubcopilot.com", "github.com."]) {
       expect(yield* DispatcherBrowser.neverSignsIn(site), site).toContain("signed in to GitHub");
     }
-    for (const site of ["app.t3.codes", "nightly.app.t3.codes", "box.tail1234.ts.net:8443"]) {
+    for (const site of [
+      "app.t3.codes",
+      "nightly.app.t3.codes",
+      "app.t3.codes.",
+      "box.tail1234.ts.net:8443",
+    ]) {
       expect(yield* DispatcherBrowser.neverSignsIn(site), site).toContain("V3 Studio");
     }
     for (const site of ["shop.example.com", "notgithub.com", "github.com.example.com"]) {

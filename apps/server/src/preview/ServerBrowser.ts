@@ -2562,13 +2562,18 @@ const make = Effect.gen(function* () {
       : undefined;
   };
 
-  /** Refuses work in a page the owner no longer lets the dispatcher open, or in one with such a frame. */
-  const assertHeldPage = async (tab: ServerTab, hint = "") => {
-    if (tab.hold === null) return;
+  /** Why the owner no longer lets the dispatcher open the tab's page, or a frame in it. */
+  const heldPageRefusal = async (tab: ServerTab) => {
+    if (tab.hold === null) return null;
     for (const frame of tab.page.frames()) {
       const refusal = await tab.hold.refusalOf(frame.url() || "about:blank");
-      if (refusal) throw refusedPage(refusal, hint);
+      if (refusal) return refusal;
     }
+    return null;
+  };
+  const assertHeldPage = async (tab: ServerTab, hint = "") => {
+    const refusal = await heldPageRefusal(tab);
+    if (refusal) throw refusedPage(refusal, hint);
   };
   const refusedPage = ({ words, ask }: DispatcherBrowser.PageRefusal, hint = "") => {
     const message = (ask === undefined ? words : `${words} ${ask}`) + hint;
@@ -2644,7 +2649,9 @@ const make = Effect.gen(function* () {
     }
     const loadError = loadErrorOf(tab);
     const statusUrl = statusUrlOf(tab, loadError);
-    const shown = (text: string) => tab.storedLogins.hide(text);
+    // A page closed to the dispatcher since tells it nothing more; the address says which tab to leave.
+    const closed = (await heldPageRefusal(tab)) !== null;
+    const shown = (text: string) => (closed ? "" : tab.storedLogins.hide(text));
     const [viewport, title] = await Promise.all([
       // A late measurement still lands in desktopViewport for the next status.
       tab.desktop
