@@ -5,7 +5,10 @@
       "control:Chats",
       "Put the command center in your pocket",
       "Make boot logs oddly beautiful",
-      "control:Show full message"
+      "control:Show full message",
+      {
+        "gone": "control:Maximize content"
+      }
     ],
     "shows": "control:Scroll to end",
     "gone": "control:Maximize content",
@@ -18,6 +21,9 @@
       "Put the command center in your pocket",
       "Make boot logs oddly beautiful",
       "control:Show full message",
+      {
+        "gone": "control:Maximize content"
+      },
       "Make remote coding feel local"
     ],
     "shows": "control:Maximize content",
@@ -30,8 +36,11 @@
       "Put the command center in your pocket",
       "Make boot logs oddly beautiful",
       "control:Show full message",
+      {
+        "gone": "control:Maximize content"
+      },
       "Make remote coding feel local",
-      "Garden dispatcher"
+      "Make Suspense transitions buttery"
     ],
     "shows": "control:Maximize content",
     "on": ["duo-open"]
@@ -42,7 +51,10 @@
       "control:Chats",
       "Put the command center in your pocket",
       "Make boot logs oddly beautiful",
-      "control:Show full message"
+      "control:Show full message",
+      {
+        "gone": "control:Maximize content"
+      }
     ],
     "shows": "control:Maximize content",
     "on": ["duo-open"]

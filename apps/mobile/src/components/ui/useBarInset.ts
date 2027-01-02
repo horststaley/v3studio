@@ -1,4 +1,5 @@
 import { HeaderHeightContext } from "@react-navigation/elements";
+import { NavigationRouteContext } from "@react-navigation/native";
 import { use, useLayoutEffect, useRef } from "react";
 import { Platform, type NativeScrollEvent } from "react-native";
 
@@ -60,7 +61,9 @@ export function useHeaderMinimizationOnDrag() {
   const setOptions = useScreenOptionsWriter();
   const duo = isDuoDevice(useDeviceType());
   const content = usePaneRole() === "content";
-  const write = duo && content ? setOptions : null;
+  // The files route and the inspector show chats too, in a page with a rule of its own.
+  const chatPage = use(NavigationRouteContext)?.name === "Thread" && content;
+  const write = duo && chatPage ? setOptions : null;
   const minimizes = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native page outlives the chat and would keep its bar hidden
   useLayoutEffect(() => {
