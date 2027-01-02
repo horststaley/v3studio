@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import "./globals.ts";
-import { plainTitle, versionAt } from "../lib/serverUpdate.ts";
+import { plainTitle, updateBody, versionAt } from "../lib/serverUpdate.ts";
 import { endOf } from "../lib/updater.ts";
 import { sha } from "./harness.ts";
 
@@ -51,13 +51,15 @@ describe("how an update ended", () => {
       endOf(
         [
           "The update stopped at 'started': putting the server back",
-          "v3studio-update: couldn't put the database back",
-          "v3studio-update: THE SERVER IS NOT BACK. The copy from before is x",
+          "v3studio-update: THE SERVER IS NOT BACK. The copy from before is /copies/x; journalctl --unit v3studio.service says what the server says. sudo v3studio-update --recover tries again.",
           "v3studio-update: the server has to be back first; no update was begun",
         ].join("\n"),
         SECOND,
       ),
-    ).toEqual({ end: "stuck", why: "couldn't put the database back" });
+    ).toEqual({
+      end: "stuck",
+      why: "the copy from before is /copies/x; journalctl --unit v3studio.service says what the server says",
+    });
     expect(
       endOf("sudo: unable to resolve host example\nsudo: a password is required", SECOND),
     ).toEqual({ end: "refused", why: "a password is required" });
@@ -78,6 +80,29 @@ describe("how an update ended", () => {
 });
 
 describe("its words", () => {
+  it("has a line on the card for every change, however many", () => {
+    const at = Date.parse("2027-01-02T04:12:00Z");
+    const changes = Array.from({ length: 120 }, (_, nth) => ({ title: `Change ${nth}`, at }));
+    const body = updateBody(
+      {
+        commit: SECOND,
+        at,
+        since: at,
+        runs: OLD,
+        zone: "UTC",
+        changes,
+        files: [],
+        units: "",
+        has: "",
+        repo: "owner/studio",
+        user: "studio",
+      },
+      at,
+    );
+    expect(body.split("\n").filter((line) => line.startsWith("- "))).toEqual(
+      changes.map(({ title }) => `- \` ${title} \``),
+    );
+  });
   it("makes a plain line of a title, and names a version by its time", () => {
     expect(plainTitle("feat(loop)!: a card says why (GEN-2) (#12)")).toBe("A card says why");
     expect(plainTitle("Keep: this")).toBe("Keep: this");

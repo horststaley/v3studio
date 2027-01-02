@@ -147,13 +147,14 @@ export const Ended = Schema.Union([
 ]);
 export type Ended = typeof Ended.Type;
 
+const UNSAID = "it didn't say why";
 /** How the update to `commit` ended, by what it logged: the last thing it said of itself counts. */
 export const endOf = (said: string, commit: string): Ended => {
   const lines = said.split("\n");
   // Before this it may have put right what an earlier update left.
   const began = lines.findIndex((line) => line === `Asking GitHub about ${commit}`);
   let end: Ended | undefined;
-  let why = "it didn't say why";
+  let why = UNSAID;
   let stopped = false;
   lines.slice(Math.max(0, began)).forEach((line, nth, all) => {
     const after = (own: RegExp) => {
@@ -174,14 +175,20 @@ export const endOf = (said: string, commit: string): Ended => {
     if (own === undefined) return;
     if (own.includes("BUT ITS WORKFLOWS DON'T WORK")) {
       end = { end: "odd", why: after(/./)[0] ?? why };
-    } else if (own.startsWith("THE SERVER IS NOT BACK")) end = { end: "stuck", why };
-    else if (own.startsWith("these are still at work after ")) {
+    } else if (own.startsWith("THE SERVER IS NOT BACK")) {
+      // Where no line before it said why, it says where to look.
+      const look = /^THE SERVER IS NOT BACK\. The (.+?)\.(?: sudo \S+ --recover .*)?$/.exec(
+        own,
+      )?.[1];
+      end = { end: "stuck", why: why === UNSAID && look !== undefined ? `the ${look}` : why };
+    } else if (own.startsWith("these are still at work after ")) {
       end = { end: "waited", names: after(/^(?:workflow step|thread|run|box) /) };
     } else if (own.includes("has other unit or sudo files than those set up here")) {
       end = { end: "password", files: after(/^loop\//) };
     } else if (own.startsWith("another update is at work")) end = { end: "busy" };
-    else if (own.startsWith("the server has to be back first")) end = { end: "stuck", why };
-    else if (/^GitHub .*didn't answer$/.test(own)) {
+    else if (own.startsWith("the server has to be back first")) {
+      end = end?.end === "stuck" ? end : { end: "stuck", why };
+    } else if (/^GitHub .*didn't answer$/.test(own)) {
       end = { end: "unanswered", why: own.replace(/no such commit in \S+,/, "no such version,") };
     } else if (own.includes("is older than what is installed")) end = { end: "older" };
     else {

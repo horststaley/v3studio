@@ -749,26 +749,37 @@ export const mergedSince = (config: GitHubConfig, repo: string, branch: string, 
         }
       }
       if (tip === undefined) return { since, changes: [] };
-      const pulls = (await ok(
-        call,
-        `/pulls?state=closed&base=${ref}&sort=updated&direction=desc&per_page=100`,
-      )) as ReadonlyArray<PullJson & { readonly title: string }>;
-      const titles = new Map(
-        pulls.flatMap((pull) =>
-          (pull.merged_at ?? null) === null || typeof pull.merge_commit_sha !== "string"
-            ? []
-            : [[pull.merge_commit_sha, pull.title] as const],
-        ),
-      );
-      const changes: Array<Merged> = [];
-      for (let at = commits.get(tip); at !== undefined;) {
-        changes.push({
-          sha: at.sha,
-          at: atOf(at),
-          title: titles.get(at.sha) ?? at.commit.message.split("\n")[0] ?? "",
-        });
-        at = commits.get(at.parents[0]?.sha ?? "");
+      const line: Array<CommitJson> = [];
+      for (
+        let at = commits.get(tip);
+        at !== undefined;
+        at = commits.get(at.parents[0]?.sha ?? "")
+      ) {
+        line.push(at);
       }
+      const titles = new Map<string, string>();
+      // A pull request changed last when it was merged or since, so older ones hold none of these. The
+      // two clocks may differ by a little.
+      const oldest = Math.min(...line.map(atOf)) - 60_000;
+      for (let page = 1; page <= COMPARE_PAGES; page++) {
+        const pulls = (await ok(
+          call,
+          `/pulls?state=closed&base=${ref}&sort=updated&direction=desc&per_page=100&page=${page}`,
+        )) as ReadonlyArray<PullJson & { readonly title: string; readonly updated_at: string }>;
+        for (const pull of pulls) {
+          if ((pull.merged_at ?? null) === null || typeof pull.merge_commit_sha !== "string")
+            continue;
+          titles.set(pull.merge_commit_sha, pull.title);
+        }
+        if (line.every(({ sha }) => titles.has(sha))) break;
+        const last = pulls.at(-1);
+        if (last === undefined || pulls.length < 100 || Date.parse(last.updated_at) < oldest) break;
+      }
+      const changes = line.map((one) => ({
+        sha: one.sha,
+        at: atOf(one),
+        title: titles.get(one.sha) ?? one.commit.message.split("\n")[0] ?? "",
+      }));
       return { since, changes };
     },
   );

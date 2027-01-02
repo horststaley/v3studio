@@ -239,23 +239,30 @@ describe("an update of the server the dispatcher proposes", () => {
   );
 
   it(
-    "lets an Update count that comes after a Not now to the card it replaces",
+    "takes a Not now to the card it replaces for a no, so an Update to this one would count",
     async () => {
       const s = await setUp();
-      s.says(...DONE(SECOND));
       await s.run(
         s.serve((workflows) =>
           Effect.gen(function* () {
-            const old = yield* s.propose(workflows);
-            const runId = yield* s.propose(workflows, {
-              replaces: { run: old, question: "update" },
-            });
-            // The old card may be gone before its answer comes; the new one counts either way.
-            yield* Effect.exit(s.answer(workflows, old, "Not now"));
-            yield* s.answer(workflows, runId, "Update");
-            yield* s.ended(workflows, old);
-            yield* s.ended(workflows, runId);
-            expect(s.calls()).toEqual([expect.stringContaining(SECOND)]);
+            for (const [choice, reason] of [
+              ["Not now", "The owner had already said no to the card it was to replace"],
+              ["Update", "The owner had already answered the card it was to replace"],
+            ] as const) {
+              s.says("v3studio-update: the build failed; nothing changed");
+              const old = yield* s.propose(workflows);
+              yield* s.answer(workflows, old, choice);
+              yield* s.ended(workflows, old);
+              const runId = yield* s.propose(workflows, {
+                replaces: { run: old, question: "update" },
+              });
+              yield* s.ended(workflows, runId);
+              // Why its card went decides whether a Yes that was quicker counts: `dispatcherCards.ts`.
+              const { steps } = yield* workflows.get(runId);
+              expect(steps.find(({ name }) => name === "update")?.result).toEqual({
+                withdrawn: { by: `run ${runId}`, reason },
+              });
+            }
           }),
         ),
       );
@@ -290,6 +297,29 @@ describe("an update of the server the dispatcher proposes", () => {
             const third = yield* s.propose(workflows);
             expect((yield* workflows.get(third)).run.status).toBe("waiting");
             expect(s.calls()).toEqual([expect.stringContaining(SECOND)]);
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "ends, and doesn't keep the next one from starting, when GitHub doesn't say what is new",
+    async () => {
+      const s = await setUp({ times: { ask: 10 } });
+      await s.run(
+        s.serve((workflows) =>
+          Effect.gen(function* () {
+            s.github.moved = true;
+            const { run } = yield* workflows.get(yield* s.propose(workflows));
+            expect([run.status, run.detail]).toEqual([
+              "stopped",
+              expect.stringContaining("GitHub didn't say what is new"),
+            ]);
+            s.github.moved = false;
+            const next = yield* s.propose(workflows);
+            expect((yield* workflows.get(next)).questions).toHaveLength(1);
           }),
         ),
       );

@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import "./globals.ts";
 import { gateDescription } from "../lib/decide.ts";
-import { ciOn, comment, land, pullsFrom, withKnownLimits } from "../lib/github.ts";
+import { ciOn, comment, land, mergedSince, pullsFrom, withKnownLimits } from "../lib/github.ts";
 import { BRANCH, fakeGitHub, GATE_APP, REPO, sha } from "./harness.ts";
 
 const HEAD = sha("head");
@@ -117,6 +117,25 @@ describe("ciOn while checks run", () => {
         ...read,
         logs: [{ name: "Lint", end: expect.stringContaining("not formatted"), cut: false }],
       });
+    }),
+  );
+});
+
+describe("mergedSince", () => {
+  it.live("has each pull request's title, also past the first 100", () =>
+    Effect.gen(function* () {
+      const github = yield* gated();
+      const all = Array.from({ length: 250 }, (_, nth) => ({
+        sha: nth.toString(16).padStart(40, "0"),
+        at: new Date(Date.parse("2027-01-02T00:00:00Z") - nth * 60_000).toISOString(),
+        title: `Change ${nth}`,
+        message: `Merge pull request ${nth}`,
+      }));
+      github.state.mainline = all;
+      const { changes } = yield* mergedSince(github.config, REPO, "main", all[220]!.sha);
+      expect(changes.map(({ title }) => title)).toEqual(
+        all.slice(0, 220).map(({ title }) => title),
+      );
     }),
   );
 });

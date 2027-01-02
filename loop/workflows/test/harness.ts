@@ -186,6 +186,8 @@ export class GitHubState {
     readonly title: string;
     /** Whether it came with no pull request. */
     readonly bare?: boolean;
+    /** What its commit says, where that isn't its pull request's title. */
+    readonly message?: string;
   }> = [];
   /** Each workflow file's runs on GitHub Actions, newest first, and whether GitHub still starts it. */
   readonly workflows = new Map<string, { state: string; runs: Array<ActionsRun> }>();
@@ -781,17 +783,18 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
     const path = url.pathname.slice(prefix.length);
     const commitOf = (one: GitHubState["mainline"][number], at: number) => ({
       sha: one.sha,
-      commit: { message: `${one.title}\n\nMore of it`, committer: { date: one.at } },
+      commit: { message: `${one.message ?? one.title}\n\nMore of it`, committer: { date: one.at } },
       parents: state.mainline.slice(at + 1, at + 2).map(({ sha }) => ({ sha })),
     });
     if (path === "/pulls" && url.searchParams.get("state") === "closed") {
+      const page = Number(url.searchParams.get("page") ?? "1");
       return send(
         200,
-        state.mainline.flatMap((one) =>
-          one.bare === true
-            ? []
-            : [{ title: one.title, merged_at: one.at, merge_commit_sha: one.sha }],
-        ),
+        state.mainline
+          .flatMap(({ bare, title, at, sha }) =>
+            bare === true ? [] : [{ title, merged_at: at, updated_at: at, merge_commit_sha: sha }],
+          )
+          .slice((page - 1) * 100, page * 100),
       );
     }
     if (path === "/commits" && url.searchParams.get("sha") === "main") {

@@ -36,15 +36,14 @@ export const TIMES = {
   /** How long an answer of the owner's may hold an update back, and the least it does. */
   answer: 15 * 60_000,
   settle: 10_000,
+  /** The first rest before GitHub is asked again what is new; each of the next two is twice as long. */
+  ask: 5_000,
   /** How long it rests while another update or a project's setup is at work, and how often. */
   busy: 5 * 60_000,
   tries: 24,
   /** When the switch tries a version again that only came at a bad moment. */
   again: 60 * 60_000,
 };
-
-/** How many changes a card names. */
-const SHOWN = 30;
 
 const Change = Schema.Struct({ title: Schema.String, at: Schema.Number });
 const Next = Schema.Struct({
@@ -122,10 +121,8 @@ const digestOfAll = (files: ReadonlyMap<string, string>) =>
   );
 const counted = (count: number) => (count === 1 ? "1 change" : `${count} changes`);
 const small = (commit: string) => `(${commit.slice(0, 7)})`;
-const quotedList = (changes: ReadonlyArray<typeof Change.Type>) => [
-  ...changes.slice(0, SHOWN).map(({ title }) => `- ${inline(spelled(plainTitle(title)))}`),
-  ...(changes.length > SHOWN ? [`- and ${changes.length - SHOWN} more`] : []),
-];
+const quotedList = (changes: ReadonlyArray<typeof Change.Type>) =>
+  changes.map(({ title }) => `- ${inline(spelled(plainTitle(title)))}`);
 
 const newsOf = (next: Next, now: number) =>
   next.since === null
@@ -234,8 +231,7 @@ export const endText = (
 };
 
 export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
-  /** The newest version of `main` with every check green, if the server doesn't run it. */
-  const look = Effect.fn("serverUpdate.look")(function* (
+  const find = Effect.fn("serverUpdate.find")(function* (
     who: NonNullable<ReturnType<typeof serverUpdater>>,
   ) {
     const config = loadMachine()?.github;
@@ -285,6 +281,18 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
       user: NodeOS.userInfo().username,
     } satisfies Next;
   });
+
+  /** The newest version of `main` with every check green, if the server doesn't run it. */
+  const look = (who: NonNullable<ReturnType<typeof serverUpdater>>) =>
+    find(who).pipe(
+      Effect.retry({ times: 3, schedule: Schedule.exponential(times.ask) }),
+      Effect.tapError((error) => Effect.logWarning("What is new for the server:", error.message)),
+      // A run that paused over this would keep the next one from starting.
+      Effect.orElseSucceed(() => ({
+        refused:
+          "Nothing changed: GitHub didn't say what is new. It may be away, or this server may have lost its access to the repository",
+      })),
+    );
 
   const triedOf = (projectId: string) => store.entry(keys.serverUpdateTried(projectId), Tried);
   const note = (projectId: string, tried: Partial<typeof Tried.Type>) =>
@@ -389,7 +397,6 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
         "version",
         {
           returns: Schema.Union([Refused, Next]),
-          retry: { times: 3, schedule: Schedule.exponential("5 seconds") },
           label: {
             title: "Looking for a newer version that passed every check",
             outcome: (found) =>
