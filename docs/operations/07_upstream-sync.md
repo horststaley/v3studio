@@ -135,7 +135,10 @@ Most conflicts are upstream changing what the fork removed, renamed or switched 
   `packages/shared/src/brand.ts`; upstream's strings that say "T3 Code" stay as they are, since the build renames
   them.
 - **Upstream's workflows start by hand only:** a workflow upstream adds or changes keeps `on: workflow_dispatch`
-  (and `workflow_call` where it has it), or Fork CI's Workflows job fails.
+  (and `workflow_call` where it has it), or Fork CI's Workflows job fails. The fork's own `simulator-build.yml` also
+  starts when a pull request is marked ready, and that job allows no other event.
+- **What a pull request leaves out of Fork CI** is in `.github/scripts/fork-ci-jobs.cjs`, on top of upstream's
+  `ci-changes.cjs`. When a sync has a job read files of another package or folder, name them there.
 - **Translation catalogs** keep the fork's removals and take the keys upstream added, each once: where upstream's side
   of a conflict repeats keys the fork's catalog already has elsewhere, leave those out. `vp run i18n:check` says what
   doesn't match, though not a key that's there twice. **`pnpm-lock.yaml`:** take upstream's and rerun `vp install`, which writes the fork's changes back
