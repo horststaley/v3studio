@@ -26,7 +26,7 @@
   {
     "name": "ask-login-chat",
     "press": ["control:Chats", "Order the tulip bulbs"],
-    "shows": "An agent asks for a login"
+    "shows": "control:Save login"
   },
   {
     "name": "ask-login-replace",
