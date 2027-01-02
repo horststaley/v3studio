@@ -185,11 +185,113 @@ export function withCreationProvenance(
 }
 
 /**
- * Whether a message into a thread of `role` says that the owner's app sent it: only there it
- * matters. What is said in the Studio chat changes settings, so its sender may change them too.
+ * What a client of the server may ask of the Studio chat. That chat changes settings, so "owner" is
+ * whatever has its agent answer, go on or answer otherwise, or takes the chat elsewhere: only an
+ * app its owner signed in to that may change settings. "anyone" is what stops it, takes a waiting
+ * message back, or only changes how it's listed. Each command has to be named here.
  */
-export const marksOwnersApp = (role: string | undefined, maySaveSettings: boolean) =>
-  role === "dispatcher" || (role === "studio" && maySaveSettings);
+const STUDIO_TAKES_FROM = {
+  "thread.create": "owner",
+  "message.dispatch": "owner",
+  "queued-run.edit": "owner",
+  "queued-run.start": "owner",
+  "queued-run.reorder": "owner",
+  "queued-message.promote-to-steer": "owner",
+  "queue.resume": "owner",
+  "prepared-run.release": "owner",
+  "prepared-run.progress": "owner",
+  "prepared-run.fail": "owner",
+  "prepared-run.retry": "owner",
+  "notification.delivery.accept": "owner",
+  "runtime-request.respond": "owner",
+  "thread.user-input.dismiss": "owner",
+  "checkpoint.rollback": "owner",
+  "provider.switch": "owner",
+  "thread.model-selection.set": "owner",
+  "thread.runtime-mode.set": "owner",
+  "thread.interaction-mode.set": "owner",
+  "thread.tool-overrides.set": "owner",
+  "thread.pull-request.watch": "owner",
+  "thread.fork": "owner",
+  "thread.merge_back": "owner",
+  "delegated_task.request": "owner",
+  "delegated_task.wake-policy": "owner",
+  "delegated_task.completion-delivery.acknowledge": "owner",
+  "delegated_task.completion-delivery.dispose": "owner",
+  "thread.created.record": "owner",
+  "thread.stop": "anyone",
+  "run.interrupt": "anyone",
+  "subagent.stop": "anyone",
+  "provider-session.detach": "anyone",
+  "queued-run.cancel": "anyone",
+  "thread.guest-share.close": "anyone",
+  "thread.guest-message.dismiss": "anyone",
+  "thread.archive": "anyone",
+  "thread.unarchive": "anyone",
+  "thread.delete": "anyone",
+  "thread.settle": "anyone",
+  "thread.auto-settle": "anyone",
+  "thread.unsettle": "anyone",
+  "thread.auto-settle.set": "anyone",
+  "thread.snooze": "anyone",
+  "thread.unsnooze": "anyone",
+  "thread.pin": "anyone",
+  "thread.unpin": "anyone",
+  "thread.pin.reorder": "anyone",
+  "thread.active.reorder": "anyone",
+  "thread.tag.set": "anyone",
+  "thread.group.set": "anyone",
+  "thread.visit": "anyone",
+  "thread.mark-unread": "anyone",
+  "thread.metadata.update": "anyone",
+  "thread.title.regeneration.complete": "anyone",
+  "thread.pull-request.link": "anyone",
+  "thread.pull-request.unlink": "anyone",
+  "thread.pull-request-link.sync": "anyone",
+  "thread.pull-request.sync": "anyone",
+  "thread.issue.link": "anyone",
+  "thread.issue.unlink": "anyone",
+} as const satisfies Record<OrchestrationV2Command["type"], "owner" | "anyone">;
+
+/** The chats a command is about: a fork and its merge name two, a delegated task its parent's. */
+const threadsNamedBy = (command: OrchestrationV2Command): ReadonlyArray<ThreadId> =>
+  "threadId" in command
+    ? [command.threadId]
+    : "parentThreadId" in command
+      ? [command.parentThreadId]
+      : [command.sourceThreadId, command.targetThreadId];
+
+/**
+ * Who a client's command comes from, where that matters: into a dispatcher's thread, and into the
+ * Studio chat, which refuses it here unless its owner's app sent it. Every command of a client
+ * passes here once. The server's own (a waiting message whose turn it is, a schedule, an agent's
+ * message) don't: for those the orchestrator refuses what isn't the owner's.
+ */
+export const senderOf = Effect.fn("ThreadManagementService.senderOf")(function* (
+  command: OrchestrationV2Command,
+  client: {
+    readonly maySaveSettings: boolean;
+    /** Read only when it matters. It names a session only for a signed-in app, never for a token. */
+    readonly signedInAs: Effect.Effect<{ readonly sessionId?: string }>;
+  },
+  threads: Pick<ThreadManagementServiceShape, "getThreadShell">,
+) {
+  const takenFrom =
+    // Going on by itself once the account's limit is over has it answer too.
+    command.type === "thread.metadata.update" && command.limitRecovery != null
+      ? "owner"
+      : STUDIO_TAKES_FROM[command.type];
+  if (takenFrom === "anyone") return {};
+  const roles = (yield* Effect.forEach(threadsNamedBy(command), threads.getThreadShell)).map(
+    (shell) => shell?.workflowRun?.role,
+  );
+  if (roles.includes("studio")) {
+    const sentBy = client.maySaveSettings ? yield* client.signedInAs : {};
+    if (sentBy.sessionId === undefined) return yield* Orchestrator.studioIsTheOwners(command);
+    return sentBy;
+  }
+  return roles.includes("dispatcher") ? yield* client.signedInAs : {};
+});
 
 /**
  * A message sent from an app the owner signed in to says so, as a workflow answer keeps its

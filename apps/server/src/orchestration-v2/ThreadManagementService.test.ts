@@ -16,11 +16,12 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import type {
+import {
   OrchestrationV2Command,
-  OrchestrationV2Run,
-  OrchestrationV2Subagent,
-  OrchestrationV2TurnItem,
+  type OrchestrationV2Run,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -79,6 +80,7 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import { runOutcome } from "./RestartBackgroundNote.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorkflowHttp from "../workflows/http.ts";
 
 const driver = ProviderDriverKind.make("codex");
@@ -243,13 +245,141 @@ it("says a message came from a signed-in app only when the server knows it did",
   expect(ThreadManagementService.fromSignedInApp(edit, {})).not.toHaveProperty("fromSignedInApp");
 });
 
-it("asks who sends only for a dispatcher and the Studio chat, whose sender may change settings", () => {
-  expect(ThreadManagementService.marksOwnersApp("dispatcher", false)).toBe(true);
-  expect(ThreadManagementService.marksOwnersApp("studio", true)).toBe(true);
-  expect(ThreadManagementService.marksOwnersApp("studio", false)).toBe(false);
-  expect(ThreadManagementService.marksOwnersApp("builder", true)).toBe(false);
-  expect(ThreadManagementService.marksOwnersApp(undefined, true)).toBe(false);
-});
+it.effect("takes from any client only what neither has the Studio chat act nor changes it", () =>
+  Effect.gen(function* () {
+    const studio = ThreadId.make("thread:thread-management:studio");
+    const threads = {
+      getThreadShell: (threadId: ThreadId) =>
+        Effect.succeed(
+          threadId === studio
+            ? ({ workflowRun: { role: "studio" } } as unknown as OrchestrationV2ThreadShell)
+            : null,
+        ),
+    };
+    const app = Effect.succeed({ sessionId: "session-1" });
+    const clients = {
+      owner: { maySaveSettings: true, signedInAs: app },
+      withoutSettings: { maySaveSettings: false, signedInAs: app },
+      token: { maySaveSettings: true, signedInAs: Effect.succeed({}) },
+    };
+    const refused = (command: OrchestrationV2Command, client: keyof typeof clients) =>
+      ThreadManagementService.senderOf(command, clients[client], threads).pipe(
+        Effect.as(undefined),
+        Effect.catch((error) => Effect.succeed(userFacingDispatchErrorMessage(error))),
+      );
+    const taken: Array<string> = [];
+    for (const member of OrchestrationV2Command.members) {
+      const type = member.fields.type.literal;
+      // Every thread a command names, in turn: a fork names the chat as its source.
+      const named = Object.keys(member.fields).filter((field) =>
+        ["threadId", "parentThreadId", "sourceThreadId", "targetThreadId"].includes(field),
+      );
+      for (const field of named.includes("parentThreadId") ? ["parentThreadId"] : named) {
+        const other = ThreadId.make("thread:thread-management:other");
+        const command = {
+          type,
+          commandId: CommandId.make("command:thread-management:studio"),
+          ...Object.fromEntries(named.map((name) => [name, name === field ? studio : other])),
+        } as unknown as OrchestrationV2Command;
+        expect(yield* refused(command, "owner"), type).toBeUndefined();
+        const words = yield* refused(command, "withoutSettings");
+        expect(yield* refused(command, "token"), type).toBe(words);
+        if (words === undefined) taken.push(type);
+        else expect(words, type).toContain("only an app you signed in to");
+      }
+    }
+    // A new command is refused or taken on purpose: this list is what a client may always ask.
+    expect(taken.toSorted()).toMatchInlineSnapshot(`
+      [
+        "provider-session.detach",
+        "queued-run.cancel",
+        "run.interrupt",
+        "subagent.stop",
+        "thread.active.reorder",
+        "thread.archive",
+        "thread.auto-settle",
+        "thread.auto-settle.set",
+        "thread.delete",
+        "thread.group.set",
+        "thread.guest-message.dismiss",
+        "thread.guest-share.close",
+        "thread.issue.link",
+        "thread.issue.unlink",
+        "thread.mark-unread",
+        "thread.metadata.update",
+        "thread.pin",
+        "thread.pin.reorder",
+        "thread.pull-request-link.sync",
+        "thread.pull-request.link",
+        "thread.pull-request.sync",
+        "thread.pull-request.unlink",
+        "thread.settle",
+        "thread.snooze",
+        "thread.stop",
+        "thread.tag.set",
+        "thread.title.regeneration.complete",
+        "thread.unarchive",
+        "thread.unpin",
+        "thread.unsettle",
+        "thread.unsnooze",
+        "thread.visit",
+      ]
+    `);
+    const goOnAfterLimit = {
+      type: "thread.metadata.update",
+      commandId: CommandId.make("command:thread-management:studio"),
+      threadId: studio,
+      limitRecovery: {
+        runId: RunId.make("run:thread-management:studio"),
+        resetAt: "2027-01-02T00:00:00.000Z",
+        autoResume: true,
+      },
+    } as const satisfies OrchestrationV2Command;
+    expect(yield* refused(goOnAfterLimit, "withoutSettings")).toContain(
+      "only an app you signed in to",
+    );
+    expect(yield* refused(goOnAfterLimit, "owner")).toBeUndefined();
+  }),
+);
+
+it.effect("names a message's sender in a dispatcher's thread, and reads no session elsewhere", () =>
+  Effect.gen(function* () {
+    const message = {
+      type: "message.dispatch",
+      commandId: CommandId.make("command:thread-management:sender"),
+      threadId: ThreadId.make("thread:thread-management:sender"),
+      messageId: MessageId.make("message:thread-management:sender"),
+      text: "Look at the cart ticket",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    } as unknown as OrchestrationV2Command;
+    const senderIn = (role: string | undefined, sessionsRead: Array<string>) =>
+      ThreadManagementService.senderOf(
+        message,
+        {
+          maySaveSettings: false,
+          signedInAs: Effect.sync(() => {
+            sessionsRead.push("session-1");
+            return { sessionId: "session-1" };
+          }),
+        },
+        {
+          getThreadShell: () =>
+            Effect.succeed(
+              (role === undefined
+                ? {}
+                : { workflowRun: { role } }) as unknown as OrchestrationV2ThreadShell,
+            ),
+        },
+      );
+    expect(yield* senderIn("dispatcher", [])).toEqual({ sessionId: "session-1" });
+    for (const role of ["builder", undefined]) {
+      const read: Array<string> = [];
+      expect(yield* senderIn(role, read)).toEqual({});
+      expect(read).toEqual([]);
+    }
+  }),
+);
 
 it.effect(
   "refuses continuation dispatch on a project-disabled instance but allows replaying an accepted command",

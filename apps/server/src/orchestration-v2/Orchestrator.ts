@@ -381,6 +381,18 @@ export class OrchestratorCommandRejectedError extends Schema.TaggedError<Orchest
   }
 }
 
+/** Why the Studio chat refuses what doesn't come from its owner's app. */
+export const studioIsTheOwners = (command: {
+  readonly commandId: CommandId;
+  readonly type: string;
+}) =>
+  new OrchestratorCommandRejectedError({
+    commandId: command.commandId,
+    commandType: command.type,
+    cause:
+      "The Studio chat changes settings, so only an app you signed in to that may change them can write in it.",
+  });
+
 export class OrchestratorProjectionError extends Schema.TaggedError<OrchestratorProjectionError>()(
   "OrchestratorProjectionError",
   {
@@ -9209,14 +9221,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     fromAnother: boolean,
   ) =>
     thread.workflowRun?.role === "studio" && fromAnother
-      ? Effect.fail(
-          new OrchestratorCommandRejectedError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause:
-              "The Studio chat changes settings, so only an app you signed in to that may change them can write in it.",
-          }),
-        )
+      ? Effect.fail(studioIsTheOwners(command))
       : Effect.void;
 
   /**

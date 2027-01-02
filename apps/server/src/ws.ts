@@ -59,7 +59,6 @@ import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
-  type OrchestrationV2Command,
   type OrchestrationV2SearchThreadInput,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2GetArchivedShellSnapshotInput,
@@ -3185,24 +3184,10 @@ export const layerOrchestrationDispatchWsRpc = (options: {
         yield* EnvironmentAuth.EnvironmentAuth,
         currentSession.sessionId,
       );
-      // Who sends a message or a queued edit, only into a dispatcher's thread or the Studio chat:
-      // there alone it matters that the owner's app sent it, and other threads don't read the
-      // sessions per send.
-      const ownerMaySend = (command: OrchestrationV2Command) =>
-        command.type === "message.dispatch" || command.type === "queued-run.edit"
-          ? threadManagement.getThreadShell(command.threadId).pipe(
-              Effect.map((shell) => shell?.workflowRun?.role),
-              Effect.orElseSucceed(() => undefined),
-              Effect.flatMap((role) =>
-                ThreadManagementService.marksOwnersApp(
-                  role,
-                  currentSession.scopes.includes(AuthSettingsWriteScope),
-                )
-                  ? signedInAs
-                  : Effect.succeed({}),
-              ),
-            )
-          : Effect.succeed({});
+      const client = {
+        maySaveSettings: currentSession.scopes.includes(AuthSettingsWriteScope),
+        signedInAs,
+      };
       return OrchestrationDispatchWsRpcGroup.of({
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
           Effect.annotateCurrentSpan({
@@ -3222,28 +3207,30 @@ export const layerOrchestrationDispatchWsRpc = (options: {
               ? { "orchestration_v2.source_thread_id": command.sourceThreadId }
               : {}),
           }).pipe(
-            Effect.andThen(ownerMaySend(command)),
-            Effect.flatMap((sentBy) =>
+            Effect.andThen(
               startup
                 .enqueueCommand(
-                  (command.type === "prepared-run.retry"
-                    ? threadLaunch.retryPreparation(command)
-                    : ThreadMessageIntake.dispatchCommand(
-                        ThreadManagementService.fromSignedInApp(
-                          ThreadManagementService.withCreationProvenance(command, {
-                            createdBy: "user",
-                            creationSource:
-                              ("creationSource" in command ? command.creationSource : undefined) ??
-                              "web",
-                          }),
-                          sentBy,
-                        ),
-                        {
-                          managesProviders:
-                            currentSession.scopes.includes(AuthProvidersManageScope),
-                        },
-                      )
-                  ).pipe(
+                  ThreadManagementService.senderOf(command, client, threadManagement).pipe(
+                    Effect.flatMap((sentBy) =>
+                      command.type === "prepared-run.retry"
+                        ? threadLaunch.retryPreparation(command)
+                        : ThreadMessageIntake.dispatchCommand(
+                            ThreadManagementService.fromSignedInApp(
+                              ThreadManagementService.withCreationProvenance(command, {
+                                createdBy: "user",
+                                creationSource:
+                                  ("creationSource" in command
+                                    ? command.creationSource
+                                    : undefined) ?? "web",
+                              }),
+                              sentBy,
+                            ),
+                            {
+                              managesProviders:
+                                currentSession.scopes.includes(AuthProvidersManageScope),
+                            },
+                          ),
+                    ),
                     Effect.provide(intakeContext),
                     Effect.provideService(
                       CanRememberProjectApproval,
