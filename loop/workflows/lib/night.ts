@@ -451,7 +451,7 @@ export const partText = (part: Part, came: Came) => {
   const name = NAMED[part];
   switch (came.state) {
     case "nothing":
-      return "There was no code to review";
+      return "There was no new code to review";
     case "no run":
       return "Nothing was checked. Aristotle shows no run for the night, as when there was no code to review";
     case "stands":

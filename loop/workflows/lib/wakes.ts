@@ -649,7 +649,7 @@ const nightly = (
   [
     again === true
       ? `The nightly reviews of ${quote(title)} found ${all === 1 ? "a fault" : `${all} faults`} that you haven't settled.`
-      : `The nightly review ${quote(title)} refuted ${all === 1 ? "a property" : `${all} properties`} of the code on the base branch that you weren't told of.`,
+      : `The nightly review ${quote(title)} refuted ${all === 1 ? "a property" : `${all} properties`} of the code on the base branch that you have no open fault for.`,
     unsure
       ? again === true
         ? " Aristotle didn't check all of them, so any may be only a claim, which may be wrong."

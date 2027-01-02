@@ -1548,6 +1548,9 @@ describe("reading Aristotle's nights", () => {
               expect(ends(yield* s.w.nights)[0]).toMatch(/^completed: 1 fault, at a place known/);
               yield* s.w.restsAt("events/4");
               expect(told(s)[1]?.prompt).toContain(
+                "refuted a property of the code on the base branch that you have no open fault for.",
+              );
+              expect(told(s)[1]?.prompt).toContain(
                 'You settled it before as "no fault: Callers check it".',
               );
               const own = s.w.file({ ...ticket, key: "GEN-1981" });
@@ -1825,8 +1828,8 @@ describe("reading Aristotle's nights", () => {
               yield* s.night(3, { how: 0, old: true });
               expect(ends(yield* s.w.nights).toSorted()).toEqual([
                 "completed: Nothing was checked. Aristotle shows no run for the night, as when there was no code to review",
-                "completed: There was no code to review",
-                "completed: There was no code to review",
+                "completed: There was no new code to review",
+                "completed: There was no new code to review",
               ]);
             }),
           );
