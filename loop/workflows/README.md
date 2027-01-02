@@ -1228,8 +1228,20 @@ loads it again. On a server set up for `v3studio-update` the file is root's:
 with `more: true` stands under the folded "More", which names the values that differ from their
 defaults while it is closed. A field all projects share stands there too, marked so. A field with
 `when` does nothing while the switches it names are off, so the page leaves it out and its value
-stays. An app from before these shows every field at once. Titles, help and the texts of `lib/outside.ts` are for a
-person who never read this code: `test/settingsWords.test.ts` fails on the words they may not use.
+stays. An app from before these shows every field at once.
+
+What can be picked is picked. A `text` says how with `pick`: a time `zone`, a `time` of day, several
+`times`, or `sites` (whose `pattern` lets the app refuse a wrong name at once, and show `*.example.com`
+only where it is taken; `pickHelp` says why a right name is refused). The first two are never optional. A `number` lists common
+values in `picks`; any other between its `min` and `max` is typed under "Custom…". `takes` names the span that each
+of them lasts, so the app says how long that many take. `pickHelp` stands in place of `help` where the
+value is picked, and says nothing of how to type it. All of this only tells the app how to ask: the value
+is stored as before, `08:30 18:00`, and `check` still checks it. An app that doesn't know a `pick` shows
+a text field with `help`. `test/projects.test.ts` fails on a text or a number that can only be typed,
+unless the reason is stated there.
+
+Titles, help and the texts of `lib/outside.ts` are for a person who never read this code:
+`test/settingsWords.test.ts` fails on the words they may not use.
 
 ### Setting up a project
 

@@ -74,10 +74,11 @@ describe("the words of the loop's settings page", () => {
   it("are plain in every title, help text, heading and choice", () => {
     const texts = Object.entries({ ...LOOP.shared, ...LOOP.fields }).flatMap(([key, field]) => {
       const given: Parameters<typeof T3.settings>[1]["fields"] = { [key]: field };
-      const { title, help, group, empty, options, blanks } = given[key]!;
+      const { title, help, pickHelp, group, empty, options, blanks } = given[key]!;
       return [
         [key, title] as const,
         [key, help] as const,
+        [key, pickHelp] as const,
         [key, group] as const,
         [key, empty] as const,
         ...(options ?? []).map(

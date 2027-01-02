@@ -20,7 +20,7 @@ import { dispatcherThread, ticketRuns } from "./keys.ts";
 import { mergedHere, type ProjectRecord, type WardenRead, wardenView } from "./outside.ts";
 import { isCode } from "./proof.ts";
 import { DispatcherThreads } from "./schemas.ts";
-import { notSites } from "./sites.ts";
+import { notSites, SITE_PATTERN } from "./sites.ts";
 import { settings as wardenSettings } from "./warden.ts";
 
 const Model = Schema.Struct({
@@ -889,6 +889,7 @@ export const LOOP = {
       help: "How many tickets it keeps going at once.",
       min: 1,
       max: 20,
+      picks: [1, 2, 3, 4, 5, 8, 10],
       default: DISPATCHER_RUNS,
       ...DISPATCHER,
       when: ["dispatcher"],
@@ -905,6 +906,9 @@ export const LOOP = {
       kind: "text",
       title: "Digest time",
       help: "In the project's time zone, on a 24-hour clock, such as 08:30. For more than one a day, put a space between them: 08:30 18:00.",
+      pick: "times",
+      pickHelp:
+        "In the project's time zone. It can come more than once a day. One time always stays: for no digest, turn Daily digest off.",
       zone: "dispatcher_zone",
       default: DIGEST_TIMES,
       ...DISPATCHER,
@@ -937,6 +941,8 @@ export const LOOP = {
       kind: "text",
       title: "Time zone",
       help: "For the times on cards, the digest and the weekly report, such as America/Los_Angeles or Europe/Paris.",
+      pick: "zone",
+      pickHelp: "For the times on cards, the digest and the weekly report.",
       default: SERVER_ZONE,
       ...PROJECT,
     },
@@ -982,6 +988,7 @@ export const LOOP = {
       help: "How many rounds of review and fixes it does before it asks you whether to go on.",
       min: 1,
       max: 20,
+      picks: [1, 2, 3, 4, 5, 8, 10],
       default: 3,
       ...REVIEWS,
     },
@@ -991,6 +998,7 @@ export const LOOP = {
       help: "From this round on, reviewers ask for changes only for what the last fix broke, for a serious fault and for what the ticket asks for and is missing. They still name everything else they find.",
       min: 1,
       max: 100,
+      picks: [1, 2, 3, 4, 5, 8, 10],
       default: LATE_ROUND,
       ...REVIEWS,
     },
@@ -1036,6 +1044,8 @@ export const LOOP = {
       help: "How many times it looks before it stops because the checks didn't finish.",
       min: 1,
       max: 1000,
+      picks: [15, 30, 60, 120, 240],
+      takes: "ci_poll",
       default: 60,
       ...CHECKS,
     },
@@ -1090,6 +1100,7 @@ export const LOOP = {
       help: "The most messages the dispatcher gets in an hour. The rest wait.",
       min: 1,
       max: 60,
+      picks: [2, 4, 6, 10, 20, 30, 60],
       default: DISPATCHER_WAKES,
       ...DISPATCHER_MORE,
     },
@@ -1097,6 +1108,10 @@ export const LOOP = {
       kind: "text",
       title: "Sites it may open",
       help: "GitHub and the usual package sites are always open. Put a space between others, such as docs.example.com. For a site and every site under it, write *.example.com. It asks you before it uses a new one.",
+      pick: "sites",
+      pickHelp:
+        "GitHub and the usual package sites are always open. For a site and every site under it, add *.example.com. It asks you before it uses a new one.",
+      pattern: SITE_PATTERN,
       optional: true,
       ...DISPATCHER_MORE,
     },
@@ -1104,6 +1119,10 @@ export const LOOP = {
       kind: "text",
       title: "Sites it may never open",
       help: "Always closed, even with all other sites open, and it can't ask for them again. Written the same way. Git, npm and its other tools can still reach what the server allows for this project.",
+      pick: "sites",
+      pickHelp:
+        "Always closed, even with all other sites open, and it can't ask for them again. Git, npm and its other tools can still reach what the server allows for this project.",
+      pattern: SITE_PATTERN,
       optional: true,
       ...DISPATCHER_MORE,
     },
@@ -1143,6 +1162,8 @@ export const LOOP = {
       kind: "text",
       title: "Report time",
       help: "On a 24-hour clock, such as 09:00.",
+      pick: "time",
+      pickHelp: "In the project's time zone.",
       zone: "dispatcher_zone",
       default: WEEKLY_TIME,
       ...DISPATCHER_MORE,

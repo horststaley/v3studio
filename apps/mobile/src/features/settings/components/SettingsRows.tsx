@@ -51,6 +51,8 @@ export function FormField(props: {
 export function SelectRow(props: {
   readonly label: string;
   readonly value: string;
+  /** How many lines the value may take, one unless it says more than a few words. */
+  readonly valueLines?: number;
   readonly valueIcon?: ReactNode;
   readonly actions: MenuAction[];
   readonly onSelect: (id: string) => void;
@@ -64,7 +66,7 @@ export function SelectRow(props: {
       <Text
         textRole="footnote"
         className="shrink text-right text-foreground-muted"
-        numberOfLines={1}
+        numberOfLines={props.valueLines ?? 1}
       >
         {props.value}
       </Text>
@@ -123,6 +125,8 @@ export function SelectRow(props: {
 export function PickerRow(props: {
   readonly label: string;
   readonly value: string;
+  /** Where the row itself doesn't say both what it is and its value. */
+  readonly accessibilityLabel?: string;
   readonly onPress: () => void;
   readonly disabled?: boolean;
   readonly borderTop?: boolean;
@@ -131,7 +135,9 @@ export function PickerRow(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt`${{ label: props.label }}, ${{ value: props.value }}`}
+      accessibilityLabel={
+        props.accessibilityLabel ?? gt`${{ label: props.label }}, ${{ value: props.value }}`
+      }
       accessibilityState={{ disabled: props.disabled }}
       disabled={props.disabled}
       onPress={props.onPress}
