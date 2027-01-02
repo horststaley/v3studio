@@ -1166,7 +1166,8 @@ defaults while it is closed. A field all projects share stands there too, marked
 stays. An app from before these shows every field at once.
 
 What can be picked is picked. A `text` says how with `pick`: a time `zone`, a `time` of day, several
-`times`, or `sites` (whose `pattern` lets the app refuse a wrong name at once). A `number` lists common
+`times`, or `sites` (whose `pattern` lets the app refuse a wrong name at once). The first two are never
+optional. A `number` lists common
 values in `picks`; any other between its `min` and `max` is typed under "Custom…". `takes` names the span that each
 of them lasts, so the app says how long that many take. `pickHelp` stands in place of `help` where the
 value is picked, and says nothing of how to type it. All of this only tells the app how to ask: the value

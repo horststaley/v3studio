@@ -369,7 +369,13 @@ it("a field that can't be picked as it says stops the file loading", () => {
   );
   wrong({ kind: "number", max: 20, picks: [5] }, "has a `min` and a `max`");
   wrong({ kind: "number", min: 1, max: 20, picks: [5, 50] }, "picks: A is at most 20.");
-  wrong({ kind: "number", takes: "gone" }, "`takes` names a span field beside it");
+  wrong({ kind: "text", optional: true, pick: "zone" }, "is never optional");
+  wrong({ kind: "text", optional: true, pick: "time" }, "is never optional");
+  wrong({ kind: "number", takes: "gone" }, "only a field with `picks` takes `takes`");
+  wrong(
+    { kind: "number", min: 1, max: 9, picks: [5], takes: "gone" },
+    "`takes` names a span field beside it",
+  );
   wrong({ kind: "text", pickHelp: "Pick one." }, "takes `pickHelp`");
 });
 

@@ -66,8 +66,9 @@ describe("the picked settings", () => {
       .element(screen.getByRole("alert"))
       .toHaveTextContent(`${timeText("18:00")} is on the list already.`);
     expect(saved).toEqual([]);
-    // Left like that, the row is back at its own time and has nothing to say.
-    await userEvent.tab();
+    // Left like that, the row is back at its own time and has nothing to say. A Tab alone goes from
+    // the hour to the minute, still in the field.
+    screen.getByRole("button", { name: "Add a time" }).element().focus();
     await expect.element(first).toHaveValue("08:30");
     await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
     await userEvent.fill(first, "07:15");

@@ -121,7 +121,8 @@ export function PickedNumber({
             label={gt`Custom number`}
             value={typed.text}
             placeholder={typeof typed.before === "number" ? String(typed.before) : ""}
-            keyboardType="number-pad"
+            // Only "numeric" has a minus sign.
+            keyboardType={(field.min ?? 0) < 0 ? "numeric" : "number-pad"}
             disabled={disabled}
             borderTop
             onChange={(text) => {

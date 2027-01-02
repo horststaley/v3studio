@@ -40,7 +40,7 @@ export interface FieldInput {
   readonly found?: boolean;
   /**
    * For a text that people pick rather than type: a time `zone`, a `time` of day, several `times`,
-   * or `sites`. It is stored as text all the same, and the declaration's `check` still checks it.
+   * or `sites`. The first two are never optional. It is stored as text all the same, and the declaration's `check` still checks it.
    */
   readonly pick?: WorkflowSettingsPick;
   /** What the app says in place of `help` where the value is picked: nothing of how to type it. */
@@ -49,7 +49,7 @@ export interface FieldInput {
   readonly pattern?: string;
   /** For a number: common values, which the app offers before "Custom". */
   readonly picks?: ReadonlyArray<number>;
-  /** For a number of times: the span beside it that each one takes. */
+  /** For `picks` that are a number of times: the span beside it that each one takes. */
   readonly takes?: string;
   /**
    * For choices: each is a folder of the entry's repository and what is picked for it, as
@@ -629,6 +629,10 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
     if (!PICKS.includes(input.pick)) {
       throw new Error(`${at}: pick is one of ${PICKS.join(", ")}.`);
     }
+    // Their pickers have no way back to nothing.
+    if (input.optional === true && (input.pick === "zone" || input.pick === "time")) {
+      throw new Error(`${at}: a picked \`zone\` or \`time\` is never optional.`);
+    }
   }
   if (input.pattern !== undefined) {
     if (input.pick !== "sites") throw new Error(`${at}: only \`sites\` take a \`pattern\`.`);
@@ -650,6 +654,9 @@ const fieldOf = (where: string, key: string, input: FieldInput): WorkflowSetting
     if (input.min === undefined || input.max === undefined) {
       throw new Error(`${at}: a field with \`picks\` has a \`min\` and a \`max\`.`);
     }
+  }
+  if (input.takes !== undefined && input.picks === undefined) {
+    throw new Error(`${at}: only a field with \`picks\` takes \`takes\`.`);
   }
   if (input.pickHelp !== undefined && input.pick === undefined && input.picks === undefined) {
     throw new Error(`${at}: only a field with \`pick\` or \`picks\` takes \`pickHelp\`.`);
