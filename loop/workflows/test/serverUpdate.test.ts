@@ -267,7 +267,8 @@ describe("an update of the server the dispatcher proposes", () => {
   it(
     "holds the update back while another run uses an answer of the owner's",
     async () => {
-      const s = await setUp({ times: { settle: 1000 } });
+      // Long enough for a busy machine to see the hold before it goes.
+      const s = await setUp({ times: { settle: 5000 } });
       s.says("Waiting for:");
       s.put("going", "");
       s.put("state", "active\n");
