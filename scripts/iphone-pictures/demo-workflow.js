@@ -27,6 +27,8 @@ const ticket = (projectId, key, name, known) =>
 const did = (name, label, value = null) =>
   step(name, { returns: Schema.Json, label }, Effect.succeed(value));
 const forever = (name, label) => wait(name, { returns: Schema.Json, label });
+/** A step at work, where `forever` only waits. */
+const working = (name, label) => step(name, { returns: Schema.Json, label }, Effect.never);
 
 /** A merge question, asked and worded by the loop's own code from a pull request's description. */
 const askMerge = (ticket, title, pull, { why = "", description = "", points = [] } = {}) =>
@@ -119,11 +121,19 @@ export const demo = workflow(
         group: "Round 1",
         outcome: () => "Reviewer 1 asked for 2 changes",
       });
-      yield* forever("review/2", {
-        title: "Reviewer 1 is reviewing",
-        group: "Round 2",
-        waiting: [{ title: "Reviewer 2", note: "Waits for reviewer 1" }],
-      });
+      const together = "A review while the tests run";
+      yield* Effect.all(
+        [
+          working("ci/2", { title: "The tests are running", group: "Round 2", together }),
+          working("review/2", {
+            title: "Reviewer 1 is reviewing",
+            group: "Round 2",
+            together,
+            waiting: [{ title: "Reviewer 2", note: "Waits for reviewer 1" }],
+          }),
+        ],
+        { concurrency: "unbounded" },
+      );
     } else if (kind === "build") {
       yield* ticket(project, "DEMO-22", "Print the bed labels");
       yield* did("plan", { title: "Planning the work", outcome: () => "Ready to build" });

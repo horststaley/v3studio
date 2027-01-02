@@ -445,6 +445,20 @@ describe("readProject", () => {
       expect(project.github.gate_app).toBe("loop-gate[bot]");
     }),
   );
+  it.effect("asks less of a round from the fourth, or from the one the project names", () =>
+    Effect.gen(function* () {
+      settingsWith({});
+      const { late_round: unset } = yield* readProject(
+        savedAs(({ late_round: _, ...values }) => values),
+        "example",
+      );
+      const { late_round: named } = yield* readProject(
+        savedAs((values) => ({ ...values, late_round: 7 })),
+        "example",
+      );
+      expect([unset, named]).toEqual([4, 7]);
+    }),
+  );
   it.effect("refuses a project that is turned off, and leaves it out of the triggers", () =>
     Effect.gen(function* () {
       settingsWith({});
