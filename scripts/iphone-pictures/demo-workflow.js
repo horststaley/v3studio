@@ -27,6 +27,8 @@ const ticket = (projectId, key, name, known) =>
 const did = (name, label, value = null) =>
   step(name, { returns: Schema.Json, label }, Effect.succeed(value));
 const forever = (name, label) => wait(name, { returns: Schema.Json, label });
+/** A step at work, where `forever` only waits. */
+const working = (name, label) => step(name, { returns: Schema.Json, label }, Effect.never);
 
 /** How far a made-up proof is at a look, as the loop keeps it. */
 const PROVING = {
@@ -110,6 +112,7 @@ export const demo = workflow(
       prove: "Prove part of a pull request",
       proofPaused: "Proof paused",
       proofLate: "Proof still running",
+      access: "Let a GitHub App in",
     },
   },
   Effect.fn(function* ({ kind, project, ticket: known }) {
@@ -150,11 +153,19 @@ export const demo = workflow(
         group: "Round 1",
         outcome: () => "Reviewer 1 asked for 2 changes",
       });
-      yield* forever("review/2", {
-        title: "Reviewer 1 is reviewing",
-        group: "Round 2",
-        waiting: [{ title: "Reviewer 2", note: "Waits for reviewer 1" }],
-      });
+      const together = "A review while the tests run";
+      yield* Effect.all(
+        [
+          working("ci/2", { title: "The tests are running", group: "Round 2", together }),
+          working("review/2", {
+            title: "Reviewer 1 is reviewing",
+            group: "Round 2",
+            together,
+            waiting: [{ title: "Reviewer 2", note: "Waits for reviewer 1" }],
+          }),
+        ],
+        { concurrency: "unbounded" },
+      );
     } else if (kind === "build") {
       yield* ticket(project, "DEMO-22", "Print the bed labels");
       yield* did("plan", { title: "Planning the work", outcome: () => "Ready to build" });
@@ -306,6 +317,23 @@ export const demo = workflow(
           PROVING,
           "2026-03-02T05:25:00.000Z",
         ),
+      });
+    } else if (kind === "access") {
+      yield* title("Set up demo/orchard");
+      yield* ask("access", {
+        kind: "access",
+        title: "Let the GitHub App garden-loop into demo/orchard?",
+        choices: [
+          {
+            value: "Stop waiting",
+            description: "Go on without it. You can start the setup again.",
+          },
+        ],
+        data: {
+          onlyYou: true,
+          body: "The workflows' GitHub App can't reach the repository, so they couldn't merge into it. Open the link, pick the account, and add the repository under the repositories the App may use. This goes on by itself once it is done.",
+        },
+        links: [{ label: "Open garden-loop on GitHub", url: "https://example.com/garden-loop" }],
       });
     } else if (kind === "advised") {
       yield* ticket(project, "DEMO-24", "Remind me to sow");
