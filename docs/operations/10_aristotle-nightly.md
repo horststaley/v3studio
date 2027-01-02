@@ -19,14 +19,16 @@ project's dispatcher look at what it found ("Each night", in the [loop's guide](
 - It starts by GitHub's clock or by hand, never from a pull request. By hand with no new commit, it reviews the last
   night's code again. A start by hand can also name a commit to review from, and then the next night doesn't go on from it.
 - **A run may outlast its job.** After `MINUTES` the job ends red and says that the review is still going, which counts as a
-  night that reviewed. The job never stops a review that has begun, unless someone stops the job. V3 Studio alone does:
-  once the job has ended, it reports the run when that ends, and stops it 3 hours after it began, as a limit on
-  cost (`HOURS_MOST` in `loop/workflows/lib/night.ts`; the first paid night used about 8 credits a minute). It finds the run
-  by its name alone, so also when GitHub's job broke off or its log is gone. If Aristotle doesn't take that name, the job
-  cancels a run that still goes, and the next night covers the code. Without V3 Studio nothing stops a run: one left going
-  uses credits until it ends, or someone cancels it with `aristotle cancel "<project's name>"`.
+  night that reviewed. Once the job has ended, V3 Studio reports the run when that ends, and stops it 3 hours after it
+  began, as a limit on cost (`HOURS_MOST` in `loop/workflows/lib/night.ts`; the first paid night used about 8 credits a
+  minute). Without V3 Studio nothing stops a run left going: it uses credits until it ends, or someone cancels it with
+  `aristotle cancel "<project's name>"`.
+- **V3 Studio finds a run by its project's name alone,** so also when GitHub's job broke off or its log is gone. If
+  Aristotle doesn't take that name, the job stops the run, the night doesn't count, and the next one covers its code. The
+  job stops a review that has begun only then, or if someone stops the job.
 - **Aristotle can pause a run,** as when credits run out. V3 Studio then reports the night as incomplete and is done with
   it. If you resume that run, nothing stops it after 3 hours or reports it, and no night starts a review until it ends.
+  While it is paused, nights go on.
 - **If someone writes in a night's project on Aristotle** or starts another run there, more than 10 minutes after the night
   made it, V3 Studio leaves that project alone: it neither stops it nor reports what it found, and says so.
 - **No night starts a review while an earlier one is still going.** It is red, and the next one covers its code. To review
@@ -162,11 +164,12 @@ jobs:
             while read -r id conclusion commit url _; do
               git merge-base --is-ancestor "${commit:-none}" HEAD 2> /dev/null || continue
               [ -n "$byhand" ] && [ "$commit" = "$GITHUB_SHA" ] && continue
-              # Any of its tries counts. One that passed has its review step so, and one that found a fault or went on
-              # the step after it. The second is missing in nights from before that step.
+              # Any of its tries counts: by the step after the review, or by the review's own in a night from before
+              # there was that step.
               reviewed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=all&per_page=100" --jq '
-                any(.jobs[] | select(.name == "review") | .steps[]?; .conclusion == "success" and
-                  (.name == "Review the changed code" or .name == "Count this night as reviewed"))')
+                any(.jobs[] | select(.name == "review") | [.steps[]?] |
+                  (map(select(.name == "Count this night as reviewed")) | .[0]) //
+                  (map(select(.name == "Review the changed code")) | .[0]); .conclusion == "success")')
               [ "$reviewed" = true ] || continue
               base=$commit
               break
@@ -309,9 +312,9 @@ jobs:
             wait "$review" || code=$?
           fi
           # The CLI makes the project first and names it then, which can fail or be cut short. So it goes by its id, or by the
-          # name it was uploaded under, where the CLI gave one.
-          id=$(sed -nE 's!.*(Run submitted|the run carries on): .*/projects/([^ /?]+).*!\2!p' "$out/log" | tail -n 1)
-          [ -n "$id" ] || id=$(sed -nE 's/.*by the name it was uploaded under, (.+)\.$/\1/p' "$out/log" | tail -n 1)
+          # name it was uploaded under, where the CLI gave one. Its log lists the files too, each after two spaces.
+          id=$(sed -nE 's!^(Run submitted|[^ ].*the run carries on): .*/projects/([^ /?]+).*!\2!p' "$out/log" | tail -n 1)
+          [ -n "$id" ] || id=$(sed -nE 's/^[^ ].*by the name it was uploaded under, (.+)\.$/\1/p' "$out/log" | tail -n 1)
           id=${id:-$project}
           rename() { docker run --rm -e ARISTOTLE_API_KEY "$IMAGE" aristotle rename "$id" "$project" > /dev/null 2>&1; }
           if [ -n "${stopped:-}" ]; then
@@ -339,9 +342,11 @@ jobs:
           # Without its name nobody would find a run, to read what it found, to stop it or to wait for it. So it gets that, or
           # doesn't count as a review, and is cancelled if it still goes.
           unnamed=
-          if grep -qE 'Could not name the project|by the name it was uploaded under' "$out/log" &&
-            ! grep -q 'Project name: ' "$out/log" && ! rename; then
+          see="See the Aristotle project \"$project\""
+          if grep -qE '^(Could not name the project|[^ ].*by the name it was uploaded under)' "$out/log" &&
+            ! grep -q '^Project name: ' "$out/log" && ! rename; then
             unnamed=1
+            see="Its project couldn't get this night's name on Aristotle, so the next night covers its code"
             if [ "$code" = 8 ]; then
               code=3
               now=
@@ -363,23 +368,17 @@ jobs:
           PY
           fi
           case "$code$empty$now" in
-            *COMPLETE*) echo "::error::The review ended on Aristotle, but its result didn't get here (exit code $code). See the Aristotle project \"$project\"." ;;
+            *COMPLETE*) echo "::error::The review ended on Aristotle, but its result didn't get here (exit code $code). $see." ;;
             01) echo "::notice::There was no code to review in what changed, so nothing was checked." ;;
-            0) echo "::notice::The review finished and refuted nothing." ;;
-            1) echo "::error::The review found something to look at. See the Aristotle project \"$project\"." ;;
-            8*) echo "::error::The review is still going on Aristotle, so it has no result yet. See the Aristotle project \"$project\"." ;;
-            *) echo "::error::The review didn't finish (exit code $code). See the Aristotle project \"$project\", if it started." ;;
+            0) echo "::notice::The review finished and refuted nothing.${unnamed:+ $see.}" ;;
+            1) echo "::error::The review found something to look at. $see." ;;
+            8*) echo "::error::The review is still going on Aristotle, so it has no result yet. $see." ;;
+            *) echo "::error::The review didn't finish (exit code $code). $see, if it started." ;;
           esac
           # The next night goes on from here after a review that ended or still goes. After any other, it reviews this code.
-          case "$code$now" in
-            0 | 1 | 8* | *COMPLETE*)
-              if [ -z "$unnamed" ]; then
-                echo "reviewed=true" >> "$GITHUB_OUTPUT"
-              else
-                echo "::warning::Aristotle has the project by another name, as it couldn't get its own. The next night covers its code."
-              fi
-              ;;
-          esac
+          if [ -z "$unnamed" ]; then
+            case "$code$now" in 0 | 1 | 8* | *COMPLETE*) echo "reviewed=true" >> "$GITHUB_OUTPUT" ;; esac
+          fi
           exit "$code"
 
       # GitHub shows later nights how a step ended, but not its exit code.

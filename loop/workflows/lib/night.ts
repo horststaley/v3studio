@@ -538,11 +538,6 @@ const HOUR = 3_600_000;
 /** GitHub starts a night late at times, by hours: past this since the last one, it is missing. */
 const LATE = 30 * HOUR;
 const DAY = 24 * HOUR;
-/**
- * A night that ended longer ago than this is no news, as after the setting was off a while. As long as
- * GitHub's list goes back, since no later night finds its faults again.
- */
-const NEWS = 30 * DAY;
 
 /** What the watcher keeps of a project's nights. */
 export const Watch = Schema.Struct({
@@ -608,12 +603,8 @@ export const lookedAt = (
   const ended = reading
     ? undefined
     : tries
-        .filter(
-          (run) =>
-            run.done &&
-            run.updatedAt > Math.max(was.from, now - NEWS) &&
-            !was.read.includes(tryOf(run)),
-        )
+        // However old, as after the setting was off a while: no later night finds its faults again.
+        .filter((run) => run.done && run.updatedAt > was.from && !was.read.includes(tryOf(run)))
         .toSorted((a, b) => a.createdAt - b.createdAt || a.attempt - b.attempt)[0];
   const last = Math.max(was.last, ...runs.map(({ createdAt }) => createdAt));
   // No one looked for a day, so no one can say that a night of then is missing. And where GitHub started

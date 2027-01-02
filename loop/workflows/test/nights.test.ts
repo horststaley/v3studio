@@ -105,8 +105,11 @@ describe("how a night finds what changed", () => {
     readonly title?: string;
     /** When it was made; days apart by default, all after the second commit. */
     readonly on?: string;
-    /** What each of its tries came to: it passed, or counted as a review though red, or neither. */
-    readonly tries?: ReadonlyArray<"passed" | "counted" | "none">;
+    /**
+     * What each of its tries came to: it passed, or counted as a review though red, or neither, or passed
+     * and didn't count, as its project has no name to find it by.
+     */
+    readonly tries?: ReadonlyArray<"passed" | "counted" | "none" | "unnamed">;
     /** From the file before nights went on from any that reviewed, without the step that counts one. */
     readonly old?: true;
   }
@@ -179,8 +182,18 @@ describe("how a night finds what changed", () => {
       const jobs = (tries ?? [conclusion === "success" ? "passed" : "none"]).map((one) => ({
         name: "review",
         steps: [
-          { name: REVIEWS, conclusion: one === "passed" ? "success" : "failure" },
-          ...(old ? [] : [{ name: COUNTS, conclusion: one === "counted" ? "success" : "skipped" }]),
+          {
+            name: REVIEWS,
+            conclusion: one === "passed" || one === "unnamed" ? "success" : "failure",
+          },
+          ...(old
+            ? []
+            : [
+                {
+                  name: COUNTS,
+                  conclusion: one === "none" || one === "unnamed" ? "skipped" : "success",
+                },
+              ]),
         ],
       }));
       NodeFS.writeFileSync(NodePath.join(folder, `jobs-${index}.json`), JSON.stringify({ jobs }));
@@ -259,6 +272,11 @@ if [ -n "$of" ]; then exec /usr/bin/jq -r "$jq" "jobs-$of.json"; fi
     [
       "a night of which any try reviewed",
       [{ ...failed("second"), tries: ["counted", "none"] }, passed("first")],
+      "base=second",
+    ],
+    [
+      "the last that counted, past a green one that didn't",
+      [{ ...passed("third"), tries: ["unnamed"] }, passed("second")],
       "base=second",
     ],
     [
@@ -371,6 +389,7 @@ describe("whether an earlier night is still going", () => {
   it.each([
     ["no night of it is", [other, { ...idle, latest_run_status: "COMPLETE" }], 0],
     ["one is at work", [other, mine], 1],
+    ["one is paused", [{ ...idle, latest_run_status: "PAUSED" }], 0],
     ["one waits for its turn", [{ ...idle, latest_run_status: "QUEUED" }], 1],
     ["Aristotle doesn't say", undefined, 1],
   ] as const)("starts a review only when it knows that none is: %s", (_, projects, code) => {
@@ -518,7 +537,7 @@ describe("what a night's job shows", () => {
 
   it("leaves no run going that has no name to find it by", () => {
     const named = (more = "") =>
-      `\nRun submitted: ${LINK}\nWARNING - Could not name the project "x", so it keeps the name "y 1"${more}`;
+      `\nRun submitted: ${LINK}\nCould not name the project "x", so it keeps the name "y 1"${more}`;
     const ran = review(8, undefined, named(), "1", "IN_PROGRESS");
     expect(ran.end).toMatchObject({ left: true, passes: true });
     expect(ran.gave("renamed")).toContain(`aristotle rename p-7 ${projectName(REPO, 7, 1)}\n`);
@@ -527,6 +546,7 @@ describe("what a night's job shows", () => {
     expect([gone.code, gone.output]).toEqual([3, ""]);
     expect(gone.gave("cancelled")).toContain("aristotle cancel p-7\n");
     expect(gone.end).toEqual({ state: "short", code: 3 });
+    expect(gone.public).toContain("couldn't get this night's name on Aristotle, so the next night");
   });
 
   it.each([
@@ -534,14 +554,28 @@ describe("what a night's job shows", () => {
     ["found a fault", 1, ""],
     ["ended out of its sight", 7, "COMPLETE"],
   ])("counts no review that %s in a project without its name", (_, code, now) => {
-    const named = `\nRun submitted: ${LINK}\nWARNING - Could not name the project "x", so it keeps the name "y 1": z`;
+    const named = `\nRun submitted: ${LINK}\nCould not name the project "x", so it keeps the name "y 1": z`;
     const ran = review(code, report(HELD), named, "1", now);
     expect([ran.code, ran.output]).toEqual([code, "reviewed=true"]);
     expect(ran.gave("renamed")).toContain(`aristotle rename p-7 ${projectName(REPO, 7, 1)}\n`);
     const lost = review(code, report(HELD), `${named}\nno rename`, "1", now);
     expect([lost.code, lost.output, lost.cancelled]).toEqual([code, "", false]);
-    expect(lost.public).toContain("Aristotle has the project by another name");
+    expect(lost.public).toContain("couldn't get this night's name on Aristotle, so the next night");
+    expect(lost.public).not.toContain(projectName(REPO, 7, 1));
     expect(lost.end).not.toHaveProperty("passes");
+  });
+
+  it("takes no file's name for the CLI's own words", () => {
+    const files = [
+      "Project name: x/a.c",
+      "Run submitted: https:/projects/p-8/a.c",
+      "x, the run carries on: https:/projects/p-9/a.c",
+      "by the name it was uploaded under, p-10.",
+    ];
+    const log = `\nVerifying 4 file(s):\n${files.map((file) => `  ${file}\n`).join("")}`;
+    const ran = review(8, undefined, `${log}Could not name the project "x"`, "1", "IN_PROGRESS");
+    const name = projectName(REPO, 7, 1);
+    expect(ran.gave("renamed")).toContain(`aristotle rename ${name} ${name}\n`);
   });
 
   it("finds a run by the name it was uploaded under where the CLI lost sight of it as it began", () => {
@@ -676,7 +710,7 @@ case "$*" in
   *"aristotle rename"*) echo "$@" > renamed; exit 0 ;;
 esac
 echo > up; read -r _ < go
-echo "WARNING - Found it; the run carries on: ${LINK}"; exit 8
+echo "Found it; the run carries on: ${LINK}"; exit 8
 `,
     );
     NodeFS.writeFileSync(at("output"), "");
@@ -1428,7 +1462,86 @@ describe("reading Aristotle's nights", () => {
       .finally(s.close);
   });
 
-  it("says why a night didn't finish or couldn't be read, and never that it found nothing", async () => {
+  const unchecked = (why: string) =>
+    `stopped: The night is incomplete. Changed code: not checked, as ${why}`;
+  const paused = (why: string) =>
+    unchecked(
+      `its run is paused on Aristotle until you resume or cancel it, as ${why}. If you resume it, V3 Studio neither stops it nor reports it, and no night starts a review until it ends. It had stated nothing yet`,
+    );
+  const spent = { output_summary: "Aristotle paused: monthly credit budget reached." };
+  const short = (budget_failure_reason_name: string) => ({
+    how: 3,
+    found: [],
+    ended: "OUT_OF_BUDGET",
+    task: { budget_failure_reason_name },
+  });
+  // A few at a time, as each night takes the engine a while.
+  it.each<readonly [string, ReadonlyArray<readonly [Past, string]>]>([
+    [
+      "its run got no further",
+      [
+        [
+          short("OUT_OF_CREDITS"),
+          unchecked("Aristotle had no credits left for it. It had stated nothing yet"),
+        ],
+        [
+          short("TRIAL_CREDIT_CONCURRENCY_LIMIT"),
+          unchecked(
+            "another of your projects was running on Aristotle, and free credits allow one at a time. It had stated nothing yet",
+          ),
+        ],
+        [{ how: 3, found: [], ended: "PAUSED" }, paused("it stopped to ask whether to go on")],
+        [
+          { how: 3, found: [], ended: "PAUSED", task: spent },
+          paused("its run on Aristotle used up what it may use"),
+        ],
+      ],
+    ],
+    [
+      "its job says so, or its run can't be told",
+      [
+        [{ how: 3 }, unchecked("it didn't finish (exit code 3)")],
+        [{ how: 6 }, unchecked("it didn't finish (exit code 6)")],
+        [
+          { how: 0, found: PROVED, named: 2 },
+          unchecked(
+            `Aristotle has more than one run by the name the night gave it. ${PASSED_OVER}`,
+          ),
+        ],
+        [
+          { how: 1 },
+          unchecked(
+            `Aristotle shows V3 Studio no run by the name the night gave it. ${PASSED_OVER}`,
+          ),
+        ],
+      ],
+    ],
+    [
+      "its run came to less than the whole",
+      [
+        [
+          { how: 8, found: PROVED, ended: "CANCELED", old: true },
+          unchecked(
+            "it ran out of time. Left unchecked: 2 properties in loop/src/ring.rs, and any it hadn't stated yet",
+          ),
+        ],
+        // Aristotle ended well, and stated nothing of the code.
+        [
+          { how: 0, found: [] },
+          "stopped: Nothing was checked. Changed code: Aristotle stated nothing about it",
+        ],
+        // With a question alone, and nothing refuted: the count leaves out what it reached.
+        [
+          {
+            how: 1,
+            found: PROVED,
+            counts: "Properties: 0. Refuted: 0. Errors: 1. No result: 0.",
+          },
+          `stopped: The night is incomplete. Changed code: 1 of 2 properties proved and 1 without a result. Aristotle stopped with questions only you can answer. ${PASSED_OVER}`,
+        ],
+      ],
+    ],
+  ])("says why a night didn't finish, and never that it found nothing: %s", async (_, nights) => {
     const s = await studio();
     await s.w
       .run(
@@ -1436,47 +1549,9 @@ describe("reading Aristotle's nights", () => {
           yield* begun(s);
           yield* s.w.serve(
             Effect.gen(function* () {
-              yield* s.night(1, { how: 3 });
-              const broke = { budget_failure_reason_name: "OUT_OF_CREDITS" };
-              yield* s.night(2, { how: 3, found: [], ended: "OUT_OF_BUDGET", task: broke });
-              yield* s.night(9, { how: 3, found: [], ended: "PAUSED" });
-              const spent = { output_summary: "Aristotle paused: monthly credit budget reached." };
-              yield* s.night(11, { how: 3, found: [], ended: "PAUSED", task: spent });
-              const busy = { budget_failure_reason_name: "TRIAL_CREDIT_CONCURRENCY_LIMIT" };
-              yield* s.night(10, { how: 3, found: [], ended: "OUT_OF_BUDGET", task: busy });
-              yield* s.night(3, { how: 6 });
-              yield* s.night(4, { how: 8, found: PROVED, ended: "CANCELED", old: true });
-              yield* s.night(5, { how: 0, found: PROVED, named: 2 });
-              yield* s.night(6, { how: 1 });
-              // Aristotle ended well, and stated nothing of the code.
-              yield* s.night(8, { how: 0, found: [] });
-              // With a question alone, and nothing refuted: the count leaves out what it reached.
-              const counts = "Properties: 0. Refuted: 0. Errors: 1. No result: 0.";
-              yield* s.night(7, { how: 1, found: PROVED, counts });
+              for (const [index, [given]] of nights.entries()) yield* s.night(index + 1, given);
               expect(ends(yield* s.w.nights).toSorted()).toEqual(
-                [
-                  `Changed code: 1 of 2 properties proved and 1 without a result. Aristotle stopped with questions only you can answer. ${PASSED_OVER}`,
-                  "Changed code: not checked, as Aristotle had no credits left for it. It had stated nothing yet",
-                  `Changed code: not checked, as Aristotle has more than one run by the name the night gave it. ${PASSED_OVER}`,
-                  `Changed code: not checked, as Aristotle shows V3 Studio no run by the name the night gave it. ${PASSED_OVER}`,
-                  "Changed code: not checked, as another of your projects was running on Aristotle, and free credits allow one at a time. It had stated nothing yet",
-                  "Changed code: not checked, as it didn't finish (exit code 3)",
-                  "Changed code: not checked, as it didn't finish (exit code 6)",
-                  "Changed code: not checked, as it ran out of time. Left unchecked: 2 properties in loop/src/ring.rs, and any it hadn't stated yet",
-                  ...[
-                    "it stopped to ask whether to go on",
-                    "its run on Aristotle used up what it may use",
-                  ].map(
-                    (why) =>
-                      `Changed code: not checked, as its run is paused on Aristotle until you resume or cancel it, as ${why}. If you resume it, V3 Studio neither stops it nor reports it, and no night starts a review until it ends. It had stated nothing yet`,
-                  ),
-                ]
-                  .map((why) => `stopped: The night is incomplete. ${why}`)
-                  .toSpliced(
-                    0,
-                    0,
-                    "stopped: Nothing was checked. Changed code: Aristotle stated nothing about it",
-                  ),
+                nights.map(([, says]) => says).toSorted(),
               );
             }),
           );
@@ -1787,6 +1862,10 @@ describe("the parts of reading a night", () => {
     const second = lookedAt(first.next, [{ ...again, done: true }], now, "none");
     expect(second.ended).toMatchObject({ id: 1, attempt: 2 });
     expect(second.next.read).toEqual(["1.1", "1.2"]);
+    // A night of long ago too, as after the setting was off.
+    const old = { ...again, done: true, attempt: 1, createdAt: hour, updatedAt: 2 * hour };
+    const late = 90 * 24 * hour;
+    expect(lookedAt({ ...was, looked: hour }, [old], late, "none").ended).toMatchObject({ id: 1 });
     // Not one from before anyone looked.
     expect(lookedAt({ ...was, from: now }, [again], now, "none").ended).toBeUndefined();
   });
