@@ -50,6 +50,9 @@ const randomBytes = (count: number) => crypto.getRandomValues(new Uint8Array(cou
 export function LoginRequestCard(props: {
   readonly environmentId: EnvironmentId;
   readonly item: LoginRequestItem;
+  /** What the agent filled in was changed or added to. */
+  readonly onBegun?: () => void;
+  readonly onAnswered?: () => void;
 }) {
   const { environmentId, item } = props;
   const gt = useGT();
@@ -72,6 +75,7 @@ export function LoginRequestCard(props: {
   const asks = loginRequestAsks(item.login);
   const match = loginRequestMatch(draft, logins?.logins ?? []);
   const update = (patch: Partial<LoginDraft>) => {
+    props.onBegun?.();
     setProblem(null);
     setDraft((current) => ({ ...current, ...patch }));
   };
@@ -100,7 +104,10 @@ export function LoginRequestCard(props: {
       inFlight.current = false;
       setBusy(false);
     });
-    if (result._tag === "Success") return;
+    if (result._tag === "Success") {
+      props.onAnswered?.();
+      return;
+    }
     update({ password, setupKey });
     if (isAtomCommandInterrupted(result)) return;
     setProblem(loginRequestProblem(squashAtomCommandFailure(result), m));

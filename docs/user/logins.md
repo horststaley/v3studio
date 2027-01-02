@@ -31,8 +31,9 @@ An agent that needs a login you haven't saved, or a new account, can ask for it.
 - On a phone that can sign, the card may also offer **Save, and let it sign in once**. One confirmation then saves the login and says **Yes, once** to the sign-in the card names. Any other use is asked as below.
 - If you already have a login for the same site and user name, the card says so. **Replace its password or key** changes only that; **Save a second login** keeps both.
 - As on the Logins page, only a device you confirmed as your own can save. On another device the card refuses the save and says why, and you can still decline there.
+- In **Needs you**, **Skip** leaves the card waiting, but what you typed on it isn't kept: a password stays only on the open card.
 - The card goes after 30 minutes, or when the agent stops waiting. If that happens just as you save, the login may be saved without the agent hearing of it. You see it in **Settings → Logins**, where you can delete it.
-- An app that hasn't been updated shows the request without the form. Decline there, or open it on an updated device.
+- An app that hasn't been updated shows the request with a single field, and can't save it. Decline there, or open it on an updated device.
 
 On a sign-up page, V3 Studio types the saved login into the fields for a new password too, also where the page wants it twice. It asks you and checks the site as for a sign-in, and the agent presses the page's button.
 

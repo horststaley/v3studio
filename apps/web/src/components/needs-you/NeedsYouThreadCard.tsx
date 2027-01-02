@@ -1,6 +1,10 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { NeedsYouThread } from "@t3tools/client-runtime/state/needs-you";
+import {
+  draftAfterAnswer,
+  type NeedsYouDraft,
+} from "@t3tools/client-runtime/state/needs-you-drafts";
 import {
   buildPendingUserInputAnswers,
   isPendingUserInputOptionSelected,
@@ -20,6 +24,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
+import { needsYouDraftAtom } from "../../state/needsYou";
 import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -33,15 +38,18 @@ import { Input } from "../ui/input";
 export function NeedsYouThreadCard({
   item,
   onOpenThread,
+  onAnswered,
 }: {
   readonly item: NeedsYouThread;
   readonly onOpenThread: () => void;
+  readonly onAnswered: () => void;
 }) {
   const ref = scopeThreadRef(item.environmentId, item.thread.id);
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(ref));
   const approval = requests?.approvals[0];
   const input = requests?.userInputs[0];
   const login = useAtomValue(environmentThreadDetails.pendingLoginRequestAtom(ref));
+  const [, setDraft] = useAtom(needsYouDraftAtom(item.key));
   const openThread = (
     <Button size="sm" variant="outline" onClick={onOpenThread}>
       <T>Open thread</T>
@@ -60,6 +68,7 @@ export function NeedsYouThreadCard({
         <ThreadApprovalCard
           key={approval.requestId}
           entry={{ thread: ref, title: item.thread.title, approval }}
+          onAnswered={onAnswered}
         />
         {openThread}
       </div>
@@ -73,13 +82,28 @@ export function NeedsYouThreadCard({
   ) {
     // Keyed by request: the next question may reuse this one's question ids, never its drafts.
     return (
-      <UserInputForm key={input.requestId} item={item} input={input} openThread={openThread} />
+      <UserInputForm
+        key={input.requestId}
+        item={item}
+        input={input}
+        openThread={openThread}
+        onAnswered={onAnswered}
+      />
     );
   }
   if (login !== null) {
     return (
       <div className="space-y-3">
-        <LoginRequestCard key={login.id} environmentId={item.environmentId} item={login} />
+        <LoginRequestCard
+          key={login.id}
+          environmentId={item.environmentId}
+          item={login}
+          onBegun={() => setDraft({ kind: "login" })}
+          onAnswered={() => {
+            setDraft(null);
+            onAnswered();
+          }}
+        />
         {openThread}
       </div>
     );
@@ -98,23 +122,33 @@ function UserInputForm({
   item,
   input,
   openThread,
+  onAnswered,
 }: {
   readonly item: NeedsYouThread;
   readonly input: ThreadPendingUserInput;
   readonly openThread: React.ReactNode;
+  readonly onAnswered: () => void;
 }) {
   const gt = useGT();
   const canRespond = useEnvironmentScope(item.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToUserInput, { reportFailure: false });
   // A question that comes with an answer filled in, such as an editor's text, starts from it.
-  const [drafts, setDrafts] = useState<Record<string, PendingUserInputDraftAnswer>>(() =>
-    seedUserInputDraftAnswers(input.questions, {}),
-  );
+  const [draft, setDraft] = useAtom(needsYouDraftAtom(item.key));
+  const draftsOf = (current: NeedsYouDraft | null) =>
+    seedUserInputDraftAnswers<PendingUserInputDraftAnswer>(
+      input.questions,
+      current?.kind === "answers" && current.requestId === input.requestId ? current.answers : {},
+    );
+  const drafts = draftsOf(draft);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const answers = buildPendingUserInputAnswers(input.questions, drafts);
   const update = (id: string, next: PendingUserInputDraftAnswer) =>
-    setDrafts((current) => ({ ...current, [id]: next }));
+    setDraft((current) => ({
+      kind: "answers",
+      requestId: input.requestId,
+      answers: { ...draftsOf(current), [id]: next },
+    }));
   const send = async () => {
     if (answers === null || sending || !canRespond) return;
     setSending(true);
@@ -128,6 +162,10 @@ function UserInputForm({
       setError(failure instanceof Error ? failure.message : gt`Could not send the answer.`);
     }
     setSending(false);
+    if (result._tag === "Success") {
+      setDraft((current) => draftAfterAnswer(current, input.requestId));
+      onAnswered();
+    }
   };
   return (
     <div className="space-y-4">

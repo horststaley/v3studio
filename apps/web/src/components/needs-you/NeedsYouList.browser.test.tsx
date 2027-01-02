@@ -122,12 +122,12 @@ describe("NeedsYouList", () => {
       .toBeVisible();
   });
 
-  it("shows each kind of wait in the order it is given and marks the open card", async () => {
+  it("shows each kind of decision in the order it is given and marks the open card", async () => {
     const onSelect = vi.fn();
     await using screen = await render(
       list([mergeItem, approvalItem, inputItem], { openKey: "approval", onSelect, server: "VM" }),
     );
-    const rows = screen.getByRole("list", { name: "Waiting for you" }).getByRole("button");
+    const rows = screen.getByRole("list", { name: "Decide" }).getByRole("button");
     expect(rows.all().map((row) => row.element().textContent)).toEqual([
       expect.stringMatching(/^Lumen.*Merge “Faster thumbnail cache” into main\?.*Ship LUM-42.*VM$/),
       expect.stringMatching(/^Lumen.*Waiting for your approval.*Speed up thumbnail cache.*VM$/),

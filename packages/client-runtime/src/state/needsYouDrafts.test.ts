@@ -1,4 +1,4 @@
-import { needsYouQuestionKey } from "@t3tools/client-runtime/state/needs-you";
+import { needsYouQuestionKey } from "./needsYou.ts";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
@@ -8,8 +8,8 @@ import {
   answerStarted,
   draftAfterAnswer,
   draftIsResolved,
-  startedCardBeside,
-} from "./needs-you-drafts";
+  draftWords,
+} from "./needsYouDrafts.ts";
 
 const question = (runId: string, asking: string) => ({
   runId,
@@ -34,17 +34,23 @@ describe("a started answer in Needs you", () => {
         return () => {};
       },
     });
-    const items = Atom.make([{ key: rain }, { key: beds }]).pipe(Atom.keepAlive);
+    const items = Atom.make([rain, beds].map((key) => ({ key, since: "1" }))).pipe(Atom.keepAlive);
     const whole = Atom.make(true).pipe(Atom.keepAlive);
-    const draftAtom = createNeedsYouDrafts({ itemsAtom: items, listIsWhole: () => whole });
+    const { draftAtom, begunAtom, leaveAtom } = createNeedsYouDrafts({
+      itemsAtom: items,
+      listIsWhole: () => whole,
+    });
     const closeCard = registry.mount(draftAtom(rain));
     registry.set(draftAtom(rain), draft);
     return {
       read: (key: string) => registry.get(draftAtom(key)),
-      list: (keys: ReadonlyArray<string>) =>
+      begun: (key: string) => registry.get(begunAtom(key)),
+      answered: (key: string) => registry.set(draftAtom(key), null),
+      leave: (key: string) => registry.set(leaveAtom, [key]),
+      list: (keys: ReadonlyArray<string>, since = "1") =>
         registry.set(
           items,
-          keys.map((key) => ({ key })),
+          keys.map((key) => ({ key, since })),
         ),
       listIsWhole: (isWhole: boolean) => registry.set(whole, isWhole),
       closeCard: () => {
@@ -70,6 +76,39 @@ describe("a started answer in Needs you", () => {
     // A thread's item comes back under the same key when the thread asks something new.
     list([beds, rain]);
     expect(read(rain)).toBeNull();
+  });
+
+  it("is still there to read once its card went away without an answer from here", () => {
+    const { begun, closeCard, list, read } = drafts();
+    closeCard();
+    list([beds]);
+    expect([read(rain), begun(rain), begun(beds)]).toEqual([null, draft, null]);
+  });
+
+  it("is still there to read when its request was answered before its card went away", () => {
+    const { begun, leave, list, read } = drafts();
+    leave(rain);
+    list([beds]);
+    expect([read(rain), begun(rain)]).toEqual([null, draft]);
+  });
+
+  it("isn't there to read on what its thread asks next, whether its card went away between or not", () => {
+    for (const between of [[beds], [rain, beds]]) {
+      const { begun, leave, list } = drafts();
+      leave(rain);
+      list(between);
+      expect(begun(rain)).toEqual(draft);
+      list([rain, beds], "2");
+      list([beds], "2");
+      expect(begun(rain)).toBeNull();
+    }
+  });
+
+  it("leaves nothing to read once it was sent, also when its card went away first", () => {
+    const { answered, begun, list } = drafts();
+    list([beds]);
+    answered(rain);
+    expect(begun(rain)).toBeNull();
   });
 
   it("stays when the list loses its question only because the connection did", () => {
@@ -118,34 +157,17 @@ describe("a started answer in Needs you", () => {
     expect(draftAfterAnswer(next, "r2")).toBeNull();
   });
 
+  it("is started on a login's card, with nothing of what was typed there to show", () => {
+    const login = { kind: "login" } as const;
+    expect(answerStarted({ kind: "thread", request: "input" }, login)).toBe(true);
+    expect(draftWords(login)).toBe("");
+  });
+
   it("isn't started on a thread that now shows an approval", () => {
     const answers = { kind: "answers", requestId: "r1", answers: {} } as const;
     expect(answerStarted({ kind: "thread", request: "input" }, answers)).toBe(true);
     expect(answerStarted({ kind: "thread", request: "approval" }, answers)).toBe(false);
     expect(answerStarted({ kind: "question" }, draft)).toBe(true);
     expect(answerStarted({ kind: "question" }, null)).toBe(false);
-  });
-
-  const open = { wide: true, listOnTop: true, cardPageOpen: false, open: "rain" };
-  const closed = { ...open, wide: false, open: undefined };
-
-  it("goes on when the phone closes, also under a page opened from it", () => {
-    const beside = startedCardBeside(null, open);
-    expect(startedCardBeside(beside, closed)).toBe("rain");
-    const covered = startedCardBeside(beside, { ...closed, listOnTop: false });
-    expect(startedCardBeside(covered, closed)).toBe("rain");
-  });
-
-  it("leaves the list alone when the open card isn't started", () => {
-    const beside = startedCardBeside("rain", { ...open, open: undefined });
-    expect(startedCardBeside(beside, closed)).toBeNull();
-  });
-
-  it("isn't opened again after Back from its own page", () => {
-    const page = { listOnTop: false, cardPageOpen: true };
-    const unfolded = startedCardBeside(null, { ...open, ...page });
-    const folded = startedCardBeside(unfolded, { ...closed, ...page });
-    expect(startedCardBeside(folded, closed)).toBeNull();
-    expect(startedCardBeside("rain", { ...closed, ...page })).toBeNull();
   });
 });

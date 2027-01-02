@@ -45,6 +45,7 @@ const open = async (
   } = {},
 ) => {
   const sent: Array<LoginRequestAnswerInput> = [];
+  const told: string[] = [];
   const card = new AsyncDisposableStack();
   card
     .use(vi.spyOn(loginEnvironment, "list"))
@@ -67,11 +68,16 @@ const open = async (
   const asked = { ...item, login: { ...item.login, ...options.login } };
   card.use(
     await render(
-      <LoginRequestCard environmentId={EnvironmentId.make("env-garden")} item={asked} />,
+      <LoginRequestCard
+        environmentId={EnvironmentId.make("env-garden")}
+        item={asked}
+        onBegun={() => told.push("begun")}
+        onAnswered={() => told.push("answered")}
+      />,
       { router: false },
     ),
   );
-  return { card, sent };
+  return { card, sent, told };
 };
 const input = (label: string) =>
   [...document.querySelectorAll("label")].find((one) => one.textContent === label)!
@@ -124,6 +130,21 @@ it("says that the login is there, and replaces its password only by its own butt
   await userEvent.click(button("Replace its password or key"));
   await vi.waitFor(() => expect(sent).toHaveLength(1));
   expect(values(sent[0]!.login)).toEqual({ replace: 3, password: "made-up" });
+});
+
+it("says when it is begun and when its answer is taken, and not that a refused one is", async () => {
+  for (const refuses of [undefined, "full"] as const) {
+    const { card, sent, told } = await open(refuses && { refuses });
+    await using _card = card;
+    expect(told).toEqual([]);
+    await userEvent.fill(input("Password or key"), "made-up");
+    expect(told).toEqual(["begun"]);
+    await userEvent.click(button("Save login"));
+    await vi.waitFor(() =>
+      expect([sent.length, button("Save login").disabled]).toEqual([1, false]),
+    );
+    expect(told.includes("answered")).toBe(refuses === undefined);
+  }
 });
 
 it("takes a key pasted in the composer, while its own field is empty", async () => {

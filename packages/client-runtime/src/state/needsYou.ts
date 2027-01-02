@@ -202,6 +202,33 @@ export function needsYouItems(input: {
   );
 }
 
+/** What the list asks of the owner: to decide, or to do something that only they can. */
+export type NeedsYouGroup = "decide" | "onlyYou";
+
+/** A question says so itself, with `onlyYou` in its data; anything that doesn't is a decision. */
+function groupOf(item: NeedsYouItem): NeedsYouGroup {
+  if (item.kind !== "question") return "decide";
+  const { request } = item.question;
+  const data =
+    typeof request === "object" && request !== null && "data" in request ? request.data : null;
+  return typeof data === "object" && data !== null && "onlyYou" in data && data.onlyYou === true
+    ? "onlyYou"
+    : "decide";
+}
+
+/** The list's groups in the order it shows them, each as the items come, without the empty ones. */
+export function needsYouGroups(
+  items: ReadonlyArray<NeedsYouItem>,
+): ReadonlyArray<{ readonly group: NeedsYouGroup; readonly items: ReadonlyArray<NeedsYouItem> }> {
+  return (["decide", "onlyYou"] as const)
+    .map((group) => ({ group, items: items.filter((item) => groupOf(item) === group) }))
+    .filter((group) => group.items.length > 0);
+}
+
+/** The items as the list shows them, group after group. */
+export const needsYouInOrder = (items: ReadonlyArray<NeedsYouItem>) =>
+  needsYouGroups(items).flatMap((group) => group.items);
+
 /** Open workflow questions a server leaves out of its list, which only holds its newest waiting runs. */
 export function needsYouUnlisted(workflows: ReadonlyArray<NeedsYouWorkflows>): number {
   return workflows.reduce((sum, { snapshot }) => sum + (snapshot?.unlisted?.questions ?? 0), 0);
@@ -242,6 +269,8 @@ export function createNeedsYouAtoms(input: {
     }>
   >;
   readonly threadShellsAtom: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
+  readonly connectionPhaseAtom: (environmentId: EnvironmentId) => Atom.Atom<string | undefined>;
+  readonly shellStatusAtom: (environmentId: EnvironmentId) => Atom.Atom<string>;
 }) {
   const workflowsAtom = Atom.make((get): ReadonlyArray<NeedsYouWorkflows> => {
     const environmentIds = Array.from(get(input.serverConfigsAtom)).flatMap(([id, config]) =>
@@ -268,7 +297,22 @@ export function createNeedsYouAtoms(input: {
   const pendingAtom = Atom.make((get) =>
     get(workflowsAtom).some((workflows) => workflows.snapshot === undefined),
   ).pipe(Atom.withLabel("needs-you:pending"));
-  return { itemsAtom, unlistedAtom, countAtom, pendingAtom };
+  /**
+   * Whether an item missing from the list no longer waits. A new connection starts from saved
+   * threads, and a server lists only its newest waiting runs.
+   */
+  const listIsWholeAtom = Atom.family((itemKey: string) => {
+    const [kind, environmentId] = JSON.parse(itemKey) as [NeedsYouItem["kind"], EnvironmentId];
+    return Atom.make((get) => {
+      if (kind === "thread") return get(input.shellStatusAtom(environmentId)) === "live";
+      if (get(input.connectionPhaseAtom(environmentId)) !== "connected") return false;
+      const snapshot = get(workflowsAtom).find(
+        (workflows) => workflows.environmentId === environmentId,
+      )?.snapshot;
+      return snapshot !== undefined && (snapshot.unlisted?.questions ?? 0) === 0;
+    });
+  });
+  return { itemsAtom, unlistedAtom, countAtom, pendingAtom, listIsWholeAtom };
 }
 
 /**

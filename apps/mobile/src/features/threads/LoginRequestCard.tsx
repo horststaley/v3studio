@@ -57,6 +57,8 @@ export function LoginRequestCard(props: {
   readonly environmentId: EnvironmentId;
   readonly item: LoginRequestItem;
   readonly onFieldFocusChange?: FieldFocusChange;
+  /** What the agent filled in was changed or added to. */
+  readonly onBegun?: () => void;
   readonly onAnswered?: () => void;
 }) {
   const { environmentId, item } = props;
@@ -96,6 +98,7 @@ export function LoginRequestCard(props: {
       ? loginRequestSignIn(item.login, match?.sites ?? typedLoginSites(draft.sites))
       : undefined;
   const update = (patch: Partial<LoginDraft>) => {
+    props.onBegun?.();
     setProblem(null);
     setDraft((current) => ({ ...current, ...patch }));
   };

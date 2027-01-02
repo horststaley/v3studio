@@ -154,6 +154,8 @@
     "./time-order": "./src/timeOrder.ts",
     "./delayed-status": "./src/delayedStatus.ts",
     "./state/needs-you": "./src/state/needsYou.ts",
+    "./state/needs-you-drafts": "./src/state/needsYouDrafts.ts",
+    "./state/needs-you-walk": "./src/state/needsYouWalk.ts",
     "./state/connections": "./src/state/connections.ts",
     "./state/entities": "./src/state/entities.ts",
     "./state/filesystem": "./src/state/filesystem.ts",

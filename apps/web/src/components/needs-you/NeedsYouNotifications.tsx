@@ -25,6 +25,13 @@ import {
 import { toastManager } from "../ui/toast";
 import { takeUnannounced } from "./needsYouNotifications.logic";
 
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    /** The Needs you card whose notification opened this page, so its answer goes back. */
+    notifiedCard?: string;
+  }
+}
+
 /** The askings this computer has announced, oldest first. */
 const ANNOUNCED_KEY = "t3code:needs-you:announced:v1";
 const Announced = Schema.Array(Schema.String);
@@ -102,7 +109,11 @@ export function startNeedsYouNotifications(
       "";
     const open = () => {
       close(id);
-      void router.navigate({ to: "/needs-you", search: { item: item.key } });
+      void router.navigate({
+        to: "/needs-you",
+        search: { item: item.key },
+        state: { notifiedCard: item.key },
+      });
     };
     if (hasNotificationSound(mode)) {
       void playNotificationSound("input", () =>

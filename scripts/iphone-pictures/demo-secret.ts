@@ -1,8 +1,10 @@
+import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as NodeSqlite from "node:sqlite";
 
 import { ScenarioError } from "../scenarios/shell.ts";
 import { clock } from "./demo-dispatcher.ts";
+import { connect } from "./demo-linear.ts";
 
 const THREAD = "seed-order";
 const MODEL = { instanceId: "claudeAgent", model: "claude-opus-5-6" };
@@ -207,7 +209,6 @@ export const askToSave = (dbPath: string) =>
           type: "secret_request",
           label: login.name,
           reason,
-          fields: [],
           login,
           secretStatus: "pending",
         };
@@ -225,3 +226,20 @@ export const askToSave = (dbPath: string) =>
       }
     }),
   );
+
+/** Declines them as the owner would, so that no thread waits. Those declined before stay so. */
+export const declineToSave = Effect.fn("declineToSave")(function* (baseDir: string, port: number) {
+  const client = yield* connect(baseDir, port);
+  yield* Effect.forEach(TO_SAVE, ({ thread }) =>
+    client["secrets.answerRequest"]({
+      threadId: ThreadId.make(thread),
+      turnItemId: TurnItemId.make(`${thread}-card`),
+      answer: { type: "decline" },
+    }).pipe(
+      Effect.catchIf(
+        (error) => error._tag === "SecretRequestError" && error.reason === "already_answered",
+        () => Effect.void,
+      ),
+    ),
+  );
+}, Effect.scoped);

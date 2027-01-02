@@ -38,7 +38,10 @@ import { KeyboardScrollTarget } from "../../components/ui/KeyboardScrollView";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { needsYouDraftAtom } from "../../state/needs-you";
-import { draftAfterAnswer, type NeedsYouDraft } from "../../state/needs-you-drafts";
+import {
+  draftAfterAnswer,
+  type NeedsYouDraft,
+} from "@t3tools/client-runtime/state/needs-you-drafts";
 import { environmentProjects } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -57,6 +60,14 @@ export function useNeedsYouProjectTitle(item: NeedsYouItem): string | null {
     environmentProjects.environmentProjectIndexAtom(item.projectEnvironmentId),
   );
   return item.projectId === null ? null : (index.get(item.projectId)?.title ?? null);
+}
+
+/** What the item asks, as the list and the screen reader say it. */
+export function useNeedsYouTitle(item: NeedsYouItem | undefined): string {
+  const gt = useGT();
+  if (item === undefined) return "";
+  if (item.kind === "question") return item.title;
+  return item.request === "approval" ? gt`Waiting for your approval` : gt`Waiting for your answer`;
 }
 
 function Context(props: { readonly item: NeedsYouItem; readonly lines: ReadonlyArray<string> }) {
@@ -288,6 +299,7 @@ function ThreadCard({
   const approval = requests?.approvals[0];
   const input = requests?.userInputs[0];
   const login = useAtomValue(environmentThreadDetails.pendingLoginRequestAtom(ref));
+  const [, setDraft] = useAtom(needsYouDraftAtom(item.key));
   // A question answered by a message, or one the provider can no longer take, is the thread's.
   const answerable =
     input !== undefined && input.responseCapability === "live" && input.responseMode === undefined;
@@ -314,7 +326,11 @@ function ThreadCard({
             key={login.id}
             environmentId={item.environmentId}
             item={login}
-            onAnswered={onAnswered}
+            onBegun={() => setDraft({ kind: "login" })}
+            onAnswered={() => {
+              setDraft(null);
+              onAnswered?.();
+            }}
           />
         </View>
       ) : (

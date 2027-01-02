@@ -81,6 +81,7 @@ export const demo = workflow(
       prove: "Prove part of a pull request",
       proofPaused: "Proof paused",
       proofLate: "Proof still running",
+      access: "Let a GitHub App in",
     },
   },
   Effect.fn(function* ({ kind, project, ticket: known }) {
@@ -269,6 +270,23 @@ export const demo = workflow(
         far: "On Mar 2 at 7:40 AM: 7 proved, 1 refuted and 4 still open. The numbers last changed on Mar 2 at 4:05 AM.",
         url: "https://example.com/compost",
         timeout: "7 days",
+      });
+    } else if (kind === "access") {
+      yield* title("Set up demo/orchard");
+      yield* ask("access", {
+        kind: "access",
+        title: "Let the GitHub App garden-loop into demo/orchard?",
+        choices: [
+          {
+            value: "Stop waiting",
+            description: "Go on without it. You can start the setup again.",
+          },
+        ],
+        data: {
+          onlyYou: true,
+          body: "The workflows' GitHub App can't reach the repository, so they couldn't merge into it. Open the link, pick the account, and add the repository under the repositories the App may use. This goes on by itself once it is done.",
+        },
+        links: [{ label: "Open garden-loop on GitHub", url: "https://example.com/garden-loop" }],
       });
     } else if (kind === "advised") {
       yield* ticket(project, "DEMO-24", "Remind me to sow");
