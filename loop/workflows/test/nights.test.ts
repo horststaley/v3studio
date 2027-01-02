@@ -529,6 +529,37 @@ describe("what a night's job shows", () => {
     expect(gone.end).toEqual({ state: "short", code: 3 });
   });
 
+  it.each([
+    ["passed", 0, ""],
+    ["found a fault", 1, ""],
+    ["ended out of its sight", 7, "COMPLETE"],
+  ])("counts no review that %s in a project without its name", (_, code, now) => {
+    const named = `\nRun submitted: ${LINK}\nWARNING - Could not name the project "x", so it keeps the name "y 1": z`;
+    const ran = review(code, report(HELD), named, "1", now);
+    expect([ran.code, ran.output]).toEqual([code, "reviewed=true"]);
+    expect(ran.gave("renamed")).toContain(`aristotle rename p-7 ${projectName(REPO, 7, 1)}\n`);
+    const lost = review(code, report(HELD), `${named}\nno rename`, "1", now);
+    expect([lost.code, lost.output, lost.cancelled]).toEqual([code, "", false]);
+    expect(lost.public).toContain("Aristotle has the project by another name");
+    expect(lost.end).not.toHaveProperty("passes");
+  });
+
+  it("finds a run by the name it was uploaded under where the CLI lost sight of it as it began", () => {
+    const sent =
+      "\nNo answer. Looking for the project by the name it was uploaded under, workspace 3f9a.";
+    const ran = review(7, undefined, sent, "1", "IN_PROGRESS");
+    expect(ran.end).toMatchObject({ left: true, passes: true });
+    expect(ran.gave("renamed")).toContain(
+      `aristotle rename workspace 3f9a ${projectName(REPO, 7, 1)}\n`,
+    );
+    const waits = review(7, undefined, sent, "1", "QUEUED");
+    expect([waits.code, waits.output]).toEqual([6, ""]);
+    expect(waits.gave("cancelled")).toContain("aristotle cancel workspace 3f9a\n");
+    // It found it by itself, and named it.
+    const found = `${sent}\nProject name: x\nRun submitted: ${LINK}\nno rename`;
+    expect(review(8, undefined, found, "1", "IN_PROGRESS").end).toMatchObject({ left: true });
+  });
+
   it("takes the CLI's word that its run still goes where Aristotle doesn't answer", () => {
     expect(review(8, undefined, "", "1", "").end).toMatchObject({ left: true, passes: true });
   });
@@ -639,7 +670,11 @@ for one in "$@"; do case "$one" in ARISTOTLE_INSTRUCTIONS=*) echo "$one" > "${fo
       "docker",
       `cd "${folder}"
 if [ "$1" = kill ]; then echo "$2" >> signals; echo > killing; exit 0; fi
-case "$*" in *--dry-run*) exit 2 ;; *"aristotle cancel"*) echo "$@" > cancelled; exit 0 ;; esac
+case "$*" in
+  *--dry-run*) exit 2 ;;
+  *"aristotle cancel"*) echo "$@" > cancelled; exit 1 ;;
+  *"aristotle rename"*) echo "$@" > renamed; exit 0 ;;
+esac
 echo > up; read -r _ < go
 echo "WARNING - Found it; the run carries on: ${LINK}"; exit 8
 `,
@@ -667,6 +702,10 @@ echo "WARNING - Found it; the run carries on: ${LINK}"; exit 8
     expect(await ended).toBe(130);
     // By its id, as it can be stopped before the project has its name.
     expect(NodeFS.readFileSync(at("cancelled"), "utf8")).toContain("aristotle cancel p-7\n");
+    // Aristotle took no cancel, so V3 Studio has to find it.
+    expect(NodeFS.readFileSync(at("renamed"), "utf8")).toContain(
+      `aristotle rename p-7 ${projectName(REPO, 7, 1)}\n`,
+    );
     expect(NodeFS.readFileSync(at("output"), "utf8")).not.toContain("reviewed");
     expect(NodeFS.readFileSync(at("signals"), "utf8")).toBe("--signal=INT\n");
     expect(printed).toContain("(exit code 130)");
@@ -1446,7 +1485,7 @@ describe("reading Aristotle's nights", () => {
       .finally(s.close);
   });
 
-  it("goes by Aristotle where GitHub's job can't say, or its run broke off", async () => {
+  it("goes by Aristotle where GitHub's job can't say", async () => {
     const s = await studio();
     await s.w
       .run(
@@ -1472,6 +1511,22 @@ describe("reading Aristotle's nights", () => {
               const map = [property("Map.get", "refuted", "src/map.rs")];
               yield* s.night(4, { how: 3, found: map });
               expect(yield* last).toMatch(/^completed: 1 new fault\./);
+            }),
+          );
+        }),
+      )
+      .finally(s.close);
+  });
+
+  it("goes by Aristotle where a night's run broke off, and says so where that doesn't answer", async () => {
+    const s = await studio();
+    await s.w
+      .run(
+        Effect.gen(function* () {
+          yield* begun(s);
+          const last = Effect.map(s.w.nights, (runs) => ends(runs)[0]);
+          yield* s.w.serve(
+            Effect.gen(function* () {
               const set = [property("Set.a", "proved"), property("Set.b", "refuted", "src/set.rs")];
               yield* s.night(5, { how: 1, found: set, ended: "FAILED" });
               expect(yield* last).toBe(
