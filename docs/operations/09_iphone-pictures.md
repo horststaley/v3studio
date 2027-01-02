@@ -122,9 +122,9 @@ node scripts/iphone-pictures/compare.ts <walk> <other walk> <empty folder>
 A change smaller than that, such as the color of one short word, isn't listed. All the pictures are
 on the page.
 
-In a ticket's run, up to 24 of these pictures come to the run before the reviews. The reviewer that
-looks at pictures sees them and says what it saw, and the merge card shows them and links to the
-page (`pictures.check` in [the workflows' settings](../../loop/workflows/README.md#setting-it-up)).
+In a ticket's run, up to 24 of these pictures come to the run once every check passed, which is mostly
+after the reviews. The reviewer that looks at pictures then gets a look at them alone, and says what it
+saw, and the merge card shows them and links to the page (`pictures.check` in [the workflows' settings](../../loop/workflows/README.md#setting-it-up)).
 Only the page of the very commit under review counts.
 
 ### By hand

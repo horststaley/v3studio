@@ -330,7 +330,7 @@ it.effect("keeps a step's own pictures in place of those it kept from there befo
         commit,
         pictures: captions.map((caption) => ({ caption, view: "dark", png: makePng(3, 2) })),
       });
-      const first = { ...given(COMMIT, ["Chats", "Settings"]) };
+      const first = given(COMMIT, ["Chats", "Settings"]);
       const damaged = { caption: "Damaged", view: "dark", png: Buffer.from("not a picture") };
       const big = { ...damaged, png: new Uint8Array(PICTURE_MAX_BYTES + 1) };
       assert.strictEqual(

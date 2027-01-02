@@ -6,7 +6,7 @@ name: Fork CI
 
 on:
   pull_request:
-    # GitHub's own three, and ready_for_review: a draft gets no simulator build.
+    # GitHub's own three, and ready_for_review: a draft without the label below gets no simulator build.
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches:

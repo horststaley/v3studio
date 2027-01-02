@@ -288,14 +288,20 @@ export const pullsFrom = (config: GitHubConfig, repo: string, branches: Readonly
  * Where CI stands on the PR's head now: its check runs and the latest status of each context.
  * GitHub runs no CI on a PR that conflicts with its base, so pending CI on one is a conflict.
  * GitHub works that out a moment after a push: until it has, CI just reads as pending.
- * Once CI passed, what comes next is a review, so it has the description's summary too.
+ * It has the description's summary wherever a review can come next, with `conflicts` also before CI ended.
  */
 export const ciOn = Effect.fn("ciOn")(function* (
   config: GitHubConfig,
   repo: string,
   number: number,
-  /** A check that answers every PR, so one that has no status yet is waited for. */
-  always?: string,
+  also: {
+    /** A check that answers every PR, so one that has no status yet is waited for. */
+    readonly always?: string | undefined;
+    /** The logs of what failed so far, while other checks still run. */
+    readonly logsSoFar?: boolean;
+    /** A conflict on a head whose checks passed too, as when its base has moved since. */
+    readonly conflicts?: boolean;
+  } = {},
 ) {
   const read = yield* withRepo(config, repo, async (call): Promise<CiRead> => {
     const json = await readPullWith(call, number);
@@ -303,15 +309,23 @@ export const ciOn = Effect.fn("ciOn")(function* (
     if (pull.state !== "open") {
       return { ci: { head: pull.head, state: "closed", failing: [] }, failed: [] };
     }
-    const at = await ciAt(call, pull.head, json.labels?.map((label) => label.name) ?? [], always);
-    if (at.ci.state === "passing") {
-      return { ...at, ci: { ...at.ci, summary: readSummary(json.body ?? "") } };
+    const labels = json.labels?.map((label) => label.name) ?? [];
+    const at = await ciAt(call, pull.head, labels, also.always);
+    const begun =
+      at.ci.state === "passing" || (also.conflicts === true && at.ci.state === "pending");
+    const told = begun ? { ...at, ci: { ...at.ci, summary: readSummary(json.body ?? "") } } : at;
+    if (at.ci.state !== "pending" && !(also.conflicts === true && at.ci.state === "passing")) {
+      return told;
     }
-    return at.ci.state === "pending" && json.mergeable_state === "dirty"
+    return json.mergeable_state === "dirty"
       ? { ...at, ci: { ...at.ci, state: "conflict" } }
-      : at;
+      : json.mergeable_state === "unknown"
+        ? { ...told, ci: { ...told.ci, unsure: true } }
+        : told;
   });
-  if (read.ci.state !== "failing" || read.failed.length === 0) return read.ci;
+  const logs =
+    read.ci.state === "failing" || (also.logsSoFar === true && read.ci.state === "pending");
+  if (!logs || read.failed.length === 0) return read.ci;
   return { ...read.ci, logs: yield* logsOf(config, repo, read.failed) } satisfies Ci;
 });
 

@@ -355,7 +355,7 @@ const before = () => {
   };
   edit("cards.ts", /\n {8}\{\n {10}value: SEND_BACK,[\s\S]*?requireReason: true,\n {8}\},/, "");
   edit("cards.ts", "advice: adviceGoesOn(SEND_BACK),", "");
-  edit("github.ts", /if \(read\.ci\.state !== "failing"[^\n]*/, "return read.ci;");
+  edit("github.ts", /if \(!logs \|\| [^\n]*/, "return read.ci;");
   return folder;
 };
 

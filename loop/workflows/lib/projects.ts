@@ -101,6 +101,8 @@ const Entry = Schema.Struct({
   ),
   /** Review rounds before the run asks whether to go on. */
   rounds: Positive,
+  /** The round from which only what matters to the ticket holds the merge (`lateRound`). */
+  late_round: Schema.optional(Positive),
   merge_method: Schema.Literals(["merge", "squash", "rebase"]),
   timeouts: Schema.Struct({ dispatch: Span, build: Span, review: Span, question: Span }),
   ci: Schema.Struct({ poll: Span, polls: Positive }),
@@ -203,6 +205,7 @@ const FileEntry = Schema.Struct({
   reviewers: Moved,
   review_order: Moved,
   rounds: Moved,
+  late_round: Moved,
   merge_method: Moved,
   timeouts: Moved,
   ci: Moved,
@@ -333,6 +336,8 @@ const DISPATCHER = { group: "Project dispatcher" };
 const PROJECT = { group: "Project", more: true };
 const TICKETS = { group: "Tickets", more: true };
 const REVIEWS = { group: "Reviews", more: true };
+/** The late round where the settings name none. */
+const LATE_ROUND = 4;
 const LIMITS = { group: "Time limits", more: true };
 const CHECKS = { group: "Checks", more: true };
 const MERGING = { group: "Merging", more: true };
@@ -419,6 +424,7 @@ interface Fields {
   readonly started?: string;
   readonly done: string;
   readonly rounds: number;
+  readonly late_round?: number;
   readonly reviewers?: ReadonlyArray<Slot>;
   readonly review_order?: "turns" | "together";
   readonly dispatch?: typeof Model.Type;
@@ -503,6 +509,7 @@ const fieldsOf = (entry: FileEntry): Record<string, unknown> => {
     started: entry.started,
     done: entry.done,
     rounds: entry.rounds,
+    late_round: entry.late_round,
     reviewers:
       slotsIn(entry.reviewers)?.map((slot) => ({
         ...slot,
@@ -985,6 +992,15 @@ export const LOOP = {
       default: 3,
       ...REVIEWS,
     },
+    late_round: {
+      kind: "number",
+      title: "Small points stop holding it from round",
+      help: "From this round on, reviewers ask for changes only for what the last fix broke, for a serious fault and for what the ticket asks for and is missing. They still name everything else they find.",
+      min: 1,
+      max: 100,
+      default: LATE_ROUND,
+      ...REVIEWS,
+    },
     timeout_dispatch: {
       kind: "span",
       title: "Time to plan",
@@ -1316,6 +1332,7 @@ export const readProject = (loop: Loop, name: string) =>
         })),
         review_order: fields.review_order ?? "turns",
         rounds: fields.rounds,
+        late_round: fields.late_round ?? LATE_ROUND,
         merge_method: fields.merge_method,
         timeouts: {
           dispatch: fields.timeout_dispatch,

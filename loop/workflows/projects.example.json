@@ -71,6 +71,7 @@
       "pictures": { "paths": ["apps/web/**"], "phone": ["apps/mobile/**"], "seeing": ["first"] },
       "review_order": "turns",
       "rounds": 3,
+      "late_round": 4,
       "merge_method": "squash",
       "timeouts": {
         "dispatch": "30 minutes",
