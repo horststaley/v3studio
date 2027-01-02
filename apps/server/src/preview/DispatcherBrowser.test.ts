@@ -134,6 +134,7 @@ const answer = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResp
              const ask = () => {
                confirm("Go on?");
                console.log("went on");
+               new Image().src = "https://ads.example.com/late";
                document.getElementById("late").click();
              };
            </script>`,
@@ -567,7 +568,7 @@ it.live(
           yield* garden("upload", { paths: ["/etc/hostname"] }, opened.tabId).pipe(Effect.flip),
         ).toMatchObject({ message: expect.stringContaining("can't send files of this server") });
 
-        // The owner takes the tab over on a phone or the web, and the agent waits.
+        // The owner can take the tab over on a phone or the web.
         yield* Effect.scoped(
           Effect.gen(function* () {
             const viewer = yield* browser.attachViewer({
@@ -628,6 +629,10 @@ it.live(
         const after = yield* garden<PreviewAutomationSnapshot>("snapshot", {}, opened.tabId);
         expect(after).toMatchObject({ url: "https://docs.example.com/" });
         expect(after.consoleEntries.map(({ text }) => text)).not.toContain("went on");
+        // Nor of what that page asked for, but of the new page's own request.
+        const requests = after.networkEntries.map(({ url }) => url);
+        expect(requests).not.toContain("https://ads.example.com/late");
+        expect(requests).toContain("https://docs.example.com/");
         expect(yield* garden("status", {}, opened.tabId)).toMatchObject({ downloads: [] });
         // Its dispatcher is off: nothing opens at all.
         allowed.delete(ORCHARD);

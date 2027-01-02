@@ -1615,7 +1615,10 @@ const make = Effect.gen(function* () {
       frame(): unknown;
     }) => appLinkUrl(request.url()) === null && isMainFrameNavigation(request);
     const navigationGenerations = new WeakMap<object, number>();
+    /** The documents a held tab's request is for: it may end once another page is open. */
+    const requestedBy = new WeakMap<object, ReadonlyArray<string>>();
     page.on("request", (request) => {
+      if (tab.hold) requestedBy.set(request, isMainNavigation(request) ? [] : heldDocuments(tab));
       if (appLinkUrl(request.url()) !== null && isMainFrameNavigation(request)) {
         // A redirect into an app link ends the navigation that led there.
         const redirectedFrom = request.redirectedFrom();
@@ -1689,23 +1692,24 @@ const make = Effect.gen(function* () {
       }
     }
     /** Keeps what a page does for the agent, unless it has been closed to the dispatcher since. */
-    const record = <A>(entries: Array<A>, entry: A) => {
+    const record = <A>(entries: Array<A>, entry: A, request?: object) => {
       if (tab.hold === null) return pushBounded(entries, entry);
-      void heldPageRefusal(tab).then((refusal) => {
+      void heldPageRefusal(tab, request && requestedBy.get(request)).then((refusal) => {
         if (refusal === null) pushBounded(entries, entry);
       }, Function.constVoid);
     };
     page.on("requestfailed", (request) => {
       const failure = request.failure()?.errorText ?? "";
       const errorText = heldFailure(tab, failure, { url: request.url() })?.words ?? failure;
-      record(tab.networkEntries, {
+      const entry = {
         url: shownUrl(tab, request.url()),
         method: tab.storedLogins.hide(request.method()),
         status: null,
         failed: true,
         errorText,
         timestamp: new Date().toISOString(),
-      });
+      };
+      record(tab.networkEntries, entry, request);
       if (!isMainNavigation(request)) return;
       // Newer navigations own status; untracked initial popup requests yield to any tracked navigation.
       const generation = navigationGenerations.get(request) ?? 0;
@@ -1740,13 +1744,15 @@ const make = Effect.gen(function* () {
       report(tab, { _tag: "LoadFailed", url, title: "", code, description });
     });
     page.on("response", (response) => {
-      record(tab.networkEntries, {
+      const request = response.request();
+      const entry = {
         url: shownUrl(tab, response.url()),
-        method: tab.storedLogins.hide(response.request().method()),
+        method: tab.storedLogins.hide(request.method()),
         status: response.status(),
         failed: false,
         timestamp: new Date().toISOString(),
-      });
+      };
+      record(tab.networkEntries, entry, request);
     });
     page.on("console", (message) => {
       record(tab.consoleEntries, {
@@ -2586,19 +2592,18 @@ const make = Effect.gen(function* () {
       : undefined;
   };
 
-  /** Why the owner no longer lets the dispatcher open the tab's page, or a frame in it. */
-  const heldPageRefusal = async (tab: ServerTab) => {
-    if (tab.hold === null) return null;
-    for (const frame of tab.page.frames()) {
-      const refusal = await tab.hold.refusalOf(frame.url() || "about:blank");
-      if (refusal) return refusal;
-    }
+  /** The addresses a held tab's page is judged by now: its own and its frames'. */
+  const heldDocuments = (tab: ServerTab): ReadonlyArray<string> => [
+    ...tab.page.frames().map((frame) => frame.url() || "about:blank"),
     // A page without an address of its own shows what another page wrote into it.
-    if (/^(?:about:|data:|$)/.test(tab.page.url())) {
-      for (const site of tab.hold.shownSites) {
-        const refusal = await tab.hold.refusalOf(site);
-        if (refusal) return refusal;
-      }
+    ...(/^(?:about:|data:|$)/.test(tab.page.url()) ? (tab.hold?.shownSites ?? []) : []),
+  ];
+  /** Why the owner no longer lets the dispatcher open the tab's page, or a frame in it. */
+  const heldPageRefusal = async (tab: ServerTab, documents = heldDocuments(tab)) => {
+    if (tab.hold === null) return null;
+    for (const address of documents) {
+      const refusal = await tab.hold.refusalOf(address);
+      if (refusal) return refusal;
     }
     return null;
   };
