@@ -1069,16 +1069,20 @@ project's page shows the switch, and nothing in a request names a repository or 
   again, sees that it began, and only waits for the updater's unit to end and reads its log: the one that names
   the commit and wasn't there when the run began. It never starts one twice, also when the log says nothing: then
   it says the update was cut off.
-- **An answer of the owner's** to another run while the update waits, also for another update to end, holds it
-  back until that run used it, by an entry under `at-work/answer/`, also over a restart of the server.
+- **An answer of the owner's** to another run, from just before the update or while it waits, also for another
+  update to end, holds it back until that run used it, 15 minutes at most, by an entry under `at-work/answer/`.
 - **The password.** The updater installs no unit or `sudo` file. Where the version has others than
   `/opt/v3studio/units` lists, which `loop/update/setup.sh` leaves, the card has lines to paste on the server in
   place of a Yes: they check out exactly that version, whose `loop/update/setup-version.sh` builds and sets up.
-  The updater may still refuse one for this; with the switch on it goes again once the server was set up anew. With the switch on that card comes once for each such set of files.
+  The updater may still refuse one for this; with the switch on it goes again once the server was set up anew.
+  With the switch on that card comes once for each such set of files, and the dispatcher can't take it back.
 - **With the switch on**, a version is tried once. One that only met agents at work, or got no answer from
   GitHub, is tried again after an hour, or the newer one there is by then.
-- The run ends as done, or as stopped with what happened: nothing changed and what was at work, or the old
-  version is back and why. The watcher tells the dispatcher once.
+- **How it ends.** As done when the new version is in, and also when the card got no Yes that counts: Not now,
+  no answer in 7 days, a Yes from no app the owner signed in to, or a card someone else than the dispatcher
+  took back. Else as stopped, with what happened: nothing changed and why; the old version is back and why; the
+  new version is in, but its workflows don't load; or the update was cut off or the old version isn't back as it
+  was, with the command to run on the server. The watcher tells the dispatcher once.
 
 An action like this takes: its run, keyed under `keys.serverUpdates`; that key in `dispatcher.ts`'s two lists of
 runs it tells of; a line in `dispatcherCards.ts` and the server's `dispatch/cards.ts`; and the action itself in

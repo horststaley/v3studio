@@ -87,6 +87,8 @@ export interface RunSummary {
     readonly title: string | null;
     readonly asking: string | null;
   } | null;
+  /** When a person last answered a question of it; null when none did, and once it has ended. */
+  readonly answeredAt: string | null;
 }
 export interface RunFilter {
   readonly workflow?: string | undefined;

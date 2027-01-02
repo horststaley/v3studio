@@ -749,9 +749,12 @@ it.effect("lists its own open cards of every kind, and takes back only one of th
       // The owner's own: a ticket's run at its merge, and one about the dispatcher's thread.
       { ...runOf("merge", OWN), status: "waiting" as const, detail: "merge" },
       { ...cardOf("owner's", OWN), workflow: "loop-ask" },
+      // What the project's switch tells the owner to run for an update, with no one's asking.
+      { ...cardOf("the switch's", OWN, "update"), tags: ["by-itself"] },
     ];
     const withdrawn: Array<unknown> = [];
     const open = [
+      ["the switch's", "update"],
       ["owner's", "question"],
       ["merge", "merge"],
       ["another's", "proposal"],
@@ -801,7 +804,7 @@ it.effect("lists its own open cards of every kind, and takes back only one of th
       ["6", "update", by],
     ];
     expect(withdrawn).toEqual(taken);
-    for (const runId of ["another's", "merge", "owner's"]) {
+    for (const runId of ["another's", "merge", "owner's", "the switch's"]) {
       expect(yield* run({ runId })).toMatchObject({
         code: "invalid_request",
         message: `Run ${runId} is not a question or proposal of yours.`,

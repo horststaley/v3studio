@@ -121,6 +121,29 @@ describe("the switch", () => {
   );
 
   it(
+    "waits, too, for the run that uses an answer the owner gave just before",
+    async () => {
+      const s = await setUp({ itself: true, times: { settle: 25_000 } });
+      s.says(...DONE(SECOND));
+      s.put("going", "");
+      await s.run(
+        s.serve((workflows) =>
+          Effect.gen(function* () {
+            const ticket = yield* s.ticket("twice", "GEN-9 A made-up ticket");
+            yield* s.answer(workflows, ticket.runId, "Go on");
+            yield* s.look;
+            const { runId } = (yield* s.updates)[0]!;
+            yield* s.once(Effect.map(s.kept, (kept) => kept.includes(`at-work/answer/${runId}`)));
+            s.remove("going");
+            expect((yield* s.ended(workflows, runId)).status).toBe("completed");
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
     "takes the place of a card that was open, and says what to run for the password once",
     async () => {
       const s = await setUp();
@@ -136,7 +159,12 @@ describe("the switch", () => {
               s.github.files.set("loop/warden/loop-warden.service", "[Unit]\nAfter=x\n");
               yield* s.look;
               const [needs] = yield* s.updates;
-              yield* workflows.waitFor(needs!.runId, (run) => run.status === "waiting");
+              const card = yield* workflows.waitFor(
+                needs!.runId,
+                (run) => run.status === "waiting",
+              );
+              // By this the server keeps its dispatcher from taking that card back.
+              expect(card.tags).toEqual(["by-itself"]);
               yield* s.look;
               s.github.mainline = mainUpTo(THIRD);
               yield* s.look;

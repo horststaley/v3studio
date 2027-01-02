@@ -207,8 +207,6 @@ export const serverUpdateTried = (projectId: string) => `loop/server-update-trie
 /** Marks that try `nth` of a run started root's command, from just before it did. */
 export const serverUpdateBegun = (runId: string, nth: number) =>
   `loop/server-update-begun/${runId}/${nth}/`;
-/** The cards a run that updates the server saw open, and those since answered, for after a restart. */
-export const serverUpdateCards = (runId: string) => `loop/server-update-cards/${runId}/`;
 /** Holds an update back for a moment, while an answer the owner just gave is being used. */
 export const answerAtWork = (runId: string) => `${AT_WORK}answer/${runId}`;
 

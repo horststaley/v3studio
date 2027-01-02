@@ -451,6 +451,29 @@ describe("an update of the server the dispatcher proposes", () => {
   );
 
   it(
+    "holds it back for an answer given just before its own Yes, too",
+    async () => {
+      const s = await setUp({ times: { settle: 25_000 } });
+      s.says(...DONE(SECOND));
+      s.put("going", "");
+      await s.run(
+        s.serve((workflows) =>
+          Effect.gen(function* () {
+            const ticket = yield* s.ticket("twice", "GEN-9 A made-up ticket");
+            yield* s.answer(workflows, ticket.runId, "Go on");
+            const runId = yield* s.propose(workflows);
+            yield* s.answer(workflows, runId, "Update");
+            yield* s.once(Effect.map(s.kept, (kept) => kept.includes(`at-work/answer/${runId}`)));
+            s.remove("going");
+            expect((yield* s.ended(workflows, runId)).status).toBe("completed");
+          }),
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
     "goes on holding it back for that answer after a restart",
     async () => {
       const s = await setUp({ times: { settle: 25_000 } });
@@ -482,7 +505,6 @@ describe("an update of the server the dispatcher proposes", () => {
               s.put("state", "inactive\n");
               expect((yield* s.ended(workflows, runId)).status).toBe("completed");
               expect(yield* s.kept).not.toContain("at-work/answer/");
-              expect(yield* s.kept).not.toContain("loop/server-update-cards/");
             }),
           );
           s.remove("going");

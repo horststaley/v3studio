@@ -68,11 +68,6 @@ const Refused = Schema.Struct({ refused: Schema.String });
 const Begun = Schema.Struct({ at: Schema.Number });
 /** When a run began, and the updates' logs there were by then: none of them is its own. */
 const Began = Schema.Struct({ at: Schema.Number, logs: Schema.Array(Schema.String) });
-/** The cards an update saw open, and when the owner answered one of each run in `answered`. */
-const Cards = Schema.Struct({
-  open: Schema.Array(Schema.Struct({ run: Schema.String, name: Schema.String })),
-  answered: Schema.Array(Schema.Struct({ run: Schema.String, at: Schema.Number })),
-});
 const Tried = Schema.Struct({
   /** The last version tried, when that ended, and whether only the moment was wrong. */
   commit: Schema.NullOr(Schema.String),
@@ -299,49 +294,22 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
     );
 
   /**
-   * While an update waits, holds it back for each answer the owner gives another run until that run has
-   * used it: the updater waits for what has an entry under `at-work/`, as it does for an agent.
+   * While an update waits, holds it back for each answer the owner gives another run, or gave it just
+   * before, until that run has used it: the updater waits for what has an entry under `at-work/`, as it
+   * does for an agent.
    */
   const heedAnswers = Effect.fn("serverUpdate.heedAnswers")(function* (own: string) {
     const held = store.entry(keys.answerAtWork(own), Schema.Struct({ run: Schema.String }));
-    // Kept, so that an answer from just before a restart still counts after it.
-    const cards = store.entry(keys.serverUpdateCards(own), Cards);
-    const before = Option.getOrUndefined(yield* cards.get);
-    let open = new Map((before?.open ?? []).map((card) => [`${card.run}/${card.name}`, card]));
-    const answered = new Map((before?.answered ?? []).map(({ run, at }) => [run, at]));
     let holds: string | undefined;
-    let noted: string | undefined;
     const once = Effect.gen(function* () {
-      const asking = new Map<string, { readonly run: string; readonly name: string }>(
-        (yield* T3.runs({ status: "waiting" })).flatMap(({ id, question }) =>
-          question === null || id === own
-            ? []
-            : [[`${id}/${question.name}`, { run: id, name: question.name }] as const],
-        ),
-      );
-      for (const [key, card] of open) {
-        if (asking.has(key)) continue;
-        const end = yield* T3.questionEnd(card);
-        if (end.state === "answered" && end.at !== null) {
-          answered.set(card.run, Date.parse(end.at));
-        }
-      }
-      open = asking;
-      const running = new Set((yield* T3.runs({ status: "running" })).map(({ id }) => id));
+      const going = yield* T3.runs({ status: ["running", "waiting"] });
       const now = yield* Effect.sync(Date.now);
-      for (const [run, at] of answered) {
-        const age = now - at;
-        if (age >= times.answer || (!running.has(run) && age >= times.settle)) answered.delete(run);
-      }
-      const seen = [...open.keys(), ...[...answered].flat()].join(" ");
-      if (seen !== noted) {
-        yield* cards.set({
-          open: [...open.values()],
-          answered: [...answered].map(([run, at]) => ({ run, at })),
-        });
-      }
-      noted = seen;
-      const next = [...answered.keys()][0];
+      const next = going.find(
+        ({ id, status, answeredAt }) =>
+          id !== own &&
+          answeredAt !== null &&
+          now - Date.parse(answeredAt) < (status === "running" ? times.answer : times.settle),
+      )?.id;
       if (next === holds) return;
       yield* next === undefined ? held.delete : held.set({ run: next });
       holds = next;
@@ -464,6 +432,8 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
         Effect.sync(Date.now),
       );
       yield* T3.title(`Server update to ${versionAt(next.at, next.zone, now)}`);
+      // So that its dispatcher can't take the switch's card for its own: `dispatch/cards.ts`.
+      if (by === "switch") yield* T3.tags(["by-itself"]);
 
       if (next.files.length > 0) {
         yield* step(
@@ -568,7 +538,6 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
           const { done, again, text } = endText(next, ended, at, times.wait);
           const refusedWith = ended.end === "password" ? next.has : null;
           yield* note(projectId, { commit: next.commit, at, again, refusedWith });
-          yield* store.entry(keys.serverUpdateCards(run.id), Cards).delete;
           return { done, text };
         }),
       );

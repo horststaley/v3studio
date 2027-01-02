@@ -554,6 +554,10 @@ export class WorkflowStore extends Context.Service<
     readonly requests: Effect.Effect<ReadonlyArray<WaitRow>>;
     /** The open questions of these runs. */
     readonly requestsOf: (runIds: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<WaitRow>>;
+    /** When a person last answered a question of each of these runs, for the runs that had one. */
+    readonly lastAnswers: (
+      runIds: ReadonlyArray<string>,
+    ) => Effect.Effect<ReadonlyMap<string, string>>;
     /** Those of these runs that wait on a person: paused or with a question open. */
     readonly waitingAmong: (
       runIds: ReadonlyArray<string>,
@@ -2144,6 +2148,22 @@ export const make = Effect.gen(function* () {
           AND request_json IS NOT NULL AND signalled_at IS NULL
         ORDER BY opened_at, run_id, name
       `.pipe(Effect.orDie);
+    }),
+    lastAnswers: Effect.fn("WorkflowStore.lastAnswers")(function* (runIds) {
+      if (runIds.length === 0) return new Map();
+      // A long result is kept as its start, which is no JSON.
+      const rows = yield* sql<{ run_id: string; at: string | null }>`
+        SELECT run_id, MAX(
+          CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.answeredAt') END
+        ) AS at
+        FROM workflow_steps
+        WHERE run_id IN (SELECT value FROM json_each(${jsonText([...new Set(runIds)])}))
+          AND kind = 'ask' AND status = 'completed'
+        GROUP BY run_id
+      `.pipe(Effect.orDie);
+      return new Map(
+        rows.flatMap(({ run_id, at }) => (at === null ? [] : [[run_id, at] as const])),
+      );
     }),
     waitingAmong: Effect.fn("WorkflowStore.waitingAmong")(function* (runIds) {
       if (runIds.length === 0) return [];
