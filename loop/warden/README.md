@@ -808,7 +808,9 @@ A command as root and the use of a login also need the phone's key on the server
 
 ### What the owner is shown
 
-The apps show a question's title, its choices and `data.body`, never the rest of `data`. So the
+The apps show a question's title, its choices and `data.body`. Of the rest of `data` they show only
+what informs, each marked with who wrote it: a run's pictures, a dispatcher's advice, and a merge
+question's `data.change`, which says what the merge changes. None of it is part of what is agreed to. So the
 warden takes an answer as consent only to what its body showed, and requires the body to be
 exactly this, with nothing around it:
 

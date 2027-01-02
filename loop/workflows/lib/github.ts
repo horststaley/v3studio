@@ -259,6 +259,13 @@ const readPullWith = async (
 export const readPull = (config: GitHubConfig, repo: string, number: number) =>
   withRepo(config, repo, async (call) => pullOf(await readPullWith(call, number)));
 
+/** The PR as GitHub has it now, with its description. */
+export const readPullText = (config: GitHubConfig, repo: string, number: number) =>
+  withRepo(config, repo, async (call) => {
+    const json = await readPullWith(call, number);
+    return { pull: pullOf(json), description: json.body ?? "" };
+  });
+
 /** Every PR, open or not, from one of the repo's own `branches`. */
 export const pullsFrom = (config: GitHubConfig, repo: string, branches: ReadonlyArray<string>) =>
   withRepo(config, repo, async (call) => {

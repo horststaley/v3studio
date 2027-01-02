@@ -388,7 +388,7 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
       const touch = "tap Merge DEMO-12";
       const taps = (calls: ReadonlyArray<string>) =>
         calls.filter((call) => call.startsWith("tap "));
-      const page = "expect control:Merge it ";
+      const page = "expect control:Hold ";
       let touched = false;
       const lost = yield* walk(
         (call) => {
@@ -404,7 +404,7 @@ it.layer(NodeServices.layer)("iphone-pictures check", (it) => {
       const fine = yield* walk(() => false);
       assert.deepEqual([taps(fine.calls), fine.touched], [[], []]);
       // A touch that doesn't help, or finds nothing to touch, leaves the step missed for the same reason.
-      for (const fails of [page, /expect control:Merge it |tap /]) {
+      for (const fails of [page, /expect control:Hold |tap /]) {
         const never = yield* walk((call) => call.search(fails) >= 0, { steps });
         assert.lengthOf(never.missed, 1);
         assert.include(never.missed[0]?.why, page);

@@ -95,17 +95,17 @@ export const PAGES: ReadonlyArray<Page> = [
     press: [NEEDS_YOU],
     shows: "Can two beds have the same name?",
   },
-  { name: "card", press: [NEEDS_YOU, MERGE], shows: "control:Merge it" },
+  { name: "card", press: [NEEDS_YOU, MERGE], shows: "control:Hold" },
   // This answer asks for a reason, so the keyboard comes up over it.
   {
     name: "answering",
-    press: [NEEDS_YOU, MERGE, "control:Not yet"],
+    press: [NEEDS_YOU, MERGE, "control:Send it back"],
     shows: "key:space",
   },
   // The list again, with the questions that still wait.
   {
     name: "answered",
-    press: [NEEDS_YOU, MERGE, "control:Merge it"],
+    press: [NEEDS_YOU, MERGE, "control:Hold"],
     shows: "Can two beds have the same name?",
     gone: MERGE,
   },

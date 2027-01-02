@@ -115,6 +115,13 @@ export const Reviewed = Schema.Struct({
   ...Pull.fields,
   sooner: Schema.optional(Schema.Literal(true)),
   tells: Schema.optional(Schema.Literal(true)),
+  /**
+   * The builder's summary as the description had it then, which the merge card shows whatever
+   * became of the description since; null when it held none. Absent from an older read.
+   */
+  summary: Schema.optional(
+    Schema.NullOr(Schema.Struct({ changes: Schema.String, unsure: Schema.NullOr(Schema.String) })),
+  ),
 });
 
 /** Where CI stands on a PR's head. `conflict`: no CI runs, since the PR conflicts with its base. */
