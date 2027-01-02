@@ -104,7 +104,9 @@ import { useFormattingLocale } from "../../i18n/I18nProvider";
 import {
   RelativeLabel,
   WorkflowAdvice,
+  WorkflowQuestionChange,
   WorkflowQuestionPictures,
+  WorkflowQuestionTarget,
   WorkflowSignedNote,
 } from "./WorkflowQuestionCard";
 
@@ -1679,7 +1681,9 @@ function InboxPreview({
             {stepTitle === null || stepTitle === view.title ? null : (
               <p className="mt-0.5 text-xs break-words text-muted-foreground">{stepTitle}</p>
             )}
-            {view.body ? (
+            {view.change !== null ? (
+              <WorkflowQuestionChange change={view.change} />
+            ) : view.body ? (
               <ChatMarkdown text={view.body} cwd={undefined} className="mt-1.5 text-sm" />
             ) : null}
             {view.pictures === null ? null : (
@@ -1690,6 +1694,7 @@ function InboxPreview({
               />
             )}
             <Evidence steps={steps} run={stepsRun} />
+            {view.change === null ? null : <WorkflowQuestionTarget body={view.body} />}
           </div>
         </ScrollArea>
         {runDetail}

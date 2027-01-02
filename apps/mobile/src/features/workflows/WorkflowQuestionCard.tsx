@@ -7,12 +7,13 @@ import {
 } from "@t3tools/client-runtime/workflows";
 import { askedAgo } from "@t3tools/client-runtime/relative-time";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
-import { T, Var, useGT } from "gt-react-native";
+import type { WorkflowMergeChange, WorkflowQuestion } from "@t3tools/contracts/workflow";
+import { part, plural, T, Var, useGT } from "gt-react-native";
 import { useRef, useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 
 import { RelativeTime } from "../../components/RelativeTime";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { KeyboardScrollTarget } from "../../components/ui/KeyboardScrollView";
@@ -67,6 +68,75 @@ function WorkflowAdvice(props: {
           loading={props.loading}
           onPress={() => props.onSend(shown)}
         />
+      )}
+    </View>
+  );
+}
+
+/**
+ * What a merge question's builder and reviewers say of the change. Each is an agent's text, so it
+ * shows as it is, never as Markdown, and set off from the card's own words.
+ */
+function WorkflowQuestionChange({ change }: { readonly change: WorkflowMergeChange }) {
+  const gt = useGT();
+  const [open, setOpen] = useState(false);
+  const { summary, points } = change;
+  const count = points.length;
+  return (
+    <View className="gap-2">
+      {summary === null ? (
+        <Text className="text-sm text-foreground-muted">
+          <T>
+            The pull request has no summary that can be shown here. Open it to see what changes.
+          </T>
+        </Text>
+      ) : (
+        <View className="gap-2 border-l-2 border-border pl-3">
+          <View className="gap-0.5">
+            <Text className="font-t3-medium text-xs text-foreground-muted">
+              <T>What changes</T>
+            </Text>
+            <Text className="text-sm text-foreground">{summary.changes}</Text>
+          </View>
+          {summary.unsure === null ? null : (
+            <View className="gap-0.5">
+              <Text className="font-t3-medium text-xs text-foreground-muted">
+                <T>What isn't certain</T>
+              </Text>
+              <Text className="text-sm text-foreground">{summary.unsure}</Text>
+            </View>
+          )}
+          <Text className="text-xs text-foreground-muted">
+            <T>Written by the builder, checked by the reviewers</T>
+          </Text>
+        </View>
+      )}
+      {count === 0 ? null : (
+        <View className="gap-1">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: open }}
+            onPress={() => setOpen(!open)}
+            className="min-h-11 flex-row items-center gap-2 active:opacity-60"
+          >
+            <SymbolView
+              name={open ? "chevron.down" : "chevron.right"}
+              size={12}
+              tintColorClassName="accent-icon-muted"
+            />
+            <Text className="min-w-0 flex-1 text-sm text-foreground-muted">
+              {gt`${plural({ count }, { one: part`${{ count }} small point from the reviewers`, other: part`${{ count }} small points from the reviewers` })}`}
+            </Text>
+          </Pressable>
+          {open
+            ? points.map((point, index) => (
+                // oxlint-disable-next-line react/no-array-index-key -- two reviewers can say the same, and the list never changes
+                <Text key={index} className="pl-5 text-sm text-foreground">
+                  {point}
+                </Text>
+              ))
+            : null}
+        </View>
       )}
     </View>
   );
@@ -162,7 +232,9 @@ function PlainQuestionCard(props: WorkflowQuestionCardProps) {
       props.stepTitle === view.title ? null : (
         <Text className="text-xs text-foreground-muted">{props.stepTitle}</Text>
       )}
-      {view.body === null ? null : (
+      {view.change !== null ? (
+        <WorkflowQuestionChange change={view.change} />
+      ) : view.body === null ? null : (
         <WorkflowMarkdown markdown={view.body} project={props.project} tone="input" />
       )}
       {view.pictures === null ? null : (
@@ -191,6 +263,9 @@ function PlainQuestionCard(props: WorkflowQuestionCardProps) {
             view.adviceChoice === null ? undefined : void send(view.adviceChoice, advice)
           }
         />
+      )}
+      {view.change === null || view.body === null ? null : (
+        <Text className="text-xs text-foreground-muted">{view.body}</Text>
       )}
       <View className="gap-2 pt-1">
         {view.choices.map((choice, index) => (

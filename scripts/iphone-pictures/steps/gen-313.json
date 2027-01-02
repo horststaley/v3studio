@@ -1,0 +1,17 @@
+[
+  {
+    "name": "merge-summary",
+    "press": ["control:Needs you", "Merge DEMO-12"],
+    "shows": "Written by the builder, checked by the reviewers"
+  },
+  {
+    "name": "merge-points",
+    "press": ["control:Needs you", "Merge DEMO-12", "control:2 small points from the reviewers"],
+    "shows": "On a narrow phone the names of the days nearly touch"
+  },
+  {
+    "name": "merge-no-summary",
+    "press": ["control:Needs you", "Merge DEMO-24"],
+    "shows": "The pull request has no summary that can be shown here"
+  }
+]
