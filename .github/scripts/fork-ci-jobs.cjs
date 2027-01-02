@@ -33,8 +33,9 @@ const FILE_JOBS = [
   [/^docs\/privacy\//, BUILT],
   // The phone app's C++ includes its headers.
   [/^native\/libghostty-vt\//, ["android", "android_x86_64", "android_connections"]],
-  // Each app's build gathers the licences third-party-licenses.config.json names.
-  [/\/LICENSE(\.[^/]+)?$/, ["android", ...BUILT]],
+  // Each app's build lists the licences of what it uses: the files third-party-licenses.config.json
+  // names, and the versions of the device tools.
+  [/\/(LICENSE(\.[^/]+)?|deviceToolVersions\.json)$/, ["android", ...BUILT]],
   [/^docs\/operations\/10_aristotle-nightly\.md$/, ["test_loop"]],
   // What the builds and their checks run from scripts/, whose lib/ upstream's map covers.
   [/^scripts\/(?![^/]*\.test\.ts$)[^/]+$/, BUILT],

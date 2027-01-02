@@ -326,8 +326,8 @@ const ciAt = async (
   head: string,
   labels?: ReadonlyArray<string>,
 ): Promise<CiRead> => {
-  // Read before the checks: a job that waits for another has no check yet, and once a suite is done
-  // none is to come.
+  // Read before the checks: a job that waits for another has no check yet, so a suite that isn't done
+  // may still add some.
   const suites = (await ok(call, `/commits/${head}/check-suites?per_page=100`)) as {
     readonly total_count: number;
     readonly check_suites: ReadonlyArray<{

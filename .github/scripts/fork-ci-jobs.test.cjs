@@ -86,6 +86,14 @@ const EXAMPLES = {
     ["native/libghostty-vt/include/ghostty/vt/terminal.h"],
     ["android", ...BUILT, "test", "test_web"],
   ],
+  "a licence the apps show": [
+    ["apps/web/src/components/files/office/LICENSE.opencode"],
+    ["android", ...BUILT, "test", "test_web"],
+  ],
+  "the device tools' versions, which the apps show with their licences": [
+    ["apps/server/src/device/deviceToolVersions.json"],
+    ["android", ...SERVER],
+  ],
   "the iPhone pictures": [
     ["scripts/iphone-pictures/pictures.sh"],
     ["mobile_lint", "release_smoke"],
