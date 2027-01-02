@@ -159,6 +159,8 @@ export const Landed = Schema.Union([
   Schema.Struct({ outcome: Schema.Literal("conflict") }),
   /** The owner approved a newer text of the ticket since the reviews. */
   Schema.Struct({ outcome: Schema.Literal("ticket") }),
+  /** The project's last checks don't stand as passed any more, as when one ran again since. */
+  Schema.Struct({ outcome: Schema.Literal("last") }),
   /** GitHub refused while checks on the head, such as those leaving draft started, still run. */
   Schema.Struct({ outcome: Schema.Literal("checks"), why: Schema.String }),
   /** `gate` when it was the gate, asked again, that refused. */

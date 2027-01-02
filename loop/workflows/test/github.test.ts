@@ -158,7 +158,7 @@ describe("the last checks", () => {
     );
     return github;
   });
-  const last = { last: "Last checks" };
+  const last = { last: { check: "Last checks", due: true } };
 
   it.live("hold back nothing before their label, though the base requires them", () =>
     Effect.gen(function* () {
@@ -185,6 +185,22 @@ describe("the last checks", () => {
     }),
   );
 
+  it.live("are left out of a round's own checks, whatever became of them", () =>
+    Effect.gen(function* () {
+      const early = { last: { check: "Last checks", due: false } };
+      for (const [costly, reports] of [
+        [["Simulator", "cancelled", 0], "failure"],
+        [["Simulator", "success", 2], "failure"],
+        [["Simulator", "success", 2], "skipped"],
+      ] as const) {
+        const github = yield* after(["Test", "success", 2], costly, ["Last checks", reports, 2]);
+        const read = yield* ciOn(github.config, REPO, 7, early);
+        expect(read).toMatchObject({ state: "passing", failing: [] });
+        expect(read).not.toHaveProperty("last");
+      }
+    }),
+  );
+
   it.live("cancelled beside a failure of another check leave the builder that one alone", () =>
     Effect.gen(function* () {
       const github = yield* after(["Simulator", "cancelled", 0], ["Last checks", "failure", 2]);
@@ -205,6 +221,22 @@ describe("the last checks", () => {
       const unread = yield* after(["Simulator", "cancelled", 0], ["Last checks", "failure", 2]);
       unread.state.readsActions = false;
       expect(yield* ciOn(unread.config, REPO, 7, last)).toMatchObject(failing);
+    }),
+  );
+
+  it.live("have to stand as passed at the merge, whether or not GitHub requires them", () =>
+    Effect.gen(function* () {
+      const merging = (conclusion: string) =>
+        Effect.gen(function* () {
+          const github = yield* after(["Test", "success", 2], ["Last checks", conclusion, 2]);
+          const gatedAt = { ...at, method: "squash", lastCheck: "Last checks" } as const;
+          const { outcome } = yield* land(github.config, gatedAt, Effect.succeed(allowed), noHolds);
+          return [outcome, github.state.merges.length];
+        });
+      expect(yield* merging("success")).toEqual(["merged", 1]);
+      for (const not of ["skipped", "neutral", "failure", "cancelled"]) {
+        expect(yield* merging(not)).toEqual(["last", 0]);
+      }
     }),
   );
 

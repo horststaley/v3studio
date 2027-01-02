@@ -330,7 +330,10 @@ export const lastChecksOutcome = (base: string) => (ci: Ci) =>
 export const lastChecksWait = (ci: Ci) =>
   ci.last === "cancelled" ? LAST_CANCELLED : "Waiting for the last checks";
 
-/** Why a version has no word of its last checks, `asked` naming them, and what asking again does. */
+/**
+ * What the card asks about a version with no word of its last checks, `asked` naming them: why, and
+ * what asking again does. Checks that still run can be its others, before the last ones are asked for.
+ */
 export const lastChecksMissing = (
   ci: Ci,
   asked: { readonly label: string; readonly check: string },
@@ -338,25 +341,30 @@ export const lastChecksMissing = (
   const check = `“${asked.check}”`;
   const ends = "Nothing merges without them.";
   const waits = "It waits as long again.";
+  const title = "last checks didn't come through. Ask for them again?";
   if (ci.last === "cancelled") {
     return {
+      title,
       why: `GitHub cancelled the last checks before they did anything, and nobody started them again. On GitHub, open the check ${check} of the pull request and press “Re-run failed jobs”. ${ends}`,
       again: `Start them again on GitHub first. ${waits}`,
     };
   }
   if (ci.last === "skipped") {
     return {
-      why: `GitHub skipped the check ${check} on this version, and a skipped check doesn't count, even beside one that passed. The workflow in the repository has to report it under another name, or not at all, for any label but “${asked.label}”. ${ends}`,
-      again: `The label goes on again. ${waits}`,
+      title,
+      why: `On this version, GitHub has a check ${check} that was skipped or ended as neutral. That doesn't count as passed, even beside one that did. See on GitHub why it ended so, and run it again there. ${ends}`,
+      again: "Run it again on GitHub first. Then the run looks at it anew.",
     };
   }
   if (ci.state === "pending") {
     return {
+      title: "checks are still running. Wait for them again?",
       why: `The checks of this version are still running after all the looks that the project's settings allow. ${ends}`,
       again: waits,
     };
   }
   return {
+    title,
     why: `The label “${asked.label}” is on the pull request, and the check ${check} never appeared on this version. See that a workflow in the repository starts at that label, and that its last job has that name. ${ends}`,
     again: `The label comes off and goes on again. ${waits}`,
   };
@@ -533,6 +541,8 @@ export const landedOutcome = (number: number, base: string) => (landed: Landed) 
       return `The pull request conflicts with ${base}`;
     case "ticket":
       return "Not merged: the ticket changed";
+    case "last":
+      return "Not merged: the last checks don't stand as passed any more";
     case "checks":
       return "GitHub is waiting for checks on the commit";
     case "refused":

@@ -302,8 +302,8 @@ export const ciOn = Effect.fn("ciOn")(function* (
   also: {
     /** A check that answers every PR, so one that has no status yet is waited for. */
     readonly always?: string | undefined;
-    /** The check that reports the project's last checks, which it says more of. */
-    readonly last?: string | undefined;
+    /** The project's last checks, if it has any. */
+    readonly last?: LastRead | undefined;
     /** The logs of what failed so far, while other checks still run. */
     readonly logsSoFar?: boolean;
     /** A conflict on a head whose checks passed too, as when its base has moved since. */
@@ -337,6 +337,13 @@ export const ciOn = Effect.fn("ciOn")(function* (
   if (!logs || read.failed.length === 0) return read.ci;
   return { ...read.ci, logs: yield* logsOf(config, repo, read.failed) } satisfies Ci;
 });
+
+/** How the check that reports the last checks is read. */
+interface LastRead {
+  readonly check: string;
+  /** Whether it counts, and `last` says where it stands. Until its label is due it is left out. */
+  readonly due: boolean;
+}
 
 interface CiRead {
   readonly ci: Ci;
@@ -375,7 +382,7 @@ const ciAt = async (
   head: string,
   labels?: ReadonlyArray<string>,
   always?: string,
-  last?: string,
+  last?: LastRead,
   idleBeside: (job: number) => Promise<ReadonlyArray<number>> = async () => [],
 ): Promise<CiRead> => {
   // Read before the checks: a job that waits for another has no check yet, so a suite that isn't done
@@ -409,11 +416,11 @@ const ciAt = async (
     ({ app, status }) => app?.slug === "github-actions" && status !== "completed",
   );
   const stands =
-    last === undefined ? undefined : lastCheckOf(last, runs.check_runs, combined.statuses);
+    last === undefined ? undefined : lastCheckOf(last.check, runs.check_runs, combined.statuses);
   const idle = new Set<number>();
   if (stands === "failed" && !going) {
     const reports = failedJobs(runs.check_runs, combined.statuses).filter(
-      ({ name }) => name === last,
+      ({ name }) => name === last?.check,
     );
     const each = await Promise.all(
       reports.map(async ({ job }) => (job === null ? [] : idleBeside(job))),
@@ -421,17 +428,23 @@ const ciAt = async (
     // One that failed for a reason of its own is the builder's, whatever became of another.
     if (each.every((jobs) => jobs.length > 0)) each.flat().forEach((job) => idle.add(job));
   }
-  const counted = runs.check_runs.filter(({ id }) => id === undefined || !idle.has(id));
-  const ci = ciOf(head, counted, combined.statuses, labels, always);
-  const waits = idle.size > 0 && ci.state !== "failing";
+  const early = last?.due === false ? last.check : undefined;
+  const counted = runs.check_runs.filter(
+    ({ id, name }) => name !== early && (id === undefined || !idle.has(id)),
+  );
+  const states = combined.statuses.filter(({ context }) => context !== early);
+  const ci = ciOf(head, counted, states, labels, always);
+  const waits = early === undefined && idle.size > 0 && ci.state !== "failing";
   return {
     ci: {
       ...ci,
       ...(going || waits ? { state: "pending" } : {}),
       ...(waits ? { waiting: [...(ci.waiting ?? []), LAST_CANCELLED] } : {}),
-      ...(stands === undefined ? {} : { last: idle.size > 0 ? "cancelled" : stands }),
+      ...(stands === undefined || early !== undefined
+        ? {}
+        : { last: idle.size > 0 ? "cancelled" : stands }),
     },
-    failed: failedJobs(counted, combined.statuses),
+    failed: failedJobs(counted, states),
   };
 };
 
@@ -1004,9 +1017,9 @@ const WAITING_ON_CHECKS = /required status checks?\b/i;
 
 /**
  * Merges the PR at exactly the gated head, only while it's open there on that base, `gate` allows
- * it, the head's newest `loop/gate` is this run's for this PR, nothing holds it and its ticket isn't
- * `outdated`. A draft leaves draft only after those checks; then the last two and the PR are read
- * again. A merge this step already did is reported again, with no gate asked.
+ * it, the head's newest `loop/gate` is this run's for this PR, nothing holds it, its `lastCheck`
+ * stands as passed and its ticket isn't `outdated`. A draft leaves draft only after those checks; then
+ * the last three and the PR are read again. A merge this step already did is reported again, with no gate asked.
  */
 export const land = Effect.fn("land")(function* <R = never>(
   config: GitHubConfig,
@@ -1017,6 +1030,8 @@ export const land = Effect.fn("land")(function* <R = never>(
     readonly base: string;
     readonly run: string;
     readonly method: "merge" | "squash" | "rebase";
+    /** The check that reports the project's last checks, whether or not GitHub requires it. */
+    readonly lastCheck?: string | undefined;
   },
   gate: Effect.Effect<Gate, Error>,
   holds: (pr: string) => Effect.Effect<number, Error>,
@@ -1030,9 +1045,15 @@ export const land = Effect.fn("land")(function* <R = never>(
   const notHeld = Effect.fn("notHeld")(function* () {
     if (yield* outdated) return { outcome: "ticket" } as const;
     const held = yield* holds(pr);
-    return held > 0
-      ? ({ outcome: "refused", why: `${pr} has ${held} of the owner's holds on it` } as const)
-      : undefined;
+    if (held > 0) {
+      return { outcome: "refused", why: `${pr} has ${held} of the owner's holds on it` } as const;
+    }
+    const check = gated.lastCheck;
+    if (check === undefined) return undefined;
+    const { ci } = yield* attempt(() =>
+      ciAt(call, gated.head, undefined, undefined, { check, due: true }),
+    );
+    return ci.last === "passed" ? undefined : ({ outcome: "last" } as const);
   });
   const first = unready(yield* read(), gated, pr);
   if (first !== undefined) return first;

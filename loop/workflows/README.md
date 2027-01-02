@@ -241,22 +241,27 @@ that reports them ("Label for the last checks" and "Check that reports the last 
 
 Once every reviewer approved a head, its other checks passed and any proof is done, the run puts the
 label on the PR (`last/<round>/label`) and looks for that check on that head (`last/<round>/<look>`).
-The merge question comes only after it passed, and says so. The page shows all of it as one step, "Last checks".
+The merge question comes only after it passed, and says so. A check can run again while a card is open, so the
+run looks at it anew before each merge question and each gate, and the merge step reads it once more right
+before it merges, whether or not GitHub requires it. The page shows all of it as one step, "Last checks".
 
 - **Only the run's own version counts.** A check on an older head is never read, and a label that is on already
   is taken off first, as GitHub starts nothing for one put on again. Only a check that passed on this very
-  head is taken as it is, whoever's label started it. A restart finds the label step's own by a note in the
+  head is taken as it is, whoever's label started it, if every other of that name there passed too. A restart finds the label step's own by a note in the
   store (`loop/last-checks/<run>/`), and leaves it on.
 - **A failure** goes to the builder with the failed jobs' logs, like any other. Every fix step of such a
   project takes the label off first (`<step>/label`), so the builder's push doesn't start the checks. The
   new head gets its reviews, its tests, and then the label again.
 - **A cancel before the jobs did anything** is nobody's fault, as when a runner is lost or the queue is
   cleared. The run says that they have to be started again, with "Re-run failed jobs" on GitHub, and waits. It
-  starts none itself. It reads the jobs with the App's "Actions: read-only"; without that, such a cancel goes to
+  starts none itself. Before the label is due, none of this counts: a round's own checks leave the check out. It reads the jobs with the App's "Actions: read-only"; without that, such a cancel goes to
   the builder. So does a job that was cut off at work.
+- **Skipped or neutral** isn't passed, and GitHub keeps such a check on the version, so what a new label starts can't
+  make up for it. The owner gets the card at once, and no label is spent on it.
 - **No word of them** in the project's "Looks before it gives up", counted from the label: the owner
-  gets a card that says what is missing, with "Ask again", which takes the label off and puts it on once
-  nothing runs, and "Stop". Nothing merges without them.
+  gets a card that says what is missing, with "Ask again" and "Stop". "Ask again" waits as long once more, and
+  puts the label on anew only where the check never appeared: a cancelled, skipped or running one it looks at
+  again. Nothing merges without them.
 
 What the repository needs is a workflow that starts at the label, with one last job that always reports:
 
@@ -272,8 +277,19 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  simulator:
+  needed:
     if: github.event.label.name == 'last-checks'
+    runs-on: ubuntu-latest
+    outputs:
+      simulator: ${{ steps.look.outputs.simulator }}
+    steps:
+      - uses: actions/checkout@v4
+      # Prints "true" or "false": whether this change needs the simulator.
+      - id: look
+        run: echo "simulator=$(./needs-the-simulator.sh)" >> "$GITHUB_OUTPUT"
+  simulator:
+    needs: [needed]
+    if: needs.needed.outputs.simulator == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -281,17 +297,24 @@ jobs:
   report:
     # The name of the check. For any other label it is another one, and never a skipped "Last checks".
     name: ${{ github.event.label.name == 'last-checks' && 'Last checks' || 'Last checks, not asked for' }}
-    needs: [simulator]
+    needs: [needed, simulator]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - if: github.event.label.name == 'last-checks' && needs.simulator.result != 'success'
+      # Passes when the simulator passed, or when the first job said that it isn't needed. A job
+      # skipped for any other reason fails it.
+      - if: >-
+          github.event.label.name == 'last-checks' &&
+          needs.simulator.result != 'success' &&
+          needs.needed.outputs.simulator != 'false'
         run: exit 1
 ```
 
 - `labeled` comes for every label that anyone puts on, so each costly job asks which one it was.
 - The last job has `if: always()`, or GitHub skips it when a job before it fails. Where nothing costly is
-  needed, as for a change of documents, let it succeed at once: the run waits for its check either way.
+  needed, as for a change of documents, it succeeds at once: the run waits for its check either way.
+- A push starts nothing here, also with the label on: GitHub sends `labeled` only as a label goes on. Leave
+  `synchronize` out of `types`, or every push runs the costly checks.
 - A skipped check isn't a passed one. The warden's gate wants every check of a required name to have
   succeeded, in every suite of the head, so one skipped `Last checks` refuses the merge, even beside
   one that passed. That is why the job changes its name for other labels instead of being skipped.
@@ -1494,8 +1517,8 @@ the tracker. They cover a clean merge, a CI failure fixed, review changes, revie
 all at once (over a restart between two, with one that fails, and in a run from before there was a
 choice), reviews beside the tests (`test/sideBySide.test.ts`: each order they can end in, a push, a
 conflict or a check that fails between, a walk that ends after the reviews, a label that comes late, a restart at each point, a proof, a merge card open meanwhile, and a run from before
-them), late rounds, the last checks (`test/lastChecks.test.ts`: passed, failed and then fixed, never there, skipped or cancelled, a push
-and a restart during the wait, a label of somebody else's, and a project without them), a point the builder can't settle, the builder's
+them), late rounds, the last checks (`test/lastChecks.test.ts`: passed, failed and then fixed, never there, cancelled, skipped (also while the merge card is open, and as the gate
+answers), a push and a restart during the wait, a label of somebody else's, and a project without them), a point the builder can't settle, the builder's
 answers reaching the next round (and with nothing pushed), a ticket started again after its run
 ended, a push during review, rounds running out,
 points that don't fall (the owner's instruction reaching every later agent, also after a restart,

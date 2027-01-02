@@ -407,6 +407,8 @@ export const lastChecks = (
   name: string,
   asked: {
     readonly ticket: string;
+    /** What is asked of the ticket's checks. */
+    readonly title: string;
     readonly why: string;
     /** What asking again does. */
     readonly again: string;
@@ -418,7 +420,7 @@ export const lastChecks = (
     T3.ask(name, {
       kind: "lastChecks",
       ...(label === undefined ? {} : { label }),
-      title: cut(`${asked.ticket}'s last checks didn't come through. Ask for them again?`, 200),
+      title: cut(`${asked.ticket}'s ${asked.title}`, 200),
       choices: [
         { value: "Ask again", description: asked.again },
         { value: "Stop", description: "The run stops, and the PR stays open." },

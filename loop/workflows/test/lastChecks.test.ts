@@ -60,14 +60,17 @@ const run = async ({
   starts,
   refusesFirst,
   onTurn,
+  onGate,
   ...rest
 }: Partial<Omit<Scenario, "agent">> & {
   readonly starts?: (github: GitHubState, pull: PullState) => unknown;
   /** The gate lets a version through only once the owner said so. */
   readonly refusesFirst?: true;
   readonly onTurn?: (step: string, world: World) => void;
+  readonly onGate?: (github: GitHubState) => void;
 }) => {
   const gated: Array<string> = [];
+  let hub: GitHubState | undefined;
   const ended = await runTicket({
     answer: (name) => (name.startsWith("merge/") ? "Merge" : undefined),
     ...rest,
@@ -79,6 +82,7 @@ const run = async ({
       return reviews(world, turn, "approve");
     },
     github: (github) => {
+      hub = github;
       for (const head of [H1, H2]) github.checks.set(head, [TEST]);
       github.onLabel = (pull, label) => (label === LABEL ? starts?.(github, pull) : undefined);
       rest.github?.(github);
@@ -86,6 +90,7 @@ const run = async ({
     warden: {
       gate: ({ head }) => {
         gated.push(head);
+        onGate?.(hub!);
         return refusesFirst === true && gated.filter((one) => one === head).length === 1
           ? { allow: false, reasons: ["the owner answered no merge question for this head"] }
           : { allow: true, reasons: ["both reviews approve it"] };
@@ -224,6 +229,103 @@ describe("a project's last checks", () => {
     expect(ended.merged).toEqual([H1]);
     expect(ended.labelled).toEqual([`on ${LABEL}`]);
     expect(JSON.stringify(ended.world.answered[0]!.request)).toContain("nobody started them again");
+  });
+
+  it("cancelled before their time hold up no round", async () => {
+    const ended = await run({
+      onTurn: (step, { github }) => {
+        // Somebody put the label on by hand, and GitHub cancelled what it started.
+        if (step === "review/1/reviewer-1") report(github, H1, "cancelled");
+      },
+      sees: (steps, { github }) => {
+        if (shown(steps).some((text) => text?.startsWith("GitHub cancelled"))) {
+          report(github, H1, "success");
+        }
+      },
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(ended.merged).toEqual([H1]);
+    expect(ended.turns).toContain("review/1/reviewer-2");
+    expect(ended.turns).not.toContain("fix/1");
+  });
+
+  it("that GitHub skipped ask the owner at once, and no new label is spent on them", async () => {
+    const ended = await run({
+      starts: (github, { head }) => report(github, head, "success", "skipped"),
+      answer: (name) => (name === CARD ? "Stop" : undefined),
+    });
+    expect(ended.run.status).toBe("stopped");
+    expect([ended.merged, ended.gated, ended.asked]).toEqual([[], [], [CARD]]);
+    expect(ended.labelled).toEqual([`on ${LABEL}`]);
+    const card = JSON.stringify(ended.world.answered[0]!.request);
+    expect(card).toContain("was skipped or ended as neutral");
+    expect(card).not.toContain("never appeared");
+  });
+
+  it("that turn skipped while the merge card is open merge nothing until they pass again", async () => {
+    const ended = await run({
+      refusesFirst: true,
+      starts: (github, { head }) => report(github, head, "success"),
+      answer: (name, { github }) => {
+        if (name.startsWith("merge/")) {
+          report(github, H1, "success", "skipped");
+          return "Merge";
+        }
+        if (name !== CARD) return undefined;
+        expect(github.merges).toEqual([]);
+        report(github, H1, "success");
+        return "Ask again";
+      },
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(ended.asked).toEqual([`merge/${H1}`, CARD]);
+    expect(ended.merged).toEqual([H1]);
+    expect(ended.labelled).toEqual([`on ${LABEL}`]);
+  });
+
+  it("that turn skipped as the gate answers aren't merged by it", async () => {
+    let gates = 0;
+    const ended = await run({
+      starts: (github, { head }) => report(github, head, "success"),
+      onGate: (github) => {
+        if (++gates === 1) report(github, H1, "success", "skipped");
+      },
+      answer: (name, { github }) => {
+        if (name !== CARD) return undefined;
+        expect(github.merges).toEqual([]);
+        report(github, H1, "success");
+        return "Ask again";
+      },
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(ended.asked).toEqual([CARD]);
+    expect([ended.merged, ended.gated]).toEqual([[H1], [H1, H1]]);
+  });
+
+  it("say so when it is other checks that still run, which hold the merge too", async () => {
+    const ended = await run({
+      project: ONE_LOOK,
+      refusesFirst: true,
+      starts: (github, { head }) => report(github, head, "success"),
+      answer: (name, { github }) => {
+        if (name.startsWith("merge/")) {
+          // Somebody runs the tests again while the card is open.
+          github.unfinished.add(H1);
+          return "Merge";
+        }
+        if (name !== CARD) return undefined;
+        expect(github.merges).toEqual([]);
+        github.unfinished.delete(H1);
+        return "Ask again";
+      },
+    });
+    expect(ended.run.status).toBe("completed");
+    expect(ended.asked).toEqual([`merge/${H1}`, CARD]);
+    expect(ended.merged).toEqual([H1]);
+    expect(ended.labelled).toEqual([`on ${LABEL}`]);
+    const card = JSON.stringify(ended.world.answered[1]!.request);
+    expect(card).toContain("checks are still running. Wait for them again?");
+    expect(card).not.toContain("last checks didn't come through");
   });
 
   it("drop a version that another push replaced during the wait", async () => {
