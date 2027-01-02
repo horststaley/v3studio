@@ -5,11 +5,13 @@ import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   STUDIO_WORKFLOW,
   StudioError,
+  StudioPage,
   type StudioChange,
   type StudioChanges,
 } from "@t3tools/contracts/studio";
 import type { WorkflowRunsSnapshot } from "@t3tools/contracts/workflow";
 import { settingsPageHref } from "@t3tools/shared/settingsPageLinks";
+import { createMemoryHistory } from "@tanstack/react-router";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
@@ -17,6 +19,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { startDocumentTitle } from "~/appInit";
+import { getRouter } from "~/router";
 // Imported here so that their first transform isn't in a test's time.
 import "~/components/ChatView";
 import "~/components/settings/SettingsPanels";
@@ -265,6 +268,21 @@ it("leads from an answer to the page of a setting", async () => {
   });
 });
 
+it.each(StudioPage.literals)("has a page at the address an answer holds for %s", async (linked) => {
+  using _studio = server(only(STUDIO_WORKFLOW));
+  const href = settingsPageHref({ environmentId: ENVIRONMENT_ID, page: linked });
+  const router = getRouter(createMemoryHistory({ initialEntries: [href] }));
+  await router.load();
+  const own = linked === "usage" || linked === "workflows";
+  const path = own ? `/${linked}` : `/settings/${linked}`;
+  expect(router.state.location.pathname).toBe(path);
+  // An address that no page has would be read as a thread's.
+  expect(router.state.matches.at(-1)?.routeId).toBe(`/_chat${path}`);
+  expect(router.state.location.search).toMatchObject(
+    linked === "workflows" ? { env: ENVIRONMENT_ID } : { machine: ENVIRONMENT_ID },
+  );
+});
+
 it("opens a project's settings from the address an answer holds", async () => {
   using _studio = server(only(STUDIO_WORKFLOW));
   // The second server isn't connected, as any is while the app starts.
@@ -279,6 +297,15 @@ it("opens a project's settings from the address an answer holds", async () => {
       entry: "Tailspin",
     });
   }
+  // A blank project is none.
+  const blank = getRouter(
+    createMemoryHistory({
+      initialEntries: [`/settings/workflows?machine=${ENVIRONMENT_ID}&entry=%20`],
+    }),
+  );
+  await blank.load();
+  expect(blank.state.location.search).toMatchObject({ env: ENVIRONMENT_ID, settings: true });
+  expect(blank.state.location.search).not.toHaveProperty("entry");
 });
 
 it("opens from Workflows, with the card that waits for the owner", async () => {
