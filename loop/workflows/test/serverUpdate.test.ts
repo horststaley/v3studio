@@ -32,8 +32,11 @@ describe("an update of the server the dispatcher proposes", () => {
       const { body } = (question!.request as unknown as { data: { body: string } }).data;
       expect(request.title).toBe("Update the server?");
       expect(request.choices).toEqual(["Update", "Not now"]);
-      expect(body).toContain("- ` A card says why `\n- `` `quotes` stay <b>quoted</b> ``");
-      expect(body).not.toContain("the version that runs");
+      // These alone: not the version that runs, nor one from before it.
+      expect(body.split("\n").filter((line) => line.startsWith("- "))).toEqual([
+        "- ` A card says why `",
+        "- `` `quotes` stay <b>quoted</b> ``",
+      ]);
       expect(body).toContain("waits until no agent works");
       expect(calls).toEqual([`-n /usr/local/sbin/v3studio-update --wait 100 ${SECOND}`]);
       expect(run.status).toBe("completed");
