@@ -1154,6 +1154,8 @@ export const endedNamed = (config: AristotleConfig, name: string) =>
     if (exit.code !== 0 || reply === undefined || project === "") {
       return unread(said(exit) || `Aristotle's CLI exited ${exit.code ?? "early"}`);
     }
+    // Where none has the name, the CLI takes one that has it in another case.
+    if (text(field(field(reply, "project"), "name")) !== name) return { state: "none" };
     if (madeAfter(reply) > FIRST_MS) return { state: "continued" };
     const task = field(reply, "task");
     const status = text(field(task, "status"));

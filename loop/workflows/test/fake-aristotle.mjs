@@ -498,7 +498,11 @@ if (command === "show" && args[1] === "--json" && args[2] === "--") {
   state.lookups = (state.lookups ?? 0) + 1;
   write(state);
   if (state.limitedLookups?.includes(state.lookups)) process.exit(6);
-  const named = state.projects.filter((each) => each.name === args[3] && each.archived !== true);
+  const kept = state.projects.filter((each) => each.archived !== true);
+  const exact = kept.filter((each) => each.name === args[3]);
+  const folded = args[3].toLowerCase();
+  const named =
+    exact.length > 0 ? exact : kept.filter((each) => each.name.toLowerCase() === folded);
   if (named.length > 1) {
     process.stderr.write(`'${args[3]}' matches ${named.length} projects.\n`);
     process.exit(2);

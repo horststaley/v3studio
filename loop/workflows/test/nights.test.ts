@@ -856,6 +856,8 @@ interface Past {
   readonly found?: FakeProject["properties"];
   /** How many projects have its name. */
   readonly named?: number;
+  /** What they are called instead, from that name. */
+  readonly called?: (name: string) => string;
   readonly title?: string;
   /** What its log counts, where not by what Aristotle holds. */
   readonly counts?: string;
@@ -910,7 +912,7 @@ const studio = async () => {
   };
   /** A night that ended on GitHub just now. */
   const night = Effect.fn("test.night")(function* (id: number, past: Past) {
-    const { how, found, named = 1, title, ended = "COMPLETE", task } = past;
+    const { how, found, named = 1, called = String, title, ended = "COMPLETE", task } = past;
     const { mute, counts, old = false } = past;
     const all = github.state.workflows.get(FILE) ?? { state: "active", runs: [] };
     github.state.workflows.set(FILE, all);
@@ -937,7 +939,7 @@ const studio = async () => {
       for (let n = 0; found !== undefined && n < named; n++) {
         projects.push({
           id: `p-${id}-${n}`,
-          name: projectName(REPO, id, 1),
+          name: called(projectName(REPO, id, 1)),
           files: {},
           tasks: [],
           ended,
@@ -1589,6 +1591,13 @@ describe("reading Aristotle's nights", () => {
             `Aristotle has more than one run by the name the night gave it. ${PASSED_OVER}`,
           ),
         ],
+        // Another project has its name in another case, which the CLI then shows.
+        [
+          { how: 1, found: PUSH, called: (name) => name.toUpperCase() },
+          unchecked(
+            `Aristotle shows V3 Studio no run by the name the night gave it. ${PASSED_OVER}`,
+          ),
+        ],
         [
           { how: 1 },
           unchecked(
@@ -1998,6 +2007,10 @@ describe("the parts of reading a night", () => {
     expect(folderIn("name: Aristotle nightly\n")).toBe(".");
     expect(folderIn("  FOLDER: ./loop/\n")).toBe("loop");
     expect(folderIn("  FOLDER: ./\n")).toBe(".");
+    for (const given of ['"my src"', "'my src' # its C", "my src # its C", "my src"]) {
+      expect(folderIn(`  FOLDER: ${given}\n`)).toBe("my src");
+    }
+    expect(folderIn("  FOLDER: c#\n")).toBe("c#");
   });
 
   it("misses a night 30 hours after the last, once for each reason, and none while no one looked", () => {

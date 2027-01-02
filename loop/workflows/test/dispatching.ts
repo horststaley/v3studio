@@ -180,7 +180,7 @@ nightWorkflows(loop, {
   unread: 1,
   again: Number(process.env["LOOP_TEST_NIGHT_AGAIN"] ?? "10"),
   going: Number(process.env["LOOP_TEST_NIGHT_GOING"] ?? "10"),
-  // Each wait can take the engine 10 seconds, and a test waits 30 for a night.
+  // Each wait can take the engine 10 seconds, and a test waits 45 for a night.
   stops: 2,
 });
 // The paid experiments themselves, their waits as short as the test says.

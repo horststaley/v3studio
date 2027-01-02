@@ -181,7 +181,9 @@ export const endsOf = (jobs: ReadonlyArray<Job>, whole = true): Readonly<Record<
 
 /** The folder a nightly file sends, which Aristotle's paths start from; "." is the whole repository. */
 export const folderIn = (file: string) => {
-  const given = /^ {2}FOLDER: *["']?([^"'\s#]+)/m.exec(file)?.[1] ?? ".";
+  const [, double, single, plain] =
+    /^ {2}FOLDER: *(?:"([^"]*)"|'([^']*)'|(.*?)) *(?: #.*)?$/m.exec(file) ?? [];
+  const given = double ?? single ?? plain ?? ".";
   // As the repository names its files: "./loop/" is "loop".
   return given.replace(/^(?:\.\/+)+/, "").replace(/\/+$/, "") || ".";
 };
