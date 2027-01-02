@@ -27,7 +27,9 @@ project's dispatcher look at what it found ("Each night", in the [loop's guide](
   `aristotle cancel "<project's name>"`.
 - **V3 Studio finds a run by its project's name alone,** so also when GitHub's job broke off or its log is gone. If
   Aristotle doesn't take that name, the job stops the run unless it has ended, the night doesn't count, and the next one
-  covers its code. The job stops a review that has begun only then, or if someone stops the job.
+  covers its code. The job stops a review that has begun only then, or if someone stops the job. For an account with
+  conversations, the job can't find a run that Aristotle started without the CLI ever getting its answer: nothing names,
+  stops or reads that run, the night shows as incomplete, and the next one covers its code without waiting for it.
 - **Aristotle can pause a run,** as when credits run out. V3 Studio then reports the night as incomplete and is done with
   it. If you resume that run, nothing stops it after 3 hours or reports it, and no night starts a review until it ends.
   While it is paused, nights go on.
