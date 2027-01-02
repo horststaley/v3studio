@@ -1,0 +1,33 @@
+[
+  {
+    "name": "skipped",
+    "press": ["control:Needs you", "Merge DEMO-12", "control:Skip"],
+    "shows": "control:Skip",
+    "gone": "control:Hold"
+  },
+  {
+    "name": "skipped-waits",
+    "press": ["control:Needs you", "Merge DEMO-12", "control:Skip", "id:BackButton"],
+    "shows": "Merge DEMO-12",
+    "gone": "control:Skip",
+    "on": ["duo-folded", "pro-upright"]
+  },
+  {
+    "name": "skipped-beside",
+    "press": ["control:Needs you", "Merge DEMO-12", "control:Skip"],
+    "shows": "Merge DEMO-12",
+    "gone": "control:Hold",
+    "on": ["duo-open"]
+  },
+  {
+    "name": "only-you",
+    "press": ["control:Needs you"],
+    "shows": "Only you can do",
+    "on": ["duo-folded", "duo-open-turned", "pro-upright"]
+  },
+  {
+    "name": "only-you-card",
+    "press": ["control:Needs you", "Let the GitHub App garden-loop"],
+    "shows": "control:Stop waiting"
+  }
+]
