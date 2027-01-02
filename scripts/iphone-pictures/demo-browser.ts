@@ -31,11 +31,14 @@ const PAGE = `<!doctype html>
 </table>
 <p>A made-up page for the demo.`;
 
-/** Keeps the server's browser from one demo server to the next, so that it is downloaded once. */
-export const keepBrowser = Effect.fn("keepBrowser")(function* (baseDir: string) {
+/**
+ * Keeps the server's browser from one walk to the next, so that it is downloaded once for each
+ * phone. The phones' demo servers start together, and two servers can't install into one folder.
+ */
+export const keepBrowser = Effect.fn("keepBrowser")(function* (baseDir: string, port: number) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const kept = path.join(NodeOS.homedir(), ".cache", "iphone-pictures", "chrome-headless-shell");
+  const kept = path.join(NodeOS.homedir(), ".cache", "iphone-pictures", `browser-${port}`);
   yield* fs.makeDirectory(kept, { recursive: true });
   yield* fs.makeDirectory(path.join(baseDir, "tools"), { recursive: true });
   yield* fs.symlink(kept, path.join(baseDir, "tools", "chrome-headless-shell"));

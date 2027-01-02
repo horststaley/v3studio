@@ -32,7 +32,7 @@ export interface Demo {
 /**
  * A server with made-up projects, threads and tickets, a dispatcher with its background runs, and
  * fourteen questions waiting, until the scope closes. With `browser`, a dispatcher also has a page
- * open in its chat, for which the server downloads its browser once.
+ * open in its chat, for which the server downloads its browser once for each `port`.
  */
 export const startDemo = Effect.fn("startDemo")(
   function* (port: number, { browser = false }: { readonly browser?: boolean } = {}) {
@@ -52,7 +52,7 @@ export const startDemo = Effect.fn("startDemo")(
 
     const linear = yield* startLinear(baseDir);
     const loginStore = yield* startLogins(baseDir);
-    if (browser) yield* keepBrowser(baseDir);
+    if (browser) yield* keepBrowser(baseDir, port);
     const site = browser ? yield* serveSite(baseDir) : { node: [], env: {} };
     const cli = (...args: ReadonlyArray<string>) => ["apps/server/src/bin.ts", ...args];
     const serve = spawner

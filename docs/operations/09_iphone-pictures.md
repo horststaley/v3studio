@@ -136,7 +136,7 @@ question or ticket, changes or adds `scripts/iphone-pictures/demo-*` files, agai
 `gate` and `check` take those that the commit has changed, added or removed since it left main, whole,
 and the rest from the checkout; `report.txt` names them. They are code that runs in the walk itself, so
 a reviewer reads them as such. A walk whose steps press the chat "Which Node.js to use" also gets a
-server's browser, which the first such walk downloads, with a made-up page open in that chat. The walk stays the checkout's: data that breaks a standing page misses
+server's browser, which the first such walk downloads for each phone, with a made-up page open in that chat. The walk stays the checkout's: data that breaks a standing page misses
 that step.
 
 ### Requiring it

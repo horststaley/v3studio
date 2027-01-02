@@ -126,7 +126,8 @@ const answer = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResp
            <script src="https://ads.example.com/ad.js"></script>
            <a href="https://closed.example.com/">leave</a>
            <button onclick="window.open('https://closed.example.com/popup')">closed popup</button>
-           <button onclick="window.open('https://docs.example.com/')">open popup</button>`,
+           <button onclick="window.open('https://docs.example.com/')">open popup</button>
+           <button onclick="setTimeout(() => confirm('Go on?'))">ask first</button>`,
         ),
         { "set-cookie": "basket=garden; Secure; Path=/; Max-Age=86400" },
       );
@@ -567,8 +568,23 @@ it.live(
           }),
         );
 
+        yield* garden("click", { locator: "text=ask first" }, opened.tabId);
+        yield* garden("status", {}, opened.tabId).pipe(
+          Effect.repeat({
+            until: ({ dialog }) => dialog != null,
+            // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- another process, Chromium, tells this by the tab's status alone
+            schedule: Schedule.spaced("50 millis"),
+          }),
+        );
         allowed.set(GARDEN, sites({ refused: ["shop.example.com"] }));
         later.ms += 5_000;
+        // The closed page gets no yes, but its dialog would block leaving it.
+        expect(
+          yield* garden("dialog", { accept: true }, opened.tabId).pipe(Effect.flip),
+        ).toMatchObject({
+          message: expect.stringMatching(/said no to shop\.example\.com.* Dismiss the dialog/),
+        });
+        yield* garden("dialog", { accept: false }, opened.tabId);
         expect(yield* garden("snapshot", {}, opened.tabId).pipe(Effect.flip)).toMatchObject({
           message: expect.stringContaining("The owner said no to shop.example.com"),
         });

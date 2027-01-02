@@ -2563,15 +2563,15 @@ const make = Effect.gen(function* () {
   };
 
   /** Refuses work in a page the owner no longer lets the dispatcher open, or in one with such a frame. */
-  const assertHeldPage = async (tab: ServerTab) => {
+  const assertHeldPage = async (tab: ServerTab, hint = "") => {
     if (tab.hold === null) return;
     for (const frame of tab.page.frames()) {
       const refusal = await tab.hold.refusalOf(frame.url() || "about:blank");
-      if (refusal) throw refusedPage(refusal);
+      if (refusal) throw refusedPage(refusal, hint);
     }
   };
-  const refusedPage = ({ words, ask }: DispatcherBrowser.PageRefusal) => {
-    const message = ask === undefined ? words : `${words} ${ask}`;
+  const refusedPage = ({ words, ask }: DispatcherBrowser.PageRefusal, hint = "") => {
+    const message = (ask === undefined ? words : `${words} ${ask}`) + hint;
     return new ServerBrowserPage.ServerBrowserOperationError({
       tag: "PreviewAutomationExecutionError",
       message,
@@ -3512,6 +3512,9 @@ const make = Effect.gen(function* () {
           reason: "dialogPending",
         });
       const { dialogId, accept, promptText, authChallengeId } = response;
+      // A page closed since gets no yes. A dismissal, or leaving it, has to work: a dialog blocks navigation.
+      if (accept && tab.dialog?.type !== "beforeunload")
+        await assertHeldPage(tab, " Dismiss the dialog, then open another page.");
       await resolveDialog(tab, { dialogId, accept, promptText, authChallengeId });
       return statusWithTitle(tab, request.agentSessionId);
     }
