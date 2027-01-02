@@ -25,10 +25,10 @@ const described = (
   return {
     caption:
       kind === "new"
-        ? `${at} is new: ${base} has no such picture`
+        ? `${at} has no picture of ${base}'s to compare with`
         : kind === "failed"
-          ? `${at} was missed: this version first, then ${base}'s if it has one`
-          : `${at} looks different: this version first, then ${base}'s`,
+          ? `${at} was missed: ${base}'s first if it has one, then this version`
+          : `${at} looks different: ${base}'s first, then this version`,
     view: view ?? "as it was",
   };
 };

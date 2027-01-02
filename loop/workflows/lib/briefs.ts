@@ -752,7 +752,7 @@ export const reviewerBrief = (
     ...(review.checked === undefined || review.seesImages !== true
       ? []
       : [
-          `The check \`${review.checked.name}\` took pictures of the app at this commit, and ${plural(review.checked.differ, "picture isn't", "pictures aren't")} as \`${review.base}\`'s. The run has ${review.checked.kept === review.checked.differ ? "" : `${review.checked.kept} of `}them from its step \`${review.checked.step}\`, this version first and, where there is one, \`${review.base}\`'s beside or below it. Look at every one: \`t3_pictures_view\` with that \`step\`, and \`skip\` to page on. A difference the change doesn't mean to make, or one that looks wrong, is a finding. All its pictures are in the commit at ${review.checked.url}.`,
+          `The check \`${review.checked.name}\` took pictures of the app at this commit, and ${plural(review.checked.differ, "picture differs", "pictures differ")} from \`${review.base}\`'s last ones, or ${review.checked.differ === 1 ? "has" : "have"} none to compare with. The run has ${review.checked.kept === review.checked.differ ? "" : `${review.checked.kept} of `}them from its step \`${review.checked.step}\`, \`${review.base}\`'s first, where there is one, and this version right of it or below it. Look at every one: \`t3_pictures_view\` with that \`step\`, and \`skip\` to page on. A difference the change doesn't mean to make, or one that looks wrong, is a finding. All its pictures are in the commit at ${review.checked.url}.`,
           "Submit `saw`, what you saw in those pictures, in a sentence or two of plain English for the owner.",
         ]),
   ]);

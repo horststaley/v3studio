@@ -126,12 +126,13 @@ describe("compare", () => {
   const told = (now: string, main: string) => {
     const out = folder();
     compare(now, main, out);
+    const picture = (name: string) =>
+      decodePng(NodeFS.readFileSync(NodePath.join(out, "differs", name)));
     return {
+      picture,
       lines: NodeFS.readFileSync(NodePath.join(out, "differs.txt"), "utf8").trim().split("\n"),
       size: (name: string) => {
-        const { width, height } = decodePng(
-          NodeFS.readFileSync(NodePath.join(out, "differs", name)),
-        );
+        const { width, height } = picture(name);
         return [width, height];
       },
     };
@@ -157,7 +158,7 @@ describe("compare", () => {
       },
       ["duo-open card"],
     );
-    const { lines, size } = told(now, main);
+    const { lines, size, picture } = told(now, main);
     assert.deepEqual(lines, [
       "5 of 6 pictures aren't as in main's last walk",
       "failed duo-open/FAILED-2-card.png",
@@ -167,6 +168,9 @@ describe("compare", () => {
       "changed pro-upright/4-settings-light.png",
     ]);
     assert.deepEqual(size("duo-open/1-chats-light.png"), [1224, 900]);
+    // Main's is the first of the two.
+    const both = beside([screen(), screen(box)]);
+    assert.isTrue(Buffer.from(picture("duo-open/1-chats-light.png").rgb).equals(both.rgb));
     assert.deepEqual(size("duo-open/FAILED-2-card.png"), [1224, 900]);
     assert.deepEqual(size("duo-open/3-new-light.png"), [600, 900]);
   });

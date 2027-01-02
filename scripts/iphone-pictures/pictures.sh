@@ -120,7 +120,7 @@ contain() { # VOLUME MINUTES [PODMAN-OPTION...] -- JOB...
 # The list of what was walked comes last, so a folder that has it has all the rest.
 collect() { # VOLUME FOLDER
   podman run --rm --network none --cap-drop all --read-only --user sim --volume "$1:/sim:ro" \
-    --workdir /sim/out --entrypoint sh "$IMAGE" -c '{ find . -type f ! -path ./walked.json -print0; find . -path ./walked.json -print0; } |
+    --workdir /sim/out --entrypoint sh "$IMAGE" -c '{ find . -type f ! -path ./walked.json -print0; find . -type f -path ./walked.json -print0; } |
       tar --create --null --files-from -' |
     tar --extract --directory "$2" --skip-old-files --no-same-owner --no-same-permissions
 }
@@ -248,6 +248,8 @@ quiet() {
 # `main`, and sets its `folder`, `status` and `line`.
 walk_pull() { # NUMBER HEAD BRANCH
   local number=$1 head=$2 branch=$3 file
+  # Before the old walks go, as main's last one can be among them.
+  keep_mains_walk || say "main's last walk could not be kept"
   find "$home/pictures" "$home/builds" -mindepth 1 -maxdepth 1 \( -name '*-gate-*' -o -name '*.zip' \) \
     -mtime +13 -exec rm -rf {} + 2> /dev/null || true
   mkdir "$work/steps"
@@ -344,7 +346,6 @@ run() {
 
 # Says in differs.txt which pictures aren't as in main's last walk, and puts those beside main's in differs.
 compare() { # FOLDER
-  keep_mains_walk
   rm -rf "$1/differs" "$1/differs.txt"
   podman run --rm --network none --cap-drop all --read-only --user sim --memory 4g --tmpfs /out:mode=1777 \
     --volume "$here/compare.ts:/opt/compare.ts:ro" --volume "$1:/walk:ro" --volume "$home/main:/main:ro" \

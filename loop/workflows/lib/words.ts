@@ -429,7 +429,7 @@ export const checkPicturesOutcome = (name: string, base: string) => (read: Check
     ? `No pictures from the ${name}${read.why === null ? "" : `: ${read.why}`}`
     : read.differ === 0
       ? `No picture of the ${name} looks different from ${base}'s`
-      : `Brought ${read.kept === read.differ ? "" : `${read.kept} of `}the ${count(read.differ, "picture", "pictures")} of the ${name} that ${read.differ === 1 ? "isn't" : "aren't"} as ${base}'s`;
+      : `Brought ${read.kept === read.differ ? "" : `${read.kept} of `}the ${count(read.differ, "picture", "pictures")} of the ${name} that ${read.differ === 1 ? "differs" : "differ"} from ${base}'s or ${read.differ === 1 ? "has" : "have"} none to compare with`;
 
 export const landedOutcome = (number: number, base: string) => (landed: Landed) => {
   switch (landed.outcome) {

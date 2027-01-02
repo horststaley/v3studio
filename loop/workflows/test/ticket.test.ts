@@ -2058,17 +2058,17 @@ describe("a project that names its screens", () => {
           commit: H1,
           pictures: [
             {
-              caption: "card on duo-open was missed: this version first, then main's if it has one",
+              caption: "card on duo-open was missed: main's first if it has one, then this version",
               view: "as it was",
               png: Buffer.from("picture of failed duo-open/FAILED-2-card.png"),
             },
             {
-              caption: "rain on duo-open is new: main has no such picture",
+              caption: "rain on duo-open has no picture of main's to compare with",
               view: "dark",
               png: Buffer.from("picture of new duo-open/12-rain-dark.png"),
             },
             {
-              caption: "chats on pro-upright looks different: this version first, then main's",
+              caption: "chats on pro-upright looks different: main's first, then this version",
               view: "light",
               png: Buffer.from("picture of changed pro-upright/3-chats-light.png"),
             },
@@ -2079,7 +2079,7 @@ describe("a project that names its screens", () => {
       expect(order.indexOf("ci/1/1")).toBeLessThan(order.indexOf("pictures/1/check"));
       expect(order.indexOf("pictures/1/check")).toBeLessThan(order.indexOf("review/1/reviewer-1"));
       expect(brought(ended)?.outcome).toBe(
-        "Brought the 3 pictures of the iPhone check that aren't as main's",
+        "Brought the 3 pictures of the iPhone check that differ from main's or have none to compare with",
       );
       const brief = (step: string) => ended.world.turns.find((turn) => turn.step === step)!.prompt;
       expect(brief("review/1/reviewer-1")).toContain("`pictures/1/check`");

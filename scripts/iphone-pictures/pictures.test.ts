@@ -127,7 +127,8 @@ const pictures = Effect.fnUntraced(function* (
   yield* fs.makeDirectory(at("repo", "apps", "mobile"), { recursive: true });
   yield* fs.writeFileString(at("repo", "apps", "mobile", "a.ts"), "as it was");
   yield* fs.writeFileString(path.join(scripts, "demo-loop.ts"), "as it was");
-  for (const link of ["log.txt", "link.png"]) {
+  // Without a status, what stands where the list of steps should be is a link too.
+  for (const link of ["log.txt", "link.png", ...(status === "" ? ["walked.json"] : [])]) {
     yield* fs.symlink(at("artifacts.json"), at("out", link));
   }
   yield* fs.writeFileString(at("artifacts.json"), encodeJson({ artifacts }));
@@ -201,6 +202,8 @@ const pictures = Effect.fnUntraced(function* (
     if (walked !== undefined) {
       yield* fs.writeFileString(at("home", "pictures", name, "walked.json"), walked);
     }
+    // So old that the next walk deletes it.
+    yield* fs.utimes(at("home", "pictures", name), 0, 0);
   }
   yield* fs.makeDirectory(at("home"), { recursive: true });
   yield* fs.makeDirectory(at("given"));
@@ -655,6 +658,7 @@ it.layer(NodeServices.layer)("iphone-pictures host command", (it) => {
       });
       assert.equal(ran.exitCode, 0, ran.stderr);
       assert.equal(ran.mains, merged);
+      assert.notInclude(ran.folders, merged);
       assert.equal((yield* service()).mains, "");
     }).pipe(Effect.scoped),
   );

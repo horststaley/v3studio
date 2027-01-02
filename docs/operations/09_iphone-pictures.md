@@ -103,8 +103,8 @@ up](#the-service):
 
 The walk compares its pictures with those of main's last walk: the newest walk on this machine that
 passed and whose pull request has merged, at the commit that merged. `differs.txt` lists the
-pictures that differ, and `differs/` has each of them with main's beside it, this pull request's
-first. The list starts with the steps that were missed, then the pictures main has none of, then
+pictures that differ, and `differs/` has each of them with main's beside it, main's
+first: on the left, or on top. The list starts with the steps that were missed, then the pictures main has none of, then
 those that changed. With no walk of main's on the machine, every picture counts as different.
 
 Two walks of the same commit are never the same to the last pixel: ages and times move on, a cursor

@@ -279,7 +279,7 @@ const KINDS = ["failed", "new", "changed"] as const;
 
 /**
  * Writes `differs.txt`, a line for each picture of `walk` that isn't as in `main`, and in `differs` each of
- * them, with main's right of it or below it. When it can't tell, a picture counts as different.
+ * them, right of main's or below it. When it can't tell, a picture counts as different.
  */
 export const compare = (walk: string, main: string, out: string) => {
   const before = new Map(
@@ -324,7 +324,7 @@ export const compare = (walk: string, main: string, out: string) => {
     if (pictures.length > 0) {
       const to = NodePath.join(out, "differs", file);
       NodeFS.mkdirSync(NodePath.dirname(to), { recursive: true });
-      NodeFS.writeFileSync(to, encodePng(beside(pictures)));
+      NodeFS.writeFileSync(to, encodePng(beside(pictures.toReversed())));
     }
     return [{ kind, file, pixels, dark: shade === "-dark" } as const];
   });
