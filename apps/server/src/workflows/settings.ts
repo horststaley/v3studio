@@ -40,7 +40,8 @@ export interface FieldInput {
   readonly found?: boolean;
   /**
    * For a text that people pick rather than type: a time `zone`, a `time` of day, several `times`,
-   * or `sites`. The first two are never optional. It is stored as text all the same, and the declaration's `check` still checks it.
+   * or `sites`. The first two are never optional. It is stored as text all the same, and the
+   * declaration's `check` still checks it.
    */
   readonly pick?: WorkflowSettingsPick;
   /** What the app says in place of `help` where the value is picked: nothing of how to type it. */

@@ -21,7 +21,7 @@
       "control:Workflow settings",
       "control:More settings",
       "control:Time zone",
-      "control:Africa/Abidjan"
+      "Africa/Abidjan"
     ],
     "shows": "control:Time zone, Africa/Abidjan"
   },

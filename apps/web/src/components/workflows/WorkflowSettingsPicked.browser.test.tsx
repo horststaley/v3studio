@@ -106,13 +106,18 @@ describe("the picked settings", () => {
       .element(screen.getByRole("alert"))
       .toHaveTextContent("docs.example.com is on the list already.");
     expect(saved).toEqual([]);
+    // Once the other one is gone, it can be added.
+    await userEvent.click(screen.getByRole("button", { name: "Remove docs.example.com" }));
+    await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+    await userEvent.click(add);
+    expect(saved).toEqual([undefined, "docs.example.com"]);
 
     await userEvent.fill(name, "*.example.org");
     await userEvent.click(add);
-    expect(saved).toEqual(["docs.example.com *.example.org"]);
+    expect(saved.at(-1)).toBe("docs.example.com *.example.org");
     await userEvent.click(screen.getByRole("button", { name: "Remove docs.example.com" }));
     await userEvent.click(screen.getByRole("button", { name: "Remove *.example.org" }));
-    expect(saved.slice(1)).toEqual(["*.example.org", undefined]);
+    expect(saved.slice(3)).toEqual(["*.example.org", undefined]);
   });
 
   it("picks a number, and types one that isn't among the common ones", async () => {

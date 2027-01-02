@@ -98,6 +98,8 @@ export function PickedNumber({
       <SelectRow
         label={field.title}
         value={saved === null ? none : numberText(saved, takes, m)}
+        // With how long that is, it is cut short beside a long title on a narrow screen.
+        valueLines={2}
         actions={
           disabled
             ? []

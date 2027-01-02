@@ -283,8 +283,10 @@ export function PickedSites({ field, value, disabled, onChange }: PickedProps) {
   const gt = useGT();
   const m = useMessages();
   const [typed, setTyped] = useState("");
-  const [problem, setProblem] = useState<string | null>(null);
+  /** Whether what is typed was refused. Why follows from the list as it is now. */
+  const [refused, setRefused] = useState(false);
   const words = wordsIn(value);
+  const problem = refused ? siteProblem(field, words, typed, m) : null;
   return (
     <div className="space-y-2">
       {words.length === 0 ? (
@@ -315,11 +317,10 @@ export function PickedSites({ field, value, disabled, onChange }: PickedProps) {
         onSubmit={(event) => {
           event.preventDefault();
           if (typed.trim() === "") return;
-          const wrong = siteProblem(field, words, typed, m);
-          setProblem(wrong);
-          if (wrong !== null) return;
+          if (siteProblem(field, words, typed, m) !== null) return setRefused(true);
           onChange(withWord(words, siteName(typed)));
           setTyped("");
+          setRefused(false);
         }}
       >
         <Input
@@ -334,7 +335,7 @@ export function PickedSites({ field, value, disabled, onChange }: PickedProps) {
           aria-invalid={problem !== null}
           onChange={(event) => {
             setTyped(event.target.value);
-            setProblem(null);
+            setRefused(false);
           }}
         />
         <Button type="submit" variant="outline" size="sm" disabled={disabled}>

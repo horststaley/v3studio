@@ -51,6 +51,8 @@ export function FormField(props: {
 export function SelectRow(props: {
   readonly label: string;
   readonly value: string;
+  /** How many lines the value may take, one unless it says more than a few words. */
+  readonly valueLines?: number;
   readonly valueIcon?: ReactNode;
   readonly actions: MenuAction[];
   readonly onSelect: (id: string) => void;
@@ -64,7 +66,7 @@ export function SelectRow(props: {
       <Text
         textRole="footnote"
         className="shrink text-right text-foreground-muted"
-        numberOfLines={1}
+        numberOfLines={props.valueLines ?? 1}
       >
         {props.value}
       </Text>
