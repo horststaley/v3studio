@@ -927,12 +927,6 @@ export const ticket = workflow(
     const returned = new Set<string>();
     let wanted = "";
     /**
-     * Gates `head` and merges it at exactly that head. Ends `merged`, `moved` (review the new
-     * head), `changed` (review it again, against the ticket's new text), `conflict`, the checks
-     * that failed on it after all or what the owner sent it back for (the builder fixes each), or
-     * stops.
-     */
-    /**
      * What came of `head`'s tests since they passed: null where they still do. A check can run
      * again while a proof runs or a card is open, which takes hours or days.
      */
@@ -947,6 +941,12 @@ export const ticket = workflow(
       // The poll read the PR before its checks: a push or retarget since isn't the builder's.
       return (yield* recheck(`recheck/${round}/ci`, round, head)) ?? ("conflict" as const);
     });
+    /**
+     * Gates `head` and merges it at exactly that head. Ends `merged`, `moved` (review the new
+     * head), `changed` (review it again, against the ticket's new text), `conflict`, the checks
+     * that failed on it after all or what the owner sent it back for (the builder fixes each), or
+     * stops.
+     */
     const gateAndLand = Effect.fn(function* (
       round: number,
       head: string,
