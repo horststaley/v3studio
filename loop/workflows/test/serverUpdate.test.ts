@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { DONE, FIRST, mainUpTo, OLD, SECOND, setup as setUp, THIRD } from "./update-harness.ts";
-import { REPO } from "./harness.ts";
+import { REPO, sha } from "./harness.ts";
 
 const TIMEOUT = 60_000;
 type Setup = Awaited<ReturnType<typeof setUp>>;
@@ -191,7 +191,8 @@ describe("an update of the server the dispatcher proposes", () => {
           Effect.gen(function* () {
             const runId = yield* s.propose(workflows);
             yield* s.answer(workflows, runId, "Update");
-            yield* s.until(() => s.calls().length > 0);
+            // Its command ended, so that one read whole what refused it.
+            yield* s.until(() => s.calls().length > 0 && s.asked() > 0);
             s.remove("refuses");
             expect((yield* s.ended(workflows, runId)).status).toBe("completed");
             expect(s.calls().length).toBeGreaterThan(1);
@@ -301,6 +302,27 @@ describe("an update of the server the dispatcher proposes", () => {
       s.says(...DONE(FIRST));
       const { calls } = await whole("Update", DONE(FIRST), s);
       expect(calls).toEqual([expect.stringContaining(FIRST)]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "takes it also when many newer ones aren't green",
+    async () => {
+      const s = await setUp();
+      const red = Array.from({ length: 25 }, (_, nth) => ({
+        sha: sha(`red ${nth}`),
+        at: "2027-01-02T07:00:00Z",
+        title: "fix: one whose checks failed",
+      }));
+      s.github.mainline = [...red, ...mainUpTo(SECOND)];
+      for (const one of red) {
+        s.github.checks.set(one.sha, [
+          { name: "Test", status: "completed", conclusion: "failure" },
+        ]);
+      }
+      const { calls } = await whole("Update", DONE(SECOND), s);
+      expect(calls).toEqual([expect.stringContaining(SECOND)]);
     },
     TIMEOUT,
   );
@@ -423,6 +445,48 @@ describe("an update of the server the dispatcher proposes", () => {
             expect(yield* s.kept).not.toContain("at-work/answer/");
           }),
         ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "goes on holding it back for that answer after a restart",
+    async () => {
+      const s = await setUp({ times: { settle: 25_000 } });
+      s.says("Waiting for:");
+      s.put("going", "");
+      s.put("state", "active\n");
+      await s.run(
+        Effect.gen(function* () {
+          const held = (runId: string) =>
+            s.once(Effect.map(s.kept, (kept) => kept.includes(`at-work/answer/${runId}`)));
+          const runId = yield* s.serve((workflows) =>
+            Effect.gen(function* () {
+              const ticket = yield* s.ticket("twice", "GEN-9 A made-up ticket");
+              const id = yield* s.propose(workflows);
+              yield* s.answer(workflows, id, "Update");
+              yield* s.until(s.begun);
+              yield* s.answer(workflows, ticket.runId, "Go on");
+              yield* held(id);
+              return id;
+            }),
+          );
+          yield* s.serve((workflows) =>
+            Effect.gen(function* () {
+              // It looked anew, so what it holds by now isn't left from before.
+              const looked = s.asked();
+              yield* s.until(() => s.asked() > looked + 1);
+              yield* held(runId);
+              s.logs(...DONE(SECOND));
+              s.put("state", "inactive\n");
+              expect((yield* s.ended(workflows, runId)).status).toBe("completed");
+              expect(yield* s.kept).not.toContain("at-work/answer/");
+              expect(yield* s.kept).not.toContain("loop/server-update-cards/");
+            }),
+          );
+          s.remove("going");
+        }),
       );
     },
     TIMEOUT,

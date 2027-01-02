@@ -1070,7 +1070,7 @@ project's page shows the switch, and nothing in a request names a repository or 
   the commit and wasn't there when the run began. It never starts one twice, also when the log says nothing: then
   it says the update was cut off.
 - **An answer of the owner's** to another run while the update waits, also for another update to end, holds it
-  back until that run used it, by an entry under `at-work/answer/`.
+  back until that run used it, by an entry under `at-work/answer/`, also over a restart of the server.
 - **The password.** The updater installs no unit or `sudo` file. Where the version has others than
   `/opt/v3studio/units` lists, which `loop/update/setup.sh` leaves, the card has lines to paste on the server in
   place of a Yes: they check out exactly that version, whose `loop/update/setup-version.sh` builds and sets up.

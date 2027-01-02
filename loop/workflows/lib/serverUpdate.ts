@@ -41,9 +41,8 @@ export const TIMES = {
   again: 60 * 60_000,
 };
 
-/** How many changes a card names, and how many of the newest commits are looked at for a green one. */
+/** How many changes a card names. */
 const SHOWN = 30;
-const LOOKED_AT = 20;
 
 const Change = Schema.Struct({ title: Schema.String, at: Schema.Number });
 const Next = Schema.Struct({
@@ -69,6 +68,11 @@ const Refused = Schema.Struct({ refused: Schema.String });
 const Begun = Schema.Struct({ at: Schema.Number });
 /** When a run began, and the updates' logs there were by then: none of them is its own. */
 const Began = Schema.Struct({ at: Schema.Number, logs: Schema.Array(Schema.String) });
+/** The cards an update saw open, and when the owner answered one of each run in `answered`. */
+const Cards = Schema.Struct({
+  open: Schema.Array(Schema.Struct({ run: Schema.String, name: Schema.String })),
+  answered: Schema.Array(Schema.Struct({ run: Schema.String, at: Schema.Number })),
+});
 const Tried = Schema.Struct({
   /** The last version tried, when that ended, and whether only the moment was wrong. */
   commit: Schema.NullOr(Schema.String),
@@ -249,7 +253,7 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
     const commit = yield* github.firstGreen(
       config,
       who.repo,
-      newer.slice(0, LOOKED_AT).map(({ sha }) => sha),
+      newer.map(({ sha }) => sha),
     );
     const from = newer.findIndex(({ sha }) => sha === commit);
     const picked = newer[from];
@@ -300,9 +304,13 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
    */
   const heedAnswers = Effect.fn("serverUpdate.heedAnswers")(function* (own: string) {
     const held = store.entry(keys.answerAtWork(own), Schema.Struct({ run: Schema.String }));
-    let open = new Map<string, { readonly run: string; readonly name: string }>();
-    const answered = new Map<string, number>();
+    // Kept, so that an answer from just before a restart still counts after it.
+    const cards = store.entry(keys.serverUpdateCards(own), Cards);
+    const before = Option.getOrUndefined(yield* cards.get);
+    let open = new Map((before?.open ?? []).map((card) => [`${card.run}/${card.name}`, card]));
+    const answered = new Map((before?.answered ?? []).map(({ run, at }) => [run, at]));
     let holds: string | undefined;
+    let noted: string | undefined;
     const once = Effect.gen(function* () {
       const asking = new Map<string, { readonly run: string; readonly name: string }>(
         (yield* T3.runs({ status: "waiting" })).flatMap(({ id, question }) =>
@@ -325,6 +333,14 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
         const age = now - at;
         if (age >= times.answer || (!running.has(run) && age >= times.settle)) answered.delete(run);
       }
+      const seen = [...open.keys(), ...[...answered].flat()].join(" ");
+      if (seen !== noted) {
+        yield* cards.set({
+          open: [...open.values()],
+          answered: [...answered].map(([run, at]) => ({ run, at })),
+        });
+      }
+      noted = seen;
       const next = [...answered.keys()][0];
       if (next === holds) return;
       yield* next === undefined ? held.delete : held.set({ run: next });
@@ -552,6 +568,7 @@ export const serverUpdates = (loop: Loop, times: typeof TIMES = TIMES) => {
           const { done, again, text } = endText(next, ended, at, times.wait);
           const refusedWith = ended.end === "password" ? next.has : null;
           yield* note(projectId, { commit: next.commit, at, again, refusedWith });
+          yield* store.entry(keys.serverUpdateCards(run.id), Cards).delete;
           return { done, text };
         }),
       );
