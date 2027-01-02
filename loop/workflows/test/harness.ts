@@ -157,6 +157,8 @@ export class GitHubState {
   keepsChecks = false;
   /** For so many more reads, a commit's checks are still running, and block its merge. */
   readonly running = new Map<string, number>();
+  /** Commits with a workflow run that isn't done, whether or not a job of it has a check yet. */
+  readonly unfinished = new Set<string>();
   /** For so many more reads of a PR, GitHub hasn't worked out yet whether it conflicts. */
   readonly unknown = new Map<number, number>();
   /** What happens on GitHub after each read of a commit's check runs. */
@@ -806,21 +808,6 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
         commits: all.slice(0, from).toReversed(),
       });
     }
-    const suites = /^\/commits\/([0-9a-f]{40})\/check-suites$/.exec(path)?.[1];
-    if (suites !== undefined) {
-      const going = (state.checks.get(suites) ?? []).some((run) => run.status !== "completed");
-      return send(200, {
-        total_count: 1,
-        check_suites: [
-          {
-            app: { slug: "github-actions" },
-            status: going ? "in_progress" : "completed",
-            conclusion: going ? null : "success",
-            latest_check_runs_count: 1,
-          },
-        ],
-      });
-    }
     if (path === "/pulls" && request.method === "GET") {
       const page = Number(url.searchParams.get("page") ?? "1");
       // Newest first and 100 a page, as the client asks.
@@ -885,6 +872,26 @@ const gitHubServer = (state: GitHubState, publicKey: NodeCrypto.KeyObject) =>
       pull.state = "closed";
       state.merges.push({ number: pull.number, sha: asked.sha, method: asked.merge_method });
       return send(200, { sha: sha(`merged ${pull.head}`), merged: true });
+    }
+    match = /^\/commits\/([0-9a-f]{40})\/check-suites$/.exec(path);
+    if (match !== null) {
+      const going = state.unfinished.has(match[1]!) || (state.running.get(match[1]!) ?? 0) > 0;
+      const suites = [
+        {
+          app: { slug: "github-actions" },
+          status: going ? "in_progress" : "completed",
+          conclusion: going ? null : "success",
+          latest_check_runs_count: 1,
+        },
+        // An app that never ran a check leaves one that stays queued.
+        {
+          app: { slug: "another-app" },
+          status: "queued",
+          conclusion: null,
+          latest_check_runs_count: 0,
+        },
+      ];
+      return send(200, { total_count: suites.length, check_suites: suites });
     }
     match = /^\/commits\/([0-9a-f]{40})\/check-runs$/.exec(path);
     if (match !== null) {

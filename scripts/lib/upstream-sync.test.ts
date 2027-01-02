@@ -9,6 +9,7 @@ import {
   KEPT_OUT_CANDIDATE,
   keptOut,
   mentionsKeptOut,
+  startsAsAllowed,
   startsByHandOnly,
   syncSection,
   unlinked,
@@ -46,6 +47,18 @@ describe("startsByHandOnly", () => {
     assert.isFalse(startsByHandOnly("on:\n  push:\n  workflow_dispatch:\n"));
     assert.isFalse(startsByHandOnly("on: [push]\n"));
     assert.isFalse(startsByHandOnly("name: x\njobs: {}\n"));
+  });
+});
+
+describe("startsAsAllowed", () => {
+  const ready = (types: string) =>
+    `on:\n  pull_request:\n    types: [${types}]\n  workflow_call:\njobs: {}\n`;
+
+  it("lets only marking a pull request ready start the simulator build, and nothing else", () => {
+    assert.isTrue(startsAsAllowed("simulator-build.yml", ready("ready_for_review")));
+    assert.isFalse(startsAsAllowed("simulator-build.yml", ready("ready_for_review, opened")));
+    assert.isFalse(startsAsAllowed("simulator-build.yml", "on:\n  pull_request:\njobs: {}\n"));
+    assert.isFalse(startsAsAllowed("ci.yml", ready("ready_for_review")));
   });
 });
 

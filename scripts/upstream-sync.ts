@@ -26,7 +26,7 @@ import {
   identityLines,
   keptOut,
   mentionsKeptOut,
-  startsByHandOnly,
+  startsAsAllowed,
   syncMessage,
   syncSection,
   unlinked,
@@ -247,8 +247,11 @@ function report(base: string | undefined) {
   const record = recorded.status === 0 ? recorded.stdout.trim() : undefined;
   const workflows = NodeFS.readdirSync(NodePath.join(root, WORKFLOWS))
     .filter((name) => name !== "fork-ci.yml")
-    .map((name) => `${WORKFLOWS}/${name}`)
-    .filter((path) => !startsByHandOnly(NodeFS.readFileSync(NodePath.join(root, path), "utf8")));
+    .filter(
+      (name) =>
+        !startsAsAllowed(name, NodeFS.readFileSync(NodePath.join(root, WORKFLOWS, name), "utf8")),
+    )
+    .map((name) => `${WORKFLOWS}/${name}`);
   const summary = {
     sync,
     parent,

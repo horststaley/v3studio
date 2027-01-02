@@ -3,9 +3,12 @@ name: Simulator build
 # Builds the iPhone app for the simulator on GitHub's Mac, without its JavaScript, signing or any
 # secret, and keeps it as an artifact named by the fingerprint of the app's native parts.
 # scripts/iphone-pictures puts a commit's JavaScript into it. Fork CI calls this on every push to
-# main and for ready pull requests; the Mac is used only when neither main nor the pull request's own
-# branch has a build with those native parts, or it has expired.
+# main and to a ready pull request, and marking one ready starts it; the Mac is used only when
+# neither main nor the pull request's own branch has a build with those native parts, or it has expired.
 on:
+  # The one event of its own that Fork CI's Workflows job allows.
+  pull_request:
+    types: [ready_for_review]
   workflow_call:
   workflow_dispatch:
 
@@ -15,7 +18,10 @@ permissions:
 
 jobs:
   fingerprint:
-    name: Look for a build
+    name: Look for a simulator build
+    if: >-
+      github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -62,7 +68,7 @@ jobs:
           echo "found=$found" >> "$GITHUB_OUTPUT"
 
   build:
-    name: Build
+    name: Build for the simulator
     needs: fingerprint
     if: needs.fingerprint.outputs.found == 'false'
     # GitHub's image with Xcode 27, as in ios-testflight.yml.
