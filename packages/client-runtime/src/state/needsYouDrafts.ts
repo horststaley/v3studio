@@ -1,5 +1,9 @@
-import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+
+import { needsYouThreadKey } from "./needsYou.ts";
+import type { PendingUserInputDraftAnswer } from "./pendingUserInput.ts";
+import { onThreadRequestsResolved } from "./threadRequests.ts";
 
 /** What has been picked and typed on a waiting item's card, before its answer is sent. */
 export type NeedsYouDraft =
@@ -70,6 +74,19 @@ export const draftIsResolved = (
   pendingRequestIds: ReadonlyArray<string>,
 ): boolean => draft?.kind === "answers" && !pendingRequestIds.includes(draft.requestId);
 
+/**
+ * Drops a thread's draft once its request is answered anywhere. A thread can ask something new and
+ * never leave the list, so its item can't say that it was answered.
+ */
+export const dropResolvedDrafts = (
+  registry: AtomRegistry.AtomRegistry,
+  draftAtom: ReturnType<typeof createNeedsYouDrafts>,
+) =>
+  onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds }) => {
+    const draft = draftAtom(needsYouThreadKey(environmentId, threadId));
+    if (draftIsResolved(registry.get(draft), pendingRequestIds)) registry.set(draft, null);
+  });
+
 /** The draft left once a request's answer is taken: the thread's next question can have one by then. */
 export const draftAfterAnswer = (draft: NeedsYouDraft | null, answeredRequestId: string) =>
   draft?.kind === "answers" && draft.requestId === answeredRequestId ? null : draft;
@@ -80,21 +97,13 @@ export const answerStarted = (
   draft: NeedsYouDraft | null,
 ): boolean => draft !== null && (item.kind === "question" || item.request === "input");
 
-/**
- * The started card beside the list, by its item's key: the one to go on with on a page of its own
- * once the list takes the whole width. Kept while another page covers the list, which Back uncovers.
- */
-export function startedCardBeside(
-  previous: string | null,
-  now: {
-    readonly wide: boolean;
-    readonly listOnTop: boolean;
-    /** A card is on a page of its own already. */
-    readonly cardPageOpen: boolean;
-    /** The card beside the list, if its answer is started. */
-    readonly open: string | undefined;
-  },
-): string | null {
-  if (now.cardPageOpen) return null;
-  return now.wide && now.listOnTop ? (now.open ?? null) : previous;
-}
+/** What has been typed in a started answer, to keep in sight when its card is gone. */
+export const draftWords = (draft: NeedsYouDraft | null): string =>
+  draft === null
+    ? ""
+    : draft.kind === "reason"
+      ? draft.text.trim()
+      : Object.values(draft.answers)
+          .map((answer) => answer.customAnswer?.trim() ?? "")
+          .filter(Boolean)
+          .join("\n\n");

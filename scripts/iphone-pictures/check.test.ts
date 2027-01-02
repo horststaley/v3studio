@@ -90,6 +90,7 @@ const walk = Effect.fnUntraced(function* (
     address: "127.0.0.1:1",
     pairingCode: Effect.succeed(CODE),
     askMerge: () => Effect.void,
+    withdrawAll: Effect.sync(() => void calls.push("withdraw every question")),
     refillLogins: Effect.sync(() => void calls.push("refill the logins")),
   };
   const noted = yield* Ref.make({

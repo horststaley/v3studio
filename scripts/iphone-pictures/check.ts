@@ -55,6 +55,8 @@ interface Page {
   readonly gone?: string;
   /** The phones, each as it is held, that have the page: all of them without this. */
   readonly on?: OwnPage["on"];
+  /** Comes after every other page in every pose, with one question of the walk's own waiting. */
+  readonly last?: boolean;
 }
 
 const THREAD = "Make remote coding feel local";
@@ -102,11 +104,11 @@ export const PAGES: ReadonlyArray<Page> = [
     press: [NEEDS_YOU, MERGE, "control:Not yet"],
     shows: "key:space",
   },
-  // The list again, with the questions that still wait.
+  // The next card that waits, by itself.
   {
     name: "answered",
     press: [NEEDS_YOU, MERGE, "control:Merge it"],
-    shows: "Can two beds have the same name?",
+    shows: "control:Skip",
     gone: MERGE,
   },
   {
@@ -125,6 +127,13 @@ export const PAGES: ReadonlyArray<Page> = [
     name: "workflow-model",
     press: ["control:Workflows", "control:Workflow settings", "Planner, Claude Sonnet 5.6"],
     shows: "Kimi K3.1 Pro",
+  },
+  // The answer to the only question that waits.
+  {
+    name: "nothing-left",
+    press: [NEEDS_YOU, MERGE, "control:Merge it"],
+    shows: "Nothing needs you right now.",
+    last: true,
   },
 ];
 
@@ -527,13 +536,18 @@ export const photograph = Effect.fn("photograph")(function* (
     Effect.orElseSucceed(() => false),
   );
   let freshStarts = 0;
+  let staysDead = false;
   /** Folds or opens the phone. Now and then its opened screen is dead until the next start: false if it stays so. */
   const hold = Effect.fnUntraced(function* (pose: "closed" | "open") {
+    if (pose === "open" && staysDead) return false;
     yield* fold(pose);
     while (pose === "open" && (yield* staysBlack)) {
       yield* Console.error(`== ${phone.saved}: the opened screen is black`);
       yield* Ref.update(noted, (all) => ({ ...all, blackScreens: all.blackScreens + 1 }));
-      if (freshStarts === FRESH_STARTS) return false;
+      if (freshStarts === FRESH_STARTS) {
+        staysDead = true;
+        return false;
+      }
       freshStarts++;
       yield* boot;
       yield* connect;
@@ -542,10 +556,15 @@ export const photograph = Effect.fn("photograph")(function* (
     return true;
   });
 
-  for (const pose of phone.poses) {
-    const walked = [...pages.entries()].filter(([, page]) =>
-      steps.has(stepName(phone, pose, page)),
-    );
+  const rounds = [false, true].flatMap((last) =>
+    phone.poses.map((pose) => ({
+      pose,
+      walked: [...pages.entries()].filter(
+        ([, page]) => (page.last === true) === last && steps.has(stepName(phone, pose, page)),
+      ),
+    })),
+  );
+  for (const { pose, walked } of rounds) {
     if (walked.length === 0) continue;
     if (pose.fold !== undefined && !(yield* hold(pose.fold))) {
       const why = "The opened screen stayed black";
@@ -557,6 +576,10 @@ export const photograph = Effect.fn("photograph")(function* (
     yield* sim("orientation", pose.turned === true ? "landscapeLeft" : "portrait");
 
     for (const [index, page] of walked) {
+      if (page.last === true) {
+        yield* demo.withdrawAll;
+        yield* demo.askMerge(`last-${pose.name}`);
+      }
       const name = `${index + 1}-${page.name}`;
       step = stepName(phone, pose, page);
       const [tab = "", ...rest] = page.press;

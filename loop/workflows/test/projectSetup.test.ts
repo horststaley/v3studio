@@ -851,6 +851,7 @@ describe("a setup that has to wait", () => {
               expect(request).toMatchObject({
                 kind: "access",
                 choices: ["Stop waiting"],
+                data: { onlyYou: true },
                 links: [{ url: `https://github.com/apps/${app}/installations/new` }],
               });
               expect((yield* workflows.get(run)).run.status).toBe("waiting");

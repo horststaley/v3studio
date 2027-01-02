@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -23,13 +24,19 @@ export interface Demo {
   readonly askMerge: (
     key: string,
   ) => Effect.Effect<unknown, ScenarioError, ChildProcessSpawner.ChildProcessSpawner>;
+  /** Takes back every question, so that nothing waits. */
+  readonly withdrawAll: Effect.Effect<void, ScenarioError, ChildProcessSpawner.ChildProcessSpawner>;
   /** Brings back the logins that the walk deleted. */
   readonly refillLogins: Effect.Effect<void>;
 }
 
+const decodeQuestions = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Array(Schema.Struct({ runId: Schema.String, name: Schema.String }))),
+);
+
 /**
  * A server with made-up projects, threads and tickets, a dispatcher with its background runs, and
- * fourteen questions waiting, until the scope closes.
+ * fifteen questions waiting, until the scope closes.
  */
 export const startDemo = Effect.fn("startDemo")(
   function* (port: number) {
@@ -132,7 +139,7 @@ export const startDemo = Effect.fn("startDemo")(
     ] as const) {
       yield* start("loop-project-setup", { project, choices: {}, demo: { name, kind } }, kind);
     }
-    for (const kind of ["late", "paused", "prove", "spec", "signed", "login", "key"]) {
+    for (const kind of ["late", "paused", "prove", "spec", "signed", "login", "key", "access"]) {
       yield* ask(kind, kind);
     }
     yield* ask("merge", "merge");
@@ -160,6 +167,20 @@ export const startDemo = Effect.fn("startDemo")(
         catch: () => new ScenarioError({ message: "The demo server gave no pairing code." }),
       }),
       askMerge: (key) => ask("merge", key),
+      withdrawAll: run("node", cli("workflow", "questions", "--json", "--base-dir", baseDir)).pipe(
+        Effect.flatMap(({ stdout }) => decodeQuestions(stdout)),
+        Effect.flatMap(
+          Effect.forEach(
+            ({ runId, name }) =>
+              run(
+                "node",
+                cli("workflow", "withdraw", "--run", runId, "--wait", name, "--base-dir", baseDir),
+              ),
+            { concurrency: 4, discard: true },
+          ),
+        ),
+        Effect.mapError((error) => new ScenarioError({ message: String(error) })),
+      ),
       refillLogins: loginStore.refill,
     } satisfies Demo;
   },

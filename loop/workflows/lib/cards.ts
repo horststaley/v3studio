@@ -846,6 +846,8 @@ export const proofNotStarted = (
       ],
       data: {
         ticket: asked.ticket,
+        // Nobody else can add credits or raise the budget.
+        ...(short === undefined ? {} : { onlyYou: true }),
         body:
           short === "organization"
             ? "Add credits on Aristotle before you try again. Nothing ran, so nothing was charged."
