@@ -14,7 +14,8 @@ const PACKAGE_JOBS = {
   // The loop's tests import the server's source, and the phone's app talks to the built server.
   t3: ["test", ...BUILT, "test_server", "test_loop"],
   "@t3tools/mobile": ["test", "android", "android_x86_64", "android_connections"],
-  "@t3tools/client-runtime": ["test", "test_loop"],
+  // The server's tests and the loop's import its source by path.
+  "@t3tools/client-runtime": ["test", "test_server", "test_loop"],
   "@t3tools/loop-workflows": ["test_loop"],
   // Test Scripts reads the whole repository, so it runs on every change, as Lint and Privacy do.
   "@t3tools/scripts": [],
@@ -30,10 +31,15 @@ const FILE_JOBS = [
   [/^loop\/update\//, ["test_loop"]],
   [/^loop\/checks\//, ["test"]],
   [/^docs\/privacy\//, BUILT],
+  // The phone app's C++ includes its headers.
+  [/^native\/libghostty-vt\//, ["android", "android_x86_64", "android_connections"]],
+  // Each app's build gathers the licences third-party-licenses.config.json names.
+  [/\/LICENSE(\.[^/]+)?$/, ["android", ...BUILT]],
   [/^docs\/operations\/10_aristotle-nightly\.md$/, ["test_loop"]],
   // What the builds and their checks run from scripts/, whose lib/ upstream's map covers.
   [/^scripts\/(?![^/]*\.test\.ts$)[^/]+$/, BUILT],
-  [/^scripts\/fixtures\//, ["build", "connections"]],
+  [/^scripts\/fixtures\//, BUILT],
+  [/^scripts\/test-cached\.ts$/, ["test_server"]],
   [/^scripts\/android-connection-check\//, ["android_x86_64", "android_connections"]],
 ];
 // What upstream's map doesn't know: the loop's folders without a package, which the list above names,
@@ -65,8 +71,9 @@ function leftOut(files, packages = readWorkspace()) {
       files.some((file) => pattern.test(file)) ? jobs : [],
     ),
     ...(outputs.rust ? ["rust"] : []),
+    // True for a change to the scripts or to a package they use, and Mobile Lint's is one of them.
+    ...(outputs.release_smoke ? ["release_smoke", "mobile_lint"] : []),
     ...(outputs.mobile_native ? ["mobile_lint"] : []),
-    ...(outputs.release_smoke ? ["release_smoke"] : []),
   ]);
   return JOBS.filter((job) => !needed.has(job));
 }

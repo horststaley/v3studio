@@ -5,6 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 
+const { readWorkspace } = require("./ci-changes.cjs");
 const { JOBS, leftOut } = require("./fork-ci-jobs.cjs");
 
 const root = path.resolve(__dirname, "../..");
@@ -34,15 +35,8 @@ const temporary = (t) => {
 };
 const ran = (...files) => JOBS.filter((job) => !leftOut(files).includes(job)).sort();
 
-const SERVER = [
-  "android_connections",
-  "android_x86_64",
-  "build",
-  "connections",
-  "test",
-  "test_loop",
-  "test_server",
-];
+const BUILT = ["android_connections", "android_x86_64", "build", "connections"];
+const SERVER = [...BUILT, "test", "test_loop", "test_server"];
 const EXAMPLES = {
   "the web app": [["apps/web/src/main.tsx"], ["build", "connections", "test", "test_web"]],
   "the boxes": [["loop/boxes/src/launch.rs"], ["loop_box"]],
@@ -66,15 +60,39 @@ const EXAMPLES = {
     ["android", "android_connections", "android_x86_64", "mobile_lint", "test"],
   ],
   "the desktop app": [["apps/desktop/src/main.ts"], ["build", "connections", "test"]],
-  "a crate of the apps": [["native/resource-monitor/src/main.rs"], ["release_smoke", "rust"]],
+  "a crate of the apps": [
+    ["native/resource-monitor/src/main.rs"],
+    ["mobile_lint", "release_smoke", "rust"],
+  ],
   "what every app uses": [
     ["packages/contracts/src/workflow.ts"],
-    JOBS.filter((job) => !["loop_box", "mobile_lint", "rust"].includes(job)).sort(),
+    JOBS.filter((job) => !["loop_box", "rust"].includes(job)).sort(),
   ],
-  "the iPhone pictures": [["scripts/iphone-pictures/pictures.sh"], ["release_smoke"]],
+  "what the web and phone apps share": [
+    ["packages/client-runtime/src/state/threadStream.ts"],
+    JOBS.filter(
+      (job) => !["loop_box", "mobile_lint", "release_smoke", "rust"].includes(job),
+    ).sort(),
+  ],
+  "the chats the checks on the built apps open": [
+    ["scripts/fixtures/desktop-launch/statev2.sqlite"],
+    [...BUILT, "mobile_lint", "release_smoke"],
+  ],
+  "what runs the server's tests": [
+    ["scripts/test-cached.ts"],
+    [...BUILT, "mobile_lint", "release_smoke", "test_server"],
+  ],
+  "the terminal library the apps build in": [
+    ["native/libghostty-vt/include/ghostty/vt/terminal.h"],
+    ["android", ...BUILT, "test", "test_web"],
+  ],
+  "the iPhone pictures": [
+    ["scripts/iphone-pictures/pictures.sh"],
+    ["mobile_lint", "release_smoke"],
+  ],
   "a check on the built apps": [
     ["scripts/runtime-connection-check.ts"],
-    ["android_connections", "android_x86_64", "build", "connections", "release_smoke"],
+    [...BUILT, "mobile_lint", "release_smoke"],
   ],
   "the hosts the apps may reach": [
     ["docs/privacy/outbound-hosts.json"],
@@ -83,9 +101,10 @@ const EXAMPLES = {
   "the nightly workflow in the docs": [["docs/operations/10_aristotle-nightly.md"], ["test_loop"]],
   documentation: [["docs/user/install.md", "README.md", "loop/SECURITY-REVIEW.md"], []],
   "Knip's settings": [["knip.jsonc"], []],
-  "two places": [["loop/vault/src/uses.rs", "apps/web/src/main.tsx"]].concat([
+  "two places": [
+    ["loop/vault/src/uses.rs", "apps/web/src/main.tsx"],
     ["build", "connections", "rust", "test", "test_web"],
-  ]),
+  ],
 };
 for (const [what, [files, expected]] of Object.entries(EXAMPLES)) {
   test(`a change to ${what} runs ${expected.join(", ") || "only what every change runs"}`, () => {
@@ -150,6 +169,35 @@ function init(dir) {
   execFileSync("git", ["init", "--quiet", dir]);
   return path.join(dir, ".git");
 }
+
+// No package.json tells upstream's map of an import by path, so the rules have to.
+test("a file that another package's code names by its path runs that package's tests", () => {
+  const packages = readWorkspace();
+  const files = execFileSync("git", ["-C", root, "ls-files", "-z", "--", ":!.repos"], {
+    encoding: "utf8",
+    maxBuffer: 2 ** 26,
+  }).split("\0");
+  const tracked = new Set(files);
+  const testsOf = { t3: "test_server", "@t3tools/web": "test_web" };
+  testsOf["@t3tools/loop-workflows"] = "test_loop";
+  const missed = new Set();
+  let named = 0;
+  for (const file of files.filter((name) => /\.[cm]?[jt]sx?$/.test(name))) {
+    const owner = packages.find(({ dir }) => file.startsWith(`${dir}/`));
+    // Test Scripts runs on every change.
+    if (owner === undefined || owner.name === "@t3tools/scripts") continue;
+    const text = fs.readFileSync(path.join(root, file), "utf8");
+    for (const [, climbing] of text.matchAll(/["'`]((?:\.\.\/)+[^"'`\s?#]+)["'`?#]/g)) {
+      const other = path.posix.join(path.posix.dirname(file), climbing);
+      if (!tracked.has(other) || other.startsWith(`${owner.dir}/`)) continue;
+      named++;
+      const job = testsOf[owner.name] ?? "test";
+      if (leftOut([other], packages).includes(job)) missed.add(`${other}: ${job}, for ${file}`);
+    }
+  }
+  assert.ok(named > 100, `${named} found`);
+  assert.deepEqual([...missed], []);
+});
 
 test("each job the rules name waits for Changes and goes by its own name there, and no other", () => {
   for (const [id, block] of Object.entries(jobs)) {
