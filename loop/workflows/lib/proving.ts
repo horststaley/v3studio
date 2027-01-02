@@ -28,6 +28,7 @@ import {
   type Asked,
   CommitId,
   CreditsLeft,
+  LateOver,
   Offer,
   PauseOver,
   ProofChecked,
@@ -89,11 +90,11 @@ const CONFIRM_WAIT = "1 minute";
 /** How long the run waits before sending again an answer Aristotle surely didn't take. */
 const RESEND = "20 seconds";
 /**
- * How often the run looks whether the card about a paused proof was answered, in milliseconds, and
- * how soon it first looks at that proof.
+ * How often the run looks whether a card it may take back was answered, in milliseconds, and how
+ * soon it first looks at what that card is about.
  */
 const CARD_LOOK = 5000;
-/** Why the run takes that card back, in the run's history, by what the looks beside it found. */
+/** Why the run takes the card about a pause back, in its history, by what the looks beside it found. */
 const TAKEN_BACK = {
   "went on": "Aristotle went on with the run, or it ended",
   unsaid: "Aristotle's CLI doesn't say how the run is any more",
@@ -478,6 +479,12 @@ const note = Effect.fn("note")(function* (
     };
   });
 });
+
+/** What may `note` on its way to an `A`. */
+type Noting<A> =
+  ReturnType<typeof note> extends Effect.Effect<infer _, infer E, infer R>
+    ? Effect.Effect<A, E, R>
+    : never;
 
 /**
  * Notes what a send, or a look for it, came to. One Aristotle doesn't show yet stays as sent until
@@ -1049,6 +1056,51 @@ const timed = Effect.fn("timed")(function* (
       };
 });
 
+/** One of the run's own open questions. */
+interface Card {
+  readonly run: string;
+  readonly name: string;
+}
+
+/**
+ * Takes a `look` after each of the project's watch times until one gives news. With `card`, the
+ * owner's open question about it, that takes the card back, giving the news's word in `reasons`, and
+ * the card's own end is news too.
+ */
+const newsFor = Effect.fn("newsFor")(function* <News extends string, E, R>(
+  ctx: Proving,
+  look: Effect.Effect<News | undefined, E, R>,
+  reasons: Readonly<Partial<Record<News, string>>>,
+  card?: Card,
+) {
+  const every = Duration.toMillis(span(ctx.watch));
+  const pause = Math.max(1000, Math.min(CARD_LOOK, every));
+  // The first look comes soon, as a restart starts this over: it must not put the look off.
+  for (let since = every; ; since += pause) {
+    yield* Effect.sleep(pause);
+    const end = card === undefined ? undefined : yield* T3.questionEnd(card);
+    // Taken back by this step, before a restart.
+    if (end?.state === "withdrawn") {
+      const taken = (Object.keys(reasons) as Array<News>).find(
+        (news) => reasons[news] === end.reason,
+      );
+      if (taken !== undefined) return taken;
+    }
+    if (end !== undefined && end.state !== "open" && end.state !== "none") {
+      return end.state === "answered" ? ("answered" as const) : ("unanswered" as const);
+    }
+    if (since < every || end?.state === "none") continue;
+    since = 0;
+    const news = yield* look;
+    if (news === undefined) continue;
+    if (card === undefined) return news;
+    const reason = reasons[news];
+    const took = yield* T3.withdraw({ ...card, ...(reason === undefined ? {} : { reason }) });
+    // Else it was answered just now, which the next look at it finds.
+    if (took === "withdrawn") return news;
+  }
+});
+
 /**
  * Looks at a paused proof until there is news of it, only reading: that it went on, or an error that
  * lasts, such as a login that is gone, which the next watch tells. With `card`, the owner's open
@@ -1063,41 +1115,69 @@ const pauseOver = Effect.fn("pauseOver")(function* (
     readonly why: aristotle.Pause;
     readonly credits: typeof CreditsLeft.Type;
   },
-  card?: { readonly run: string; readonly name: string },
+  card?: Card,
 ) {
   yield* onPage(sent.url);
-  const every = Duration.toMillis(span(ctx.watch));
-  const pause = Math.max(1000, Math.min(CARD_LOOK, every));
   const broke = paused.why !== "budget" && paused.credits !== "some";
   let failed = 0;
-  // The first look comes soon, as a restart starts this over: it must not put the look off.
-  for (let since = every; ; since += pause) {
-    yield* Effect.sleep(pause);
-    const end = card === undefined ? undefined : yield* T3.questionEnd(card);
-    // Taken back by this step, before a restart.
-    if (end?.state === "withdrawn") {
-      if (end.reason === TAKEN_BACK["went on"]) return "went on" as const;
-      if (end.reason === TAKEN_BACK.unsaid) return "unsaid" as const;
-    }
-    if (end !== undefined && end.state !== "open" && end.state !== "none") {
-      return "answered" as const;
-    }
-    if (since < every || end?.state === "none") continue;
-    since = 0;
+  const look = Effect.gen(function* () {
     const went = yield* aristotle.wentOn(ctx.config, sent.project, sent.task, paused.updated);
     failed = went === null ? failed + 1 : 0;
     // One bad reply takes no card from the owner, only to ask again.
     const gone = failed >= (card === undefined ? 1 : LOOKS);
-    const news = went === true ? "went on" : gone ? "unsaid" : undefined;
-    if (news !== undefined) {
-      if (card === undefined) return news;
-      const took = yield* T3.withdraw({ ...card, reason: TAKEN_BACK[news] });
-      // Else it was answered just now, which the next look at it finds.
-      if (took === "withdrawn") return news;
-    } else if (card === undefined && broke) {
-      if ((yield* aristotle.creditsLeft(ctx.config)) === "some") return "came" as const;
-    }
-  }
+    if (went === true) return "went on" as const;
+    if (gone) return "unsaid" as const;
+    if (card !== undefined || !broke) return undefined;
+    return (yield* aristotle.creditsLeft(ctx.config)) === "some" ? ("came" as const) : undefined;
+  });
+  const news = yield* newsFor(ctx, look, TAKEN_BACK, card);
+  // No answer in the card's time goes on as one that says so.
+  return news === "unanswered" ? ("answered" as const) : news;
+});
+
+/**
+ * Asks whether to wait on, and meanwhile looks at what the run waits for, only reading, as at a paused
+ * proof: news takes the card back. Gives the owner's answer, false where there was none, or the news.
+ * A look Aristotle doesn't answer leaves the card up, however many do.
+ */
+const askLate = Effect.fn("askLate")(function* <E, R>(
+  ctx: Proving,
+  name: string,
+  ask: Effect.Effect<boolean | undefined, E, R>,
+  look: Noting<"ended" | "paused" | "asked" | "over" | null>,
+  purpose: proof.Purpose,
+  /** What the run's page says where no one answered, which the card's own row can't tell. */
+  unanswered: string,
+  rows: Rows,
+) {
+  const [on, end] = yield* Effect.all(
+    [
+      ask,
+      step(
+        `${name}/look`,
+        {
+          returns: LateOver,
+          label: {
+            title: "Nobody answered whether to wait on",
+            ...rows,
+            outcome: (over) => (over === "unanswered" ? unanswered : undefined),
+            bookkeeping: (over) => over !== "unanswered",
+          },
+        },
+        newsFor(
+          ctx,
+          Effect.map(look, (news) => news ?? undefined),
+          cards.noWait(purpose),
+          {
+            run: ctx.runId,
+            name,
+          },
+        ),
+      ),
+    ],
+    { concurrency: "unbounded" },
+  );
+  return on ?? (end === "answered" || end === "unanswered" ? false : end);
 });
 
 /**
@@ -1149,26 +1229,38 @@ const continueNamed = Effect.fn("continueNamed")(function* (
     if (now.state === "busy") {
       unread = 0;
       if (waited >= waitMs) {
-        const on = yield* cards.proofBusy(
+        const on = yield* askLate(
+          ctx,
           `${at}/late`,
-          {
-            purpose: job.purpose,
-            ticket: ctx.ticket().displayKey,
-            project: own.name,
-            paused: now.paused,
-            url: now.url,
-            waited: ctx.wait,
-            timeout: span(ctx.p.timeouts.question),
-          },
-          { title: "Asks you whether to wait on", ...rows },
+          cards.proofBusy(
+            `${at}/late`,
+            {
+              purpose: job.purpose,
+              ticket: ctx.ticket().displayKey,
+              project: own.name,
+              paused: now.paused,
+              url: now.url,
+              waited: ctx.wait,
+              timeout: span(ctx.p.timeouts.question),
+            },
+            { title: "Asks you whether to wait on", ...rows },
+          ),
+          Effect.map(aristotle.projectNow(ctx.config, own.id), ({ state }) =>
+            state === "idle" ? ("over" as const) : null,
+          ).pipe(Effect.orElseSucceed(() => null)),
+          job.purpose,
+          cards.WENT_ON.busy,
+          rows,
         );
-        if (!on) {
+        if (on === false) {
           return {
             kind: "failed",
             why: "another run was still going in its Aristotle project",
           } satisfies Came;
         }
         waited = 0;
+        // Over: the next look takes the project as that run left it.
+        if (on !== true) continue;
       }
     }
     const most = now.state === "busy" ? ctx.watch : LOOK_WAIT;
@@ -1607,6 +1699,10 @@ const runs = Effect.fn("runs")(function* (
   /** The pause the owner waits on, where the looks at it ended in an error before any news. */
   let waitsOn: Parameters<typeof pauseOver>[2] | undefined;
   const quietMs = Duration.toMillis(pause(QUIET));
+  /** Leaves the wait time for one more watch, also where it has run out. */
+  const watchOnce = () => {
+    waited = Math.min(waited, Math.max(0, waitMs - quietMs));
+  };
   const quiet = (name: string) =>
     sleep(name, pause(QUIET), {
       // The same words as the watch before it, so the proof's row keeps its numbers meanwhile.
@@ -1899,8 +1995,8 @@ const runs = Effect.fn("runs")(function* (
           paused = "last";
           // Nobody answered it, so it's answered anew if the proof still asks once it goes on.
           handled.delete(open.id);
-          // The next watch tells the owner of the pause, also where the wait has just run out.
-          waited = Math.min(waited, Math.max(0, waitMs - quietMs));
+          // The next watch tells the owner of the pause.
+          watchOnce();
           break;
         }
         if (went === "ended") {
@@ -1914,19 +2010,58 @@ const runs = Effect.fn("runs")(function* (
         // It may have ended meanwhile, so the next watch looks before the owner is asked: once a
         // wait, or a proof that goes on asking would never reach them. A watch of the version
         // before did so every time, and counts as it did then.
-        waited = Math.min(waited, Math.max(0, waitMs - quietMs));
+        watchOnce();
         looked ||= once;
       }
     }
     // Also after a stale result or a question still open, so a stuck run reaches the owner.
     if (waited >= waitMs) {
-      const on = yield* cards.proofLate(
-        name(`late/${watch}`),
-        { purpose, ticket: ctx.ticket().displayKey, waited: ctx.wait, timeout: question },
-        { title: "Asks you whether to wait on", ...inProof },
+      const late = name(`late/${watch}`);
+      const on = yield* askLate(
+        ctx,
+        late,
+        cards.proofLate(
+          late,
+          {
+            purpose,
+            ticket: ctx.ticket().displayKey,
+            waited: ctx.wait,
+            far: proof.farNow(progress, p.zone),
+            url: sent.url,
+            timeout: question,
+          },
+          { title: "Asks you whether to wait on", ...inProof },
+        ),
+        // Noted here too, for a run that waited here before runs kept this. Only while the card is
+        // open, as a run past it goes through this again after an update.
+        Effect.andThen(
+          note(ctx, job, offer, { state: "started", on: onOf(sent, before) }),
+          aristotle.newsOf(ctx.config, sent.project, sent.task, before, [...handled]),
+        ),
+        purpose,
+        cards.WENT_ON.late(purpose),
+        inProof,
       );
-      // Going on leaves the proof running: the loop never stops an Aristotle run.
-      if (!on) return { kind: "left", sent } satisfies Came;
+      if (on === false) {
+        // The card can close before the first look at the proof, and no watch comes after it.
+        yield* step(
+          `${late}/left`,
+          {
+            returns: Schema.Void,
+            label: { title: "Keeping where the proof is", ...inProof, ...kept },
+          },
+          note(ctx, job, offer, { state: "started", on: onOf(sent, before) }),
+        );
+        // Going on leaves the proof running: the loop never stops an Aristotle run.
+        return { kind: "left", sent } satisfies Came;
+      }
+      if (on === "paused" || on === "asked") {
+        // The next watch takes it up. The owner gave the proof no more time, so it gets none.
+        if (on === "paused") paused = "last";
+        watchOnce();
+        continue;
+      }
+      // More time, or the next watch takes its result.
       waited = 0;
       looked = false;
     }

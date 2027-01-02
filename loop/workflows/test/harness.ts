@@ -195,6 +195,17 @@ export interface Rewrite {
   readonly edit?: true;
 }
 
+type OwnerAnswer =
+  | string
+  | {
+      readonly choice: string;
+      readonly reason?: string;
+      readonly unsigned?: true;
+      readonly from?: { readonly label: string; readonly sessionId: string };
+    }
+  | null
+  | undefined;
+
 export interface Scenario {
   /** What each agent turn returns, and does to GitHub. */
   readonly agent: (turn: Turn, world: World) => unknown;
@@ -206,22 +217,13 @@ export interface Scenario {
    * The owner's answer to each question, by name, with a reason where the choice needs one;
    * undefined is a question the test didn't expect, and null one left open, which is put again after
    * a restart. `unsigned` is sent as the CLI sends it, from no signed-in app, and `from` names
-   * another app than the owner's.
+   * another app than the owner's. A promise is an answer that comes later.
    */
   readonly answer: (
     name: string,
     world: World,
     ticket: string,
-  ) =>
-    | string
-    | {
-        readonly choice: string;
-        readonly reason?: string;
-        readonly unsigned?: true;
-        readonly from?: { readonly label: string; readonly sessionId: string };
-      }
-    | null
-    | undefined;
+  ) => OwnerAnswer | Promise<OwnerAnswer>;
   /**
    * What the project's dispatcher sends the run once it is at `at`: an agent step as it starts, a
    * question before it is answered, a wait by its name, or `reading` as it reads its ticket.
@@ -393,6 +395,8 @@ export interface FakeTask {
     readonly id: string;
     readonly content: string;
     readonly suggestions?: ReadonlyArray<string>;
+    /** What the CLI says of it while it has no answer, `PENDING` unless given. */
+    readonly state?: string;
   }>;
   /** After this many watches it goes on without the answers it still waits for. */
   readonly goesOnAfter?: number;
@@ -435,6 +439,14 @@ export interface FakeTask {
   /** Runs on until a watch ends it; with `endOnWatch`, ends at that watch. */
   readonly hold?: boolean;
   readonly endOnWatch?: number;
+  /** From this look at it on that waits for nothing, by number from 1, it has ended. */
+  readonly endsAtLook?: number;
+  /** ...or asks its questions. */
+  readonly asksAtLook?: number;
+  /** Which of those looks print nothing, and how they exit. */
+  readonly lookExits?: Readonly<Record<number, number>>;
+  /** How long each of them takes to answer once it has looked, in milliseconds. */
+  readonly lookTakes?: number;
   /**
    * The times Aristotle pauses it, from its first look on: for so many `looks` at it, until its owner
    * continues it. The look after them finds it at work, and the next one its next pause.
@@ -496,6 +508,9 @@ export interface FakeAristotle {
       readonly prompt: string;
       readonly answers: Readonly<Record<string, string>>;
       readonly watches: number;
+      /** How many looks at it waited for nothing. */
+      readonly looks?: number;
+      readonly ended: boolean;
       /** How many looks found it in the pause it is in, and how many pauses are over. */
       readonly pausedLooks?: number;
       readonly pausesOver?: number;
@@ -1381,7 +1396,9 @@ export const runTicket = async (scenario: Scenario) => {
         if (name === until) return undefined;
         if (!QUESTION.test(name)) continue;
         const question = read.questions.find((open) => open.name === name);
-        const given = scenario.answer(name, world, ticket ?? issue.displayKey);
+        const given = yield* Effect.promise(async () =>
+          scenario.answer(name, world, ticket ?? issue.displayKey),
+        );
         if (given === null) {
           left.add(name);
           continue;

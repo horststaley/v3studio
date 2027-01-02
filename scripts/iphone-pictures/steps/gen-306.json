@@ -1,0 +1,7 @@
+[
+  {
+    "name": "proof-wait-on",
+    "press": ["control:Workflows", "Aristotle hasn't finished DEMO-32"],
+    "shows": "4 still open"
+  }
+]
